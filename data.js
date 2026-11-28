@@ -2249,7 +2249,7 @@ window.DIET_DATA = {
         "birthdate_day",
         "gender"
       ],
-      "gender": "男性"
+      "gender": "女性"
     },
     {
       "id": "123",
@@ -3964,7 +3964,7 @@ window.DIET_DATA = {
         "birthdate_day",
         "gender"
       ],
-      "gender": "男性"
+      "gender": "女性"
     },
     {
       "id": "216",
@@ -8584,7 +8584,7 @@ window.DIET_DATA = {
       "school": "千葉大学",
       "faculty": "教育学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7007006.htm",
-      "gender": "男性",
+      "gender": "女性",
       "secondary_fields": [
         "gender"
       ]
@@ -10274,7 +10274,7 @@ window.DIET_DATA = {
       "school": "東京大学",
       "faculty": "法学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7025041.htm",
-      "gender": "男性",
+      "gender": "女性",
       "secondary_fields": [
         "gender"
       ]

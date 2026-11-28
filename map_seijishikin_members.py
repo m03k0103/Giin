@@ -763,6 +763,7 @@ def map_all_reports(
     out_csv=DEFAULT_OUT_CSV,
     limit=None,
     use_cache=True,
+    fiscal_year=None,
 ):
     """
     ダウンロード済みの正常 PDF を検証し、OCR キャッシュ (ocr_cache.json) を活用した差分 OCR・
@@ -779,6 +780,7 @@ def map_all_reports(
     with open(meta_path, 'r', encoding='utf-8') as f:
         index_meta = json.load(f)
 
+    release_id = index_meta.get('release_id') or os.path.basename(os.path.normpath(reports_dir)) or 'SS20251128'
     entries = index_meta.get('entries', [])
     if limit is not None:
         entries = entries[:limit]
@@ -964,7 +966,7 @@ def map_all_reports(
                     'row_index': e.get('row_index'),
                     'pdf_filename': fn,
                     'pdf_status': 'pending_download',
-                    'local_path': e.get('local_rel_path', f'seijishikin_reports/SS20251128/pdfs/{fn}'),
+                    'local_path': e.get('local_rel_path', f'seijishikin_reports/{release_id}/pdfs/{fn}'),
                     'source_url': e.get('source_url', ''),
                     'org_name': e.get('org_name', ''),
                     'org_category': e.get('org_category', ''),
@@ -1027,7 +1029,7 @@ def map_all_reports(
                 'row_index': e.get('row_index'),
                 'pdf_filename': fn,
                 'pdf_status': 'downloaded_valid',
-                'local_path': e.get('local_rel_path', f'seijishikin_reports/SS20251128/pdfs/{fn}'),
+                'local_path': e.get('local_rel_path', f'seijishikin_reports/{release_id}/pdfs/{fn}'),
                 'source_url': e.get('source_url', ''),
                 'org_name': e.get('org_name', ''),
                 'org_category': e.get('org_category', ''),
@@ -1050,10 +1052,18 @@ def map_all_reports(
         jst = timezone(timedelta(hours=9))
         matched_records_count = sum(1 for r in mapped_records if r['diet_member_id'] is not None)
         unmatched_records_count = sum(1 for r in mapped_records if r['match_status'] == 'unmatched_not_current_member')
+        source_fy = fiscal_year or '令和6年'
+        source_name = (
+            f'総務省ホームページ（公開ID: {release_id}・{source_fy}分 定期公表 国会議員関係政治団体の収支報告書）'
+            if (fiscal_year or release_id != 'SS20251128')
+            else '総務省ホームページ（令和7年11月28日公表・令和6年分 定期公表 国会議員関係政治団体の収支報告書）'
+        )
 
         output_obj = {
             'source': {
-                'name': '総務省ホームページ（令和7年11月28日公表・令和6年分 定期公表 国会議員関係政治団体の収支報告書）',
+                'name': source_name,
+                'release_id': release_id,
+                'fiscal_year': source_fy,
                 'url': index_meta.get('source_index_url', ''),
                 'license': '公共データ利用規約（第1.0版）準拠（出典記載・編集加工済）',
                 'note': '総務省公表PDFの1ページ目画像をローカルWinRT OCRで読み取り、名寄せDB (member_name_db.json) と照合・加工した管理ファイルです。',
@@ -1132,6 +1142,7 @@ def main():
     parser.add_argument('--db', default=DEFAULT_DB_PATH, help='名寄せマスター DB パス')
     parser.add_argument('--out-json', default=DEFAULT_OUT_JSON, help='出力 JSON パス')
     parser.add_argument('--out-csv', default=DEFAULT_OUT_CSV, help='出力 CSV パス')
+    parser.add_argument('--fiscal-year', default=None, help='対象収支年度表記（例: 令和7年）')
     parser.add_argument('--limit', type=int, default=None, help='処理件数上限（テスト用）')
     parser.add_argument('--no-cache', action='store_true', help='OCR キャッシュを使わず全件再 OCR する')
     args = parser.parse_args()
@@ -1143,6 +1154,7 @@ def main():
         out_csv=args.out_csv,
         limit=args.limit,
         use_cache=not args.no_cache,
+        fiscal_year=args.fiscal_year,
     )
 
 

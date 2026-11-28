@@ -20,6 +20,7 @@
 | **Track [UI-Member-Modal]** | **議員詳細ポップアップモーダル & 一覧列スリム化** | **氏名クリック詳細表示・外部リンク分離・学部名列のポップアップ移行**<br>- 一覧テーブルから「学部名」列を削除（11列→10列）<br>- 氏名クリックで詳細ポップアップ（`#member-detail-modal`：ふりがな・学部名含む全10項目）を表示、公式プロフィール外部リンク（🔗）を分離維持<br>- `Design.md` 標準トークン準拠（Light / Dark 両テーマ対応、`BAN-10` サニタイズ） | テーブルの横幅圧縮と詳細情報（学部名・ふりがな）の視認性確保、一覧からの公式ページ遷移の両立 | **【完了】 (Drop 25)** |
 | **Track [UI-Birthplace-Chart]** | **出身地別グラフの地域順デフォルト化 & 日本国外表現統一** | **地域順デフォルト設定・「日本国外」表現統一・「不明」0件前提非表示化**<br>- 出身地別棒グラフのデフォルト並び順を `geo`（地域順：北海道〜沖縄・日本国外）へ変更<br>- 属性値・パーサー（`extract_birthplace`）・既存データ（4件）・UI表記を「外国」から「日本国外」へ統一（再発防止・互換正規化を含む）<br>- 棒グラフおよびフィルタから「不明」（0件）を非表示化（47都道府県＋日本国外の48区分） | 都道府県並びの視認性向上、海外出身表記の統一、0件「不明」項目の除外によるグラフ整理 | **【完了】 (Drop 26)** |
 | **Track [UI-Political-Funds-List]** | **個別リスト 政治団体名・令和6年収支額表示 & ポップアップ内訳** | **総務省公表PDF 2ページ目収支抽出・13列一覧表示・合算/団体別内訳表示**<br>- `extract_seijishikin_finance.py` による紐づけ済 441 団体すべての「本年の収入額」「支出総額」抽出・会計恒等式 100% 検算・`seijishikin_summary.js`（299名）生成<br>- 個別リストへ「政治団体」「R6収入額」「R6支出額」列追加（10列→13列、金額ソート、`null`/`-` 末尾固定）<br>- 複数団体保有議員（112名）の団体名改行並記＋合算金額表示、詳細ポップアップ内での団体別内訳・合計行・総務省PDFリンク表示 | 国会議員の政治資金収支（令和6年分）の透過的可視化と複数団体内訳の透明性確保 | **【完了】 (Drop 27)** |
+| **Track [UI-Wide-And-Annual-Funds]** | **13列見切れ解消（ワイドレイアウト）& 次年度URL連携・複数年度切替対応** | **ワイドテーブル最適化・年度切替UI・次年度URLワンストップ反映パイプライン**<br>- `.container`/`.header-container` 最大幅 `1520px` 化・13列セル余白/改行最適化により PC 表示の見切れ・縦折り返しを解消<br>- `seijishikin_summary.js` 複数年度スキーマ化（`years`・`available_years`・`default_year`）& 一覧/詳細ポップアップ双方の年度切替 UI 配備<br>- `update_seijishikin_year.py`・`seijishikin_overrides/<公開ID>.json` 外出し・未確定レビューシート自動生成・`docs/seijishikin-annual-update.md` 配備 | 13列一覧の完全可視化と、次年度公開時にURL連携だけで即座・安全にデータ反映できる継続運用基盤の確立 | **【完了】 (Drop 28)** |
 | **Track [Search-Filter-UX]** | **フリーワード検索（漢字・ふりがな）& 出身地フィルタ拡張** | **氏名/ふりがなインクリメンタル検索 & 出身地フィルタ（グラフ連動）**<br>- 氏名・ふりがなによるリアルタイムインクリメンタル検索ボックスの実装<br>- 出身地ドロップダウンフィルタの追加および棒グラフ行クリック時の連動絞り込み | 特定議員の即時検索、出身地軸での議員探索UXの大幅向上 | 構想 |
 | **Track [Analytics-Expansion]** | **属性分析チャートの拡充（学歴・当選回数・年代別）** | **出身校上位ランキング・当選回数分布・年代別ヒストグラム**<br>- 年代別（20代〜80代）の棒グラフ可視化 & 性別色分け切替機能<br>- 出身校別（トップ20等）の棒グラフ可視化<br>- 当選回数別の構成比チャート（新人・中堅・ベテラン比率） | 多角的な議会デモグラフィックス分析ダッシュボードへの進化 | **一部完了(Drop 14)**<br>(年代別グラフ配備済) |
 
@@ -160,6 +161,19 @@ ZAP DAST スキャンにより検出される主要なセキュリティアラ�
 
 ---
 
+### 【Track: UI-Wide-And-Annual-Funds】13列見切れ解消（ワイドレイアウト）& 次年度URL連携・複数年度切替対応
+
+個別リスト 13 列の右端見切れ・縦文字折り返しを解消するとともに、総務省ホームページで次年度（令和7年分等）の収支報告書一覧 URL が公開された際に、既存過去年度を保持したまま URL 連携1コマンド（＋未確定 PDF の目視確認シート出力・再ビルド）で反映・年度切替閲覧できるよう整備する。
+
+| CR ID | 分類 | 内容 | 対象ファイル | 状態 |
+|:---:|:---:|:---|:---|:---:|
+| **CR-WA-01** | ワイドレイアウト・見切れ解消 | **最大幅 `1520px` 拡張 & 13列セル余白/改行最適化**<br>`.header-container`/`.container` を `1520px` へ拡張、`#members-table` のセル余白・文字サイズ・短い属性列の `white-space: nowrap`・`出身校`/`政治団体` 折り返し上限幅を調整し PC 画面の見切れ・縦折り返しを解消 | `style.css` | **【完了】 (Drop 28)** |
+| **CR-WA-02** | 次年度URL一括更新基盤 | **年度別補正 JSON 外出し & URL 連携ワンストップ CLI (`update_seijishikin_year.py`) 新設**<br>`SS20251128.json`（138件）外出し、`download_seijishikin.py`/`map_seijishikin_members.py`/`extract_seijishikin_finance.py` の公開ID・年度引数化、複数年度マージ、未確定レビューシート（`review_pending.json` / `review_sheet_*.png`）出力を実装 | `update_seijishikin_year.py`<br>`seijishikin_overrides/SS20251128.json`<br>`download_seijishikin.py`<br>`map_seijishikin_members.py`<br>`extract_seijishikin_finance.py` | **【完了】 (Drop 28)** |
+| **CR-WA-03** | 複数年度切替 UI | **複数年度 `seijishikin_summary.js` 対応 & フィルタ/モーダル内年度切替**<br>`#filter-fiscal-year`（デフォルト最新年度）および動的ヘッダー（`R○収入額`/`R○支出額`）・出典注記・詳細ポップアップ内 `.modal-finance-year-tabs` を実装 | `index.html`<br>`app.js`<br>`style.css`<br>`seijishikin_summary.js` | **【完了】 (Drop 28)** |
+| **CR-WA-04** | 手順書・回帰テスト拡充 | **次年度運用ガイド整備 & 複数年度・公開ID・レビュー出力テスト追加**<br>`docs/seijishikin-annual-update.md` 新設、`AGENTS.md` §5 追記、`test_seijishikin.py`（26件）・`test_render_runtime.js` 複数年度切替テスト拡充 | `docs/seijishikin-annual-update.md`<br>`AGENTS.md`<br>`testing/test_seijishikin.py`<br>`testing/test_render_runtime.js`<br>`README.md`<br>`Drops.md` | **【完了】 (Drop 28)** |
+
+---
+
 ### 【Track: Search-Filter-UX】フリーワード検索（漢字・ふりがな）& 出身地フィルタ拡張
 
 議員一覧テーブルの探索性と利便性を向上させる。
@@ -184,10 +198,11 @@ ZAP DAST スキャンにより検出される主要なセキュリティアラ�
 
 ---
 
-## 3. 実装済 Drop一覧（Drop 1 〜 Drop 27）
+## 3. 実装済 Drop一覧（Drop 1 〜 Drop 28）
 
 | Drop ID | 完了日 | 施策名 | 主な変更対象 | 到達成果・定量数値 | ステータス |
 |:---:|:---:|:---|:---|:---|:---:|
+| **Drop 28** | **2026-11-28** | **Track [UI-Wide-And-Annual-Funds]: 13列見切れ解消（ワイドレイアウト）& 次年度URL連携・複数年度切替対応・性別データ精査是正** | `style.css`<br>`index.html`<br>`app.js`<br>`data.js`<br>`wiki_client.py`<br>`update_seijishikin_year.py`<br>`download_seijishikin.py`<br>`map_seijishikin_members.py`<br>`extract_seijishikin_finance.py`<br>`seijishikin_overrides/SS20251128.json`<br>`seijishikin_summary.js`<br>`docs/seijishikin-annual-update.md`<br>`testing/test_seijishikin.py`<br>`testing/test_render_runtime.js`<br>`AGENTS.md`<br>`README.md`<br>`Drops.md` | `.header-container`/`.container` を `1520px` へ拡張し、`#members-table` の余白・文字サイズ・短い属性列の `white-space: nowrap` 最適化により 13列の見切れ・縦文字折り返しを解消（実ブラウザ `1440px`/`1520px` で横スクロールゼロ検証）。令和6年分 138件オーバーライド外出し、公開ID・年度引数化、複数年度スキーマ対応 `seijishikin_summary.js`、一括更新 CLI `update_seijishikin_year.py`、未確定レビューシート出力、年度切替 UI、手順書を配備。さらに全712名 Wikidata `P21` 横展開監査により、Wikipedia 曖昧さ回避ページ起因の性別誤判定 4名（`215 鈴木 貴子`・`122 金子 恵美`・`466 青木 愛`・`564 小林 さやか`）を `女性` へ是正し、`wiki_client.py` へ `redirects=1` ＋ `(政治家)` 再試行再発防止ガードを実装。`test_seijishikin.py`（26件）・`run_test_suite.py`（Gate 1〜4）全合格。 | **【完了】** |
 | **Drop 27** | **2026-11-28** | **Track [UI-Political-Funds-List]: 政治団体名・令和6年収支額抽出・個別リスト合算表示・ポップアップ内訳表示** | `extract_seijishikin_finance.py`<br>`seijishikin_summary.js`<br>`seijishikin_member_map.json`<br>`seijishikin_member_map.csv`<br>`index.html`<br>`app.js`<br>`style.css`<br>`testing/test_seijishikin.py`<br>`testing/test_render_runtime.js`<br>`README.md`<br>`Drops.md` | 紐づけ済 441 団体（299 名）の収支報告書 PDF 2ページ目（「収支の総括表」）等から令和6年「本年の収入額」「支出総額」を全件抽出・2つの会計恒等式により **441/441 件 100% 検算確定**（`exact`: 261, `manual_verified`: 138, `exact_zero_inferred`: 25, `exact_cross_variant`: 17、`partial`/`unverified` 0 件）。`seijishikin_summary.js`（`matched_member_count: 299`, `matched_org_count: 441`）をアトミック生成し、個別リストを 10列→13列（`政治団体`, `R6収入額`, `R6支出額`）へ拡張。複数団体保有議員（112 名）の団体名改行並記＋合算額表示、金額ソート時の未該当 `-` 末尾固定、詳細ポップアップ内での団体別収支テーブル・`合計` 行・総務省 PDF 直リンク表示（Light/Dark 両対応）を実装。`run_test_suite.py`（Gate 1〜4）・`test_seijishikin.py`（22 件）全件合格。 | **【完了】** |
 | **Drop 26** | **2026-11-28** | **Track [UI-Birthplace-Chart]: 出身地別グラフのデフォルト地域順化・「日本国外」表現統一・「不明」非表示化** | `index.html`<br>`app.js`<br>`parsers.py`<br>`data.js`<br>`test_parsers.py`<br>`testing/test_birthplace_chart.js`<br>`AGENTS.md`<br>`README.md`<br>`Drops.md` | 出身地別棒グラフ（`#birthplace-sort`）のデフォルト並び順を `geo`（地域順：北海道〜沖縄・日本国外）へ変更。出身地属性・パーサー（`extract_birthplace`）・既存 `data.js` 4件および UI 全体の「外国」表記を「日本国外」へ統一（`normalizeBirthplace` による後方互換正規化を実装）。棒グラフ・フィルタ・`PREFECTURE_ORDER`（48区分）から「不明」（0件）を除外。`test_birthplace_chart.js`（デフォルト地域順・`all` 48行・`外国`/`不明` 非表示検証）および `run_test_suite.py`（Gate 1〜4）・`test_seijishikin.py`（15件）全件合格。 | **【完了】** |
 | **Drop 25** | **2026-11-28** | **Track [UI-Member-Modal]: 議員詳細ポップアップ実装・外部リンクアイコン維持・一覧から学部名削除** | `index.html`<br>`app.js`<br>`style.css`<br>`testing/test_render_runtime.js`<br>`testing/run_test_suite.py`<br>`Drops.md`<br>`README.md` | 一覧テーブルから「学部名」列を削除（11列→10列）。氏名クリックで詳細ポップアップモーダル（`#member-detail-modal`：ふりがな・学部名を含む全10項目・Wikipedia出典色分け維持）を表示し、公式プロフィール外部リンク（`🔗`）を分離維持。属性フォーマット関数 `formatMemberAttributes()` の共通化によるコード重複解消。Light/Dark 両テーマ対応、`run_test_suite.py`（Gate 1〜4）・`test_render_runtime.js`・`test_seijishikin.py` 全件合格。 | **【完了】** |
@@ -219,6 +234,26 @@ ZAP DAST スキャンにより検出される主要なセキュリティアラ�
 ---
 
 ## 4. アーカイブ：実装済み一覧（詳細）
+
+### 【Drop 28】Track [UI-Wide-And-Annual-Funds]: 13列見切れ解消（ワイドレイアウト）& 次年度URL連携・複数年度切替対応（2026-11-28）
+- **背景・課題**: 個別リスト 13 列化（Drop 27）に伴い、標準 PC 幅（`max-width: 1200px` 制限）では右端列（`R6支出額`）の見切れおよび議院・会派・年齢・性別等の縦文字折り返しが発生していた。また、総務省ホームページで次年度（令和7年分等）の一覧 URL が公開された際、年1回自動化に依らず URL 連携のみで既存年度を保持したままスムーズに反映・年度切替閲覧できる運用基盤が要望された。
+- **技術的変更内容**:
+  1. **見切れ・縦折り返し解消（`style.css`）**:
+     - `.header-container` および `.container` の `max-width` を `1200px` → `1520px` へ拡張。
+     - `#members-table` のセル余白（`10px 8px`）・フォントサイズ（`0.875rem` / `th: 0.8125rem`）・列別 `white-space: nowrap`（列 1〜9, 12, 13）および `出身校`/`政治団体` 列の上限幅調整により、13列すべてを横切れ・縦文字割れなく整列表示。
+  2. **次年度 URL 連携・複数年度パイプライン（`update_seijishikin_year.py`, `seijishikin_overrides/SS20251128.json`, `download_seijishikin.py`, `map_seijishikin_members.py`, `extract_seijishikin_finance.py`）**:
+     - `SS20251128` 分の 138 件目視補正値を `seijishikin_overrides/SS20251128.json` へ外出しし、`load_verified_overrides()` で会計恒等式チェックを自動適用。
+     - 各スクリプトの `SS20251128` / `令和6年` 固定値を引数化（`extract_release_id_from_url`, `fiscal_year_to_short_label`, `merge_multi_year_summary_payload`, `--url`, `--fiscal-year`, `--rebuild-only`）。
+     - `update_seijishikin_year.py` を新設し、URL と対象年度を指定するだけで取得〜OCR名寄せ〜収支抽出〜複数年度マージを一気通貫で実行可能に。自動検算未確定分がある場合は `review_pending.json` と `review_sheet_*.png` を自動生成して目視補正＆`--rebuild-only` 再反映を支援。
+  3. **複数年度保持・年度切替 UI（`seijishikin_summary.js`, `index.html`, `app.js`, `style.css`）**:
+     - `window.SEIJISHIKIN_DATA` を `years` / `available_years` / `default_year` 構造へ拡張しつつトップレベル互換を維持（令和6年分 441/441 件 検算値を完全保持）。
+     - フィルタ欄へ常設「収支年度」セレクト（`#filter-fiscal-year`）を追加し、一覧の `政治団体`/金額・ソートヘッダー（`R○収入額`/`R○支出額`）・出典注記・詳細ポップアップ内タブ（`.modal-finance-year-tabs`）を連動切替（`escapeHtml` 40 箇所完全適用）。
+  4. **手順書・テスト拡充（`docs/seijishikin-annual-update.md`, `AGENTS.md`, `README.md`, `testing/test_seijishikin.py`, `testing/test_render_runtime.js`）**:
+     - 次年度公開時の標準手順書 `docs/seijishikin-annual-update.md` および `AGENTS.md` §5 を整備し、公開ID抽出・年度ラベル・複数年度マージ・オーバーライド読込・確認シート出力・フロント年度切替テストを追加。
+  5. **性別データ精査是正・曖昧さ回避再発防止ガード（`data.js`, `wiki_client.py`）**:
+     - ご指摘の `215 鈴木 貴子` のほか、全 712 名 Wikidata `P21` 横展開監査で同一原因（Wikipedia 曖昧さ回避ページで `P21` 欠落→デフォルト `男性` フォールバック）により誤分類されていた 3 名（`122 金子 恵美`, `466 青木 愛`, `564 小林 さやか`）を検出・アトミックに `女性` へ修正（計 4 名是正、女性議員数 142 名）。
+     - `wiki_client.py` の `GENDER_OVERRIDE_BY_ID` へ 4 名を追加し、`resolve_all_members_gender()` へ `redirects=1` 正規化解決と未解決時の `<氏名> (政治家)` 再試行ガードを実装。
+- **定量成果**: `seijishikin_summary.js`（`令和6年` 299名 / 441団体 100% 検算維持）、性別 4名是正（女性 142名 / 男性 570名）、`test_seijishikin.py`（26件 OK）、`testing/run_test_suite.py`（Gate 1〜4 全合格）。
 
 ### 【Drop 27】Track [UI-Political-Funds-List]: 政治団体名・令和6年収支額抽出・個別リスト合算表示・ポップアップ内訳表示（2026-11-28）
 - **背景・課題**: 個別リストに各議員の保有政治団体名および令和6年分政治資金収支報告書（通常2ページ目「収支の総括表」の本年の収入額・支出総額）を表示すること、また複数団体を保有する議員は一覧上で「団体名を改行並記＋金額を合算表示」し詳細ポップアップに団体別の内訳を表示することが要望された。

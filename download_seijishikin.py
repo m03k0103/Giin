@@ -179,11 +179,31 @@ def _fetch_with_guard(session, url, stream=False, timeout=30):
     return resp
 
 
-def run_crawler(out_dir=DEFAULT_OUT_DIR, delay=DEFAULT_DELAY, limit=None, index_only=False):
+def extract_release_id_from_url(url):
+    """総務省収支報告書一覧 URL から公開ID (例: SS20251128) を抽出する。"""
+    m = re.search(r'/(SS\d{8})(?:/|$)', (url or '').strip())
+    if not m:
+        raise ValueError(
+            f"URL から総務省の公開ID (SSYYYYMMDD) を抽出できませんでした: {url}"
+        )
+    return m.group(1)
+
+
+def run_crawler(out_dir=None, index_url=SG_INDEX_URL, delay=DEFAULT_DELAY, limit=None, index_only=False):
     """
-    SG/index.html を取得し、全 PDF を同一ドメイン直列かつ指定間隔以上でダウンロードする。
+    総務省 国会議員関係政治団体一覧ページ (SG/index.html) を取得し、
+    全 PDF を同一ドメイン直列かつ指定間隔以上でダウンロードする。
     """
     delay = validate_delay(delay)
+    if out_dir is None:
+        release_id = extract_release_id_from_url(index_url)
+        out_dir = os.path.join(BASE_DIR, 'seijishikin_reports', release_id)
+    else:
+        try:
+            release_id = extract_release_id_from_url(index_url)
+        except ValueError:
+            release_id = os.path.basename(os.path.normpath(out_dir))
+
     pdfs_dir = os.path.join(out_dir, 'pdfs')
     os.makedirs(pdfs_dir, exist_ok=True)
     meta_path = os.path.join(out_dir, 'index_meta.json')
@@ -191,8 +211,8 @@ def run_crawler(out_dir=DEFAULT_OUT_DIR, delay=DEFAULT_DELAY, limit=None, index_
     session = requests.Session()
     session.headers.update(DEFAULT_HEADERS)
 
-    print(f"[一覧取得] {SG_INDEX_URL}")
-    resp = _fetch_with_guard(session, SG_INDEX_URL, timeout=30)
+    print(f"[一覧取得] {index_url} (release_id={release_id})")
+    resp = _fetch_with_guard(session, index_url, timeout=30)
     # 総務省サイトは Shift_JIS (cp932)
     raw_bytes = resp.content
     html_text = None
@@ -205,14 +225,14 @@ def run_crawler(out_dir=DEFAULT_OUT_DIR, delay=DEFAULT_DELAY, limit=None, index_
     if html_text is None:
         html_text = raw_bytes.decode('cp932', errors='replace')
 
-    entries = parse_sg_index_html(html_text, base_url=SG_INDEX_URL)
+    entries = parse_sg_index_html(html_text, base_url=index_url)
     print(f"[一覧解析完了] 抽出レコード数: {len(entries)} 件")
 
     # 保存先相対パス情報を付与
     unique_urls = []
     seen_urls = set()
     for e in entries:
-        e['local_rel_path'] = os.path.join('seijishikin_reports', 'SS20251128', 'pdfs', e['pdf_filename']).replace('\\', '/')
+        e['local_rel_path'] = os.path.join('seijishikin_reports', release_id, 'pdfs', e['pdf_filename']).replace('\\', '/')
         if e['source_url'] not in seen_urls:
             seen_urls.add(e['source_url'])
             unique_urls.append((e['source_url'], e['pdf_filename']))
@@ -221,7 +241,8 @@ def run_crawler(out_dir=DEFAULT_OUT_DIR, delay=DEFAULT_DELAY, limit=None, index_
 
     jst = timezone(timedelta(hours=9))
     meta_obj = {
-        'source_index_url': SG_INDEX_URL,
+        'release_id': release_id,
+        'source_index_url': index_url,
         'fetched_at': datetime.now(jst).isoformat(timespec='seconds'),
         'total_entries': len(entries),
         'unique_pdf_count': len(unique_urls),
@@ -231,7 +252,7 @@ def run_crawler(out_dir=DEFAULT_OUT_DIR, delay=DEFAULT_DELAY, limit=None, index_
     print(f"[メタデータ保存] {meta_path}")
 
     if index_only:
-        return {'total_entries': len(entries), 'downloaded': 0, 'skipped': 0, 'failed': 0}
+        return {'release_id': release_id, 'out_dir': out_dir, 'total_entries': len(entries), 'downloaded': 0, 'skipped': 0, 'failed': 0}
 
     targets = unique_urls[:limit] if limit is not None else unique_urls
     total_targets = len(targets)
@@ -273,6 +294,8 @@ def run_crawler(out_dir=DEFAULT_OUT_DIR, delay=DEFAULT_DELAY, limit=None, index_
             print(f"[進捗 {idx}/{total_targets}] downloaded={downloaded}, skipped={skipped}, failed={len(failed)}")
 
     return {
+        'release_id': release_id,
+        'out_dir': out_dir,
         'total_entries': len(entries),
         'unique_pdfs': len(unique_urls),
         'processed': total_targets,
@@ -284,8 +307,9 @@ def run_crawler(out_dir=DEFAULT_OUT_DIR, delay=DEFAULT_DELAY, limit=None, index_
 
 
 def main():
-    parser = argparse.ArgumentParser(description='総務省 SS20251128 国会議員関係政治団体 収支報告書 PDF クローラー')
-    parser.add_argument('--out-dir', default=DEFAULT_OUT_DIR, help='保存先ディレクトリ')
+    parser = argparse.ArgumentParser(description='総務省 国会議員関係政治団体 収支報告書 PDF クローラー')
+    parser.add_argument('--url', default=SG_INDEX_URL, help='総務省 国会議員関係政治団体一覧 URL (.../SSYYYYMMDD/SG/index.html)')
+    parser.add_argument('--out-dir', default=None, help='保存先ディレクトリ（省略時は seijishikin_reports/<公開ID>）')
     parser.add_argument('--delay', type=float, default=DEFAULT_DELAY, help=f'リクエスト間隔（秒、最小 {MIN_DELAY}）')
     parser.add_argument('--limit', type=int, default=None, help='ダウンロード上限件数（テスト用）')
     parser.add_argument('--index-only', action='store_true', help='一覧メタデータのみ取得して終了')
@@ -294,6 +318,7 @@ def main():
     validate_delay(args.delay)
     result = run_crawler(
         out_dir=args.out_dir,
+        index_url=args.url,
         delay=args.delay,
         limit=args.limit,
         index_only=args.index_only,

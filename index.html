@@ -256,6 +256,13 @@
                         <!-- JavaScriptで挿入 -->
                     </select>
                 </div>
+
+                <div class="filter-group">
+                    <label for="filter-fiscal-year">収支年度:</label>
+                    <select id="filter-fiscal-year">
+                        <option value="令和6年">令和6年分</option>
+                    </select>
+                </div>
             </div>
 
             <div id="status-bar" class="status-bar">
@@ -266,7 +273,7 @@
                 <span class="legend-item"><span class="legend-badge primary"></span>通常色: 衆参公式Web（一次情報源・生年など）</span>
                 <span class="legend-item"><span class="legend-badge wiki"></span><span class="source-wiki">オレンジ色文字</span>: Wikipedia / Wikidata 補完（生年月日の月日・性別・出身地など）</span>
             </div>
-            <p class="source-note">※ 「政治団体」「R6収入額（本年の収入額）」「R6支出額（支出総額）」は総務大臣届出の「令和6年分 定期公表 国会議員関係政治団体」収支報告書に基づく表示です（都道府県選挙管理委員会届出分は対象外。複数団体を保有する議員は一覧に合算額を表示し、氏名クリックで団体別内訳を表示します）。</p>
+            <p id="members-source-note" class="source-note">※ 「政治団体」「R6収入額（本年の収入額）」「R6支出額（支出総額）」は総務大臣届出の「令和6年分 定期公表 国会議員関係政治団体」収支報告書に基づく表示です（都道府県選挙管理委員会届出分は対象外。複数団体を保有する議員は一覧に合算額を表示し、氏名クリックで団体別内訳を表示します）。</p>
 
             <div class="table-container">
                 <table id="members-table">

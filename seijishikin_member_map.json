@@ -31,6 +31,8 @@
       "matched_pdf_ocr_override": 1
     },
     "finance_extraction": {
+      "fiscal_year": "令和6年",
+      "release_id": "SS20251128",
       "processed_matched_orgs": 441,
       "verification_counts": {
         "exact": 261,

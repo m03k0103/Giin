@@ -390,12 +390,14 @@ GENDER_OVERRIDE_BY_ID = {
     "088": "男性", # 大西 洋平
     "098": "男性", # 尾崎 正直
     "103": "男性", # 鬼木 誠
+    "122": "女性", # 金子 恵美
     "131": "男性", # 川崎 ひでと
     "155": "女性", # 国光 あやの
     "165": "男性", # こうらい啓一郎
     "187": "女性", # 斉藤 りえ
     "204": "女性", # 島村 かおる
     "213": "男性", # 鈴木 俊一
+    "215": "女性", # 鈴木 貴子
     "218": "男性", # 鈴木 隼人
     "231": "女性", # 高階 恵美子
     "235": "男性", # 高鳥 修一
@@ -418,6 +420,7 @@ GENDER_OVERRIDE_BY_ID = {
     "461": "男性", # 渡辺 真太朗
 
     # 参議院
+    "466": "女性", # 青木 愛
     "478": "男性", # 安藤 裕
     "491": "男性", # 礒崎 哲史
     "492": "男性", # 磯崎 仁彦
@@ -433,6 +436,7 @@ GENDER_OVERRIDE_BY_ID = {
     "555": "男性", # 郡山 りょう
     "558": "男性", # 古賀 之士
     "560": "女性", # 小島 とも子
+    "564": "女性", # 小林 さやか
     "565": "男性", # こやり 隆史
     "572": "男性", # 櫻井 充
     "574": "女性", # 佐々木 りえ
@@ -456,54 +460,53 @@ GENDER_OVERRIDE_BY_ID = {
     "704": "男性", # 吉井 章
 }
 
-def resolve_all_members_gender(members):
+def _batch_fetch_wiki_qids(titles):
     """
-    全議員レコードに対し、Wikidata (P21) および Wikipedia 記事/カテゴリから性別（"男性" または "女性"）を網羅的に解決して辞書 {member_id: "男性" | "女性"} を返却
+    Wikipedia API (pageprops, redirects=1) でタイトル一覧から {要求タイトル: QID} を一括取得する。
     """
-    import urllib.request, urllib.parse
-    
-    gender_result = {}
-    
-    # 1. まず手動・表記ゆれ確定マッピングを適用
-    for m in members:
-        mid = str(m.get('id', ''))
-        if mid in GENDER_OVERRIDE_BY_ID:
-            gender_result[mid] = GENDER_OVERRIDE_BY_ID[mid]
-            
-    # 2. 未解決議員のリストを抽出
-    unresolved_members = [m for m in members if str(m.get('id', '')) not in gender_result]
-    if not unresolved_members:
-        return gender_result
-        
-    # 3. Wikipedia API (pageprops) で QID を一括取得
-    clean_names = [clean_member_name(m['name']) for m in unresolved_members]
-    name_to_qid = {}
-    
-    for i in range(0, len(clean_names), 50):
-        batch = clean_names[i:i+50]
+    if not titles:
+        return {}
+    title_to_qid = {}
+    unique_titles = list(dict.fromkeys(titles))
+
+    for i in range(0, len(unique_titles), 50):
+        batch = unique_titles[i:i + 50]
         titles_str = '|'.join(batch)
-        url = f"https://ja.wikipedia.org/w/api.php?action=query&prop=pageprops&titles={urllib.parse.quote(titles_str)}&format=json"
+        url = (
+            "https://ja.wikipedia.org/w/api.php?action=query&prop=pageprops&redirects=1"
+            f"&titles={urllib.parse.quote(titles_str)}&format=json"
+        )
         req = urllib.request.Request(url, headers=WIKI_HEADERS)
         try:
             with urllib.request.urlopen(req, timeout=10) as resp:
                 data = json.loads(resp.read().decode('utf-8'))
-                for pid, p in data.get('query', {}).get('pages', {}).items():
-                    if pid == '-1': continue
-                    title = p.get('title')
+                query_obj = data.get('query', {})
+                norm_map = {n['from']: n['to'] for n in query_obj.get('normalized', [])}
+                redir_map = {r['from']: r['to'] for r in query_obj.get('redirects', [])}
+                page_qids = {}
+                for pid, p in query_obj.get('pages', {}).items():
+                    if pid == '-1':
+                        continue
                     qid = p.get('pageprops', {}).get('wikibase_item')
-                    if qid and title:
-                        name_to_qid[clean_member_name(title)] = qid
+                    if qid and p.get('title'):
+                        page_qids[p['title']] = qid
+                for req_title in batch:
+                    resolved = norm_map.get(req_title, req_title)
+                    resolved = redir_map.get(resolved, resolved)
+                    if resolved in page_qids:
+                        title_to_qid[req_title] = page_qids[resolved]
         except Exception:
             pass
-            
-    # 4. Wikidata API (wbgetentities) で claims.P21 (性別) を一括照会
-    qids = list(set(name_to_qid.values()))
+    return title_to_qid
+
+
+def _batch_fetch_wikidata_gender(qids):
+    """Wikidata API (wbgetentities) で claims.P21 から {QID: '男性' | '女性'} を一括取得する。"""
+    unique_qids = list(dict.fromkeys(qids))
     qid_to_gender = {}
-    
-    for i in range(0, len(qids), 50):
-        batch = qids[i:i+50]
-        ids_str = '|'.join(batch)
-        url = f"https://www.wikidata.org/w/api.php?action=wbgetentities&ids={ids_str}&props=claims&format=json"
+    for i in range(0, len(unique_qids), 50):
+        batch = unique_qids[i:i + 50]
+        url = f"https://www.wikidata.org/w/api.php?action=wbgetentities&ids={'|'.join(batch)}&props=claims&format=json"
         req = urllib.request.Request(url, headers=WIKI_HEADERS)
         try:
             with urllib.request.urlopen(req, timeout=10) as resp:
@@ -518,19 +521,56 @@ def resolve_all_members_gender(members):
                             qid_to_gender[qid] = '女性'
         except Exception:
             pass
+    return qid_to_gender
 
-    # 5. Wikidata 判定結果を反映
-    for m in unresolved_members:
+
+def resolve_all_members_gender(members):
+    """
+    全議員レコードに対し、Wikidata (P21) および Wikipedia 記事（曖昧さ回避時の '(政治家)' 再試行を含む）から
+    性別（"男性" または "女性"）を網羅的に解決して辞書 {member_id: "男性" | "女性"} を返却。
+    """
+    gender_result = {}
+
+    # 1. まず手動・表記ゆれ確定マッピングを適用
+    for m in members:
         mid = str(m.get('id', ''))
-        clean = clean_member_name(m['name'])
-        qid = name_to_qid.get(clean)
-        if qid and qid in qid_to_gender:
-            gender_result[mid] = qid_to_gender[qid]
-            
-    # 6. 万が一の未解決分はデフォルトで安全に補完
+        if mid in GENDER_OVERRIDE_BY_ID:
+            gender_result[mid] = GENDER_OVERRIDE_BY_ID[mid]
+
+    # 2. 未解決議員のリストを抽出
+    unresolved_members = [m for m in members if str(m.get('id', '')) not in gender_result]
+    if unresolved_members:
+        # 3. 通常の記事名で Wikipedia (redirects=1) + Wikidata P21 を一括取得
+        bare_titles = [clean_member_name(m['name']) for m in unresolved_members]
+        title_to_qid = _batch_fetch_wiki_qids(bare_titles)
+        qid_to_gender = _batch_fetch_wikidata_gender(list(title_to_qid.values()))
+
+        still_unresolved = []
+        for m in unresolved_members:
+            mid = str(m.get('id', ''))
+            clean = clean_member_name(m['name'])
+            qid = title_to_qid.get(clean)
+            if qid and qid in qid_to_gender:
+                gender_result[mid] = qid_to_gender[qid]
+            else:
+                still_unresolved.append(m)
+
+        # 4. 曖昧さ回避ページや P21 欠落時は "<氏名> (政治家)" で再試行（誤デフォルト防止ガード）
+        if still_unresolved:
+            pol_titles = [f"{clean_member_name(m['name'])} (政治家)" for m in still_unresolved]
+            pol_qids = _batch_fetch_wiki_qids(pol_titles)
+            pol_genders = _batch_fetch_wikidata_gender(list(pol_qids.values()))
+            for m in still_unresolved:
+                mid = str(m.get('id', ''))
+                pol_title = f"{clean_member_name(m['name'])} (政治家)"
+                qid = pol_qids.get(pol_title)
+                if qid and qid in pol_genders:
+                    gender_result[mid] = pol_genders[qid]
+
+    # 5. 最終フォールバック
     for m in members:
         mid = str(m.get('id', ''))
         if mid not in gender_result:
             gender_result[mid] = '男性'
-            
+
     return gender_result
