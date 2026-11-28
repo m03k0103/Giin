@@ -116,6 +116,31 @@ python -m http.server 8007
   - Wikidata（https://www.wikidata.org/）
 - **日本国民年齢データ（参考情報）**:
   - 国立社会保障・人口問題研究所「人口統計資料集(2024)」表12-8「都道府県別人口の平均年齢，中位数年齢および年齢構造指数：2022年」（https://www.ipss.go.jp/syoushika/tohkei/Popular/P_Detail2024.asp?fname=T12-08.htm）に基づく
+- **国会議員関係政治団体 政治資金収支報告書データ（分析基盤）**:
+  - 出典：総務省ホームページ「令和7年11月28日公表（令和6年分 定期公表）総務大臣届出の国会議員関係政治団体の収支報告書」（https://www.soumu.go.jp/senkyo/seiji_s/seijishikin/reports/SS20251128/SG/index.html）
+  - 公共データ利用規約（第1.0版）に基づき出典を記載のうえ、PDF 1枚目画像の OCR 解析および名寄せマスターデータベースによる ID 紐づけ加工を行った管理データ（`seijishikin_member_map.json` / `seijishikin_member_map.csv`）を収録しています（PDF 本体ファイル格納先 `seijishikin_reports/` は `.gitignore` 対象）。
+
+## 政治資金収支報告書 PDF 取得・名寄せ DB・ID 紐づけ
+
+1. **国会議員 名寄せマスター DB の更新・検索**
+   ```bash
+   python member_name_db.py
+   # 氏名検索テスト
+   python member_name_db.py --lookup "石﨑 聖子" --house 参議院
+   ```
+   `data.js` の全衆参議員と戸籍名・通称名・異体字・ふりがなを `member_name_db.json` で一元管理します。
+
+2. **収支報告書 PDF のダウンロード（Git 管理対象外）**
+   ```bash
+   python download_seijishikin.py --delay 0.7
+   ```
+   `GLOBAL_RULES.md` §4 に準拠（同一ドメイン直列アクセス、最小 0.35 秒ガード、標準ブラウザヘッダー）し、`seijishikin_reports/SS20251128/pdfs/` へ保存します。
+
+3. **PDF 1枚目 OCR 読み取り & 国会議員 ID 紐づけ管理ファイル出力**
+   ```bash
+   python map_seijishikin_members.py
+   ```
+   ダウンロード済み PDF の 1 ページ目（「公職の候補者の氏名」欄）をローカル WinRT OCR で読み取り、`member_name_db.json` と照合して `seijishikin_member_map.json` および `seijishikin_member_map.csv` を生成します（増分キャッシュ `ocr_cache.json` 対応）。
 
 ## セキュリティスキャン (OWASP ZAP DAST)
 
