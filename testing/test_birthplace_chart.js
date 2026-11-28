@@ -93,11 +93,11 @@ vm.runInContext(appJs, context);
 // DOMContentLoaded 発火
 domContentLoadedCallbacks.forEach(fn => fn());
 
-// 初期値セット
+// 初期値セット (index.html のデフォルトと一致)
 getElement('birthplace-house-filter').value = 'all';
 getElement('birthplace-gender-mode').value = 'color';
-getElement('birthplace-sort').value = 'count_desc';
-getElement('birthplace-display-mode').value = 'top20';
+getElement('birthplace-sort').value = 'geo';
+getElement('birthplace-display-mode').value = 'nonzero';
 
 // fetchData を実行
 context.fetchData().then(() => {
@@ -111,7 +111,20 @@ context.fetchData().then(() => {
     console.log('Legend display (color):', legend.style.display);
     if (legend.style.display !== 'flex') throw new Error('Legend should be flex');
 
-    console.log('Top 5 rows (color mode):');
+    const getLabel = (row) => row.innerHTML.match(/bar-label">(.*?)<\/div>/)[1];
+    const defaultLabels = chart.children.map(getLabel);
+    console.log('Default geo+nonzero count:', defaultLabels.length, 'first:', defaultLabels[0], 'last:', defaultLabels[defaultLabels.length - 1]);
+    if (defaultLabels[0] !== '北海道') {
+        throw new Error(`Expected first region to be 北海道, got ${defaultLabels[0]}`);
+    }
+    if (defaultLabels[defaultLabels.length - 1] !== '日本国外') {
+        throw new Error(`Expected last region to be 日本国外, got ${defaultLabels[defaultLabels.length - 1]}`);
+    }
+    if (defaultLabels.includes('外国') || defaultLabels.includes('不明')) {
+        throw new Error('Default chart must not contain 外国 or 不明');
+    }
+
+    console.log('First 5 rows (default geo + color mode):');
     chart.children.slice(0, 5).forEach(row => {
         console.log(`  ${row.innerHTML.replace(/\s+/g, ' ').trim()}`);
         if (!row.innerHTML.includes('bar-female-badge')) throw new Error('female badge missing');
@@ -120,8 +133,26 @@ context.fetchData().then(() => {
         }
     });
 
+    // 0. all 表示モードテスト（47都道府県＋日本国外 = 48行、不明なし）
+    console.log('\n--- Testing Display Mode: all ---');
+    getElement('birthplace-display-mode').value = 'all';
+    context.renderBirthplaceChart();
+    const allLabels = chart.children.map(getLabel);
+    console.log('All mode rows:', allLabels.length, 'last:', allLabels[allLabels.length - 1]);
+    if (allLabels.length !== 48) {
+        throw new Error(`Expected 48 rows in all mode (47 prefectures + 日本国外), got ${allLabels.length}`);
+    }
+    if (allLabels[allLabels.length - 1] !== '日本国外') {
+        throw new Error(`Expected last row in all mode to be 日本国外, got ${allLabels[allLabels.length - 1]}`);
+    }
+    if (allLabels.includes('外国') || allLabels.includes('不明')) {
+        throw new Error('All mode chart must not contain 外国 or 不明');
+    }
+
     // 1. mono モードテスト
     console.log('\n--- Testing Mono Mode ---');
+    getElement('birthplace-display-mode').value = 'top20';
+    getElement('birthplace-sort').value = 'count_desc';
     getElement('birthplace-gender-mode').value = 'mono';
     context.renderBirthplaceChart();
     console.log('Legend display (mono):', legend.style.display);
@@ -138,7 +169,7 @@ context.fetchData().then(() => {
     context.renderBirthplaceChart();
     console.log('Top 5 female ratio regions:');
     chart.children.slice(0, 5).forEach(row => {
-        const label = row.innerHTML.match(/bar-label">(.*?)<\/div>/)[1];
+        const label = getLabel(row);
         const badge = row.innerHTML.match(/bar-female-badge[^>]*>(.*?)<\/span>/)[1];
         const detail = row.innerHTML.match(/bar-gender-detail">(.*?)<\/span>/)[1];
         console.log(`  ${label}: ${badge} ${detail}`);

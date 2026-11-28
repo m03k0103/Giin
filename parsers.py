@@ -264,7 +264,7 @@ for p in PREFECTURES:
 
 def extract_birthplace(text):
     """
-    経歴テキストから出身都道府県を抽出（外国出身の場合は '外国'、不明な場合は '不明'）
+    経歴テキストから出身都道府県を抽出（日本国外出身の場合は '日本国外'、不明な場合は '不明'）
     """
     if not text:
         return "不明"
@@ -282,7 +282,7 @@ def extract_birthplace(text):
                 return pref
         for kw in FOREIGN_COUNTRIES:
             if kw in target:
-                return "外国"
+                return "日本国外"
                 
     # 2. 節単位の探索
     clauses = re.split(r'[、,。\n\r○〇\t]', text)
@@ -304,10 +304,10 @@ def extract_birthplace(text):
             for base, pref in PREF_BASE_MAP.items():
                 if re.search(base + r'(?:に|で)?(?:生まれ|生れ|誕生|出身|育ち|に生まれる)', clause):
                     return pref
-            # 外国
+            # 日本国外
             for kw in FOREIGN_COUNTRIES:
                 if re.search(kw + r'[^。\n\r]*?(?:生まれ|生れ|出生|誕生|出身|に生まれる)', clause):
-                    return "外国"
+                    return "日本国外"
 
     return "不明"
 
