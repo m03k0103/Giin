@@ -1,6 +1,6 @@
 # 国会議員 属性データ可視化ダッシュボード 改善・機能拡充マスタードキュメント (Drops.md)
 
-> 最終更新: 2026-11-20  
+> 最終更新: 2026-11-28  
 > 運用規約は [`GLOBAL_RULES.md`](file:///C:/Users/m03k0/.gemini/antigravity/rules/GLOBAL_RULES.md) 第3章7項、および [`AGENTS.md`](file:///d:/dev/Giin/AGENTS.md) に準拠します。  
 > 未着手の将来構想テーマは **「Track（トラック）」** として管理し、着手・完了した個別施策単位にはその時点の最新連番を付与して **「Drop（ドロップ）」** としてアーカイブ化します。  
 > 本ドキュメントは、国会議員 属性データ可視化ダッシュボードの継続的改善ロードマップおよび実施記録を一元管理するマスタードキュメントです。
@@ -16,6 +16,7 @@
 | **Track [Testing]** | **統合テストスイート・Design Quality Gate 構築** | **`testing/run_test_suite.py` の新設・4段階品質ゲート網羅**<br>- Gate 1（静的CSS/DOM/XSS検査）、Gate 2（パーサー21件単体回帰テスト）、Gate 3（712名データ整合性検査）、Gate 4（フロントエンド描画検証）の一括自動実行 | パーサー改修時の回帰バグ防止、Design Quality Gate による品質自動保証 | **【完了】 (Drop 22)** |
 | **Track [UI-Consistency-Perf]** | **初回ソート整合・DOM最適化・XSS保護・デザインハーネス準拠** | **ソート状態のUI完全同期 & `DocumentFragment` 一括描画 & `escapeHtml` 徹底 & Slate & Blue CSS トークン・Light/Dark テーマ対応**<br>- 初回読み込み時のソート状態（`currentSort = { field: 'id', direction: 1 }`）と静的マークアップ（`ID ▲`）の100%一致<br>- 件数ステータスバーのテーブル直上配置・0件項目除外（`BAN-02`）<br>- 全テーブル描画における `escapeHtml()` の網羅適用（`BAN-10`）<br>- `Design.md` §1.1 準拠の標準 Slate & Blue CSS トークン体系および `[data-theme="dark"]` / テーマ切替ボタン | 初期表示の完全整合、一覧テーブル描画高速化、堅牢なセキュリティ、統合デザインハーネス準拠 | **【完了】 (Drop 22)** |
 | **Track [Security-ZAP-DAST]** | **脆弱性スキャン（OWASP ZAP DAST）導入 & セキュリティ強化** | **CI/CD 自動スキャン・検出脆弱性管理・ローカル安全制約・多層防御**<br>- `.github/workflows/zap-dast.yml` による DAST 自動実行（PR/push: baseline, 週次: full）<br>- `.zap/evaluate_zap_report.py`（High リスクゲート判定 & 非ローカル拒否安全ガード）<br>- `.zap/rules.tsv` による誤検知ノイズ制御および静的ホスティングヘッダー管理<br>- `docs/security-scan.md` およびローカル Docker 実行スクリプト（`scripts/`）の配備<br>- `BAN-10`（`escapeHtml` 網羅適用）と連携した DOM-based XSS 防止 | CI/CD 自動脆弱性検出、High リスク混入防止、静的ホスティング特性に応じた適切なアラート管理、安全なローカル検証環境の確立 | **【完了】 (Drop 23)** |
+| **Track [Political-Funds-Data]** | **国会議員関係政治団体 収支報告書 PDF 取得 & ID 紐づけ基盤** | **総務省公表 PDF 取得・名寄せマスター DB・PDF 1枚目 OCR 解析・管理出力**<br>- `download_seijishikin.py` による SS20251128 国会議員関係政治団体 PDF 全件取得（`seijishikin_reports/` は `.gitignore` 除外）<br>- `member_name_db.py` / `member_name_db.json` による 712 名の公式表記・異体字・通称名/ひらがなマスター管理<br>- `map_seijishikin_members.py` による PDF 1枚目画像抽出（JBIG2 フォールバック付）・WinRT OCR 読み取り・増分キャッシュ・ID 紐づけ<br>- `seijishikin_member_map.json` / `.csv` の生成と検証テスト基盤 | 政治資金収支報告書データを用いた分析基盤の構築、通称名・異体字・戸籍名の持続的な名寄せ再利用 | **【完了】 (Drop 24)** |
 | **Track [Search-Filter-UX]** | **フリーワード検索（漢字・ふりがな）& 出身地フィルタ拡張** | **氏名/ふりがなインクリメンタル検索 & 出身地フィルタ（グラフ連動）**<br>- 氏名・ふりがなによるリアルタイムインクリメンタル検索ボックスの実装<br>- 出身地ドロップダウンフィルタの追加および棒グラフ行クリック時の連動絞り込み | 特定議員の即時検索、出身地軸での議員探索UXの大幅向上 | 構想 |
 | **Track [Analytics-Expansion]** | **属性分析チャートの拡充（学歴・当選回数・年代別）** | **出身校上位ランキング・当選回数分布・年代別ヒストグラム**<br>- 年代別（20代〜80代）の棒グラフ可視化 & 性別色分け切替機能<br>- 出身校別（トップ20等）の棒グラフ可視化<br>- 当選回数別の構成比チャート（新人・中堅・ベテラン比率） | 多角的な議会デモグラフィックス分析ダッシュボードへの進化 | **一部完了(Drop 14)**<br>(年代別グラフ配備済) |
 
@@ -105,6 +106,20 @@ ZAP DAST スキャンにより検出される主要なセキュリティアラ�
 
 ---
 
+### 【Track: Political-Funds-Data】国会議員関係政治団体 収支報告書 PDF 取得 & ID 紐づけ基盤
+
+総務省公開の政治資金収支報告書（国会議員関係政治団体）PDF をローカル環境へ収集（GitHub 非公開管理）し、PDF 1枚目の候補者情報 OCR 解析と事前構築した国会議員名寄せマスターデータベースの照合を通じて、資料と国会議員 ID の紐づけ管理データを整備する。
+
+| CR ID | 分類 | 内容 | 対象ファイル | 状態 |
+|:---:|:---:|:---|:---|:---:|
+| **CR-PF-01** | GitHub除外 | **ダウンロード資料の Git 管理除外**<br>`.gitignore` に `seijishikin_reports/` を登録し、収集した PDF 群・キャッシュが GitHub にアップロードされないよう制御 | `.gitignore` | **【完了】 (Drop 24)** |
+| **CR-PF-02** | 名寄せマスターDB | **国会議員名寄せマスター DB（`member_name_db.json`）の新設**<br>`data.js` 全 712 名の公式表記名・ふりがな・異体字・通称名・戸籍名（24名の `aliases`）を一元管理し、非破壊更新と同姓同名（議院識別）の検索インデックスを構築 | `member_name_db.py`<br>`member_name_db.json` | **【完了】 (Drop 24)** |
+| **CR-PF-03** | PDF クローラー | **総務省 SS20251128 PDF クローラーの新設**<br>利用規約・`robots.txt` 確認の上、同一ドメイン直列・0.7 秒間隔（最小 0.35 秒ガード）・最新標準ブラウザヘッダー・`403`/`429` 即時中断・アトミック保存・レジューム対応により 672 件すべてを取得 | `download_seijishikin.py` | **【完了】 (Drop 24)** |
+| **CR-PF-04** | PDF OCR・ID紐づけ | **PDF 1枚目 OCR 解析・増分キャッシュ・国会議員 ID 紐づけ出力**<br>ページ回転正規化・水平罫線除去・デュアルクロップ（+ JBIG2 用 `Windows.Data.Pdf` フォールバック）・WinRT OCR バッチ処理および公式一覧クロスチェックを実施。`seijishikin_member_map.json` / `.csv` を出力 | `map_seijishikin_members.py`<br>`seijishikin_member_map.json`<br>`seijishikin_member_map.csv` | **【完了】 (Drop 24)** |
+| **CR-PF-05** | テスト & 仕様文書 | **単体・統合テストおよび利用ガイド・出典記載**<br>クローラー・名寄せDB・OCRパーサー・`.gitignore` 除外・ID参照整合性を検証する単体テストとドキュメント整備 | `testing/test_seijishikin.py`<br>`README.md`<br>`Drops.md` | **【完了】 (Drop 24)** |
+
+---
+
 ### 【Track: Search-Filter-UX】フリーワード検索（漢字・ふりがな）& 出身地フィルタ拡張
 
 議員一覧テーブルの探索性と利便性を向上させる。
@@ -129,10 +144,11 @@ ZAP DAST スキャンにより検出される主要なセキュリティアラ�
 
 ---
 
-## 3. 実装済 Drop一覧（Drop 1 〜 Drop 23）
+## 3. 実装済 Drop一覧（Drop 1 〜 Drop 24）
 
 | Drop ID | 完了日 | 施策名 | 主な変更対象 | 到達成果・定量数値 | ステータス |
 |:---:|:---:|:---|:---|:---|:---:|
+| **Drop 24** | **2026-11-28** | **Track [Political-Funds-Data]: 総務省 収支報告書 PDF 取得・名寄せマスターDB構築・OCR ID紐づけ** | `.gitignore`<br>`member_name_db.py`<br>`member_name_db.json`<br>`download_seijishikin.py`<br>`map_seijishikin_members.py`<br>`seijishikin_member_map.json`<br>`seijishikin_member_map.csv`<br>`testing/test_seijishikin.py`<br>`README.md`<br>`Drops.md` | 総務省 SS20251128 国会議員関係政治団体 PDF 全 672 件取得（失敗 0 件、`seijishikin_reports/` は `.gitignore` 除外済）。名寄せ DB (`member_name_db.json`) へ 712 名・24 名の戸籍名/通称名 `aliases`・3,895 キー登録。PDF 1枚目 WinRT OCR 照合（`exact`: 556 件 / 82.7%, `partial`: 66 件 / 9.8%, 計 92.6%）および ID 紐づけ完了（紐づけ済 441 件・ユニーク 299 名、内 `matched_official_name`: 388, `matched_alias`: 39, `matched_variant_name`: 13, `matched_pdf_ocr_override`: 1［`103520_0055.pdf` → `611 辻元 清美`］、未該当 231 件）。`test_seijishikin.py` 15 件 OK・`run_test_suite.py` Gate 1〜4 全 PASS。 | **【完了】** |
 | **Drop 23** | **2026-11-20** | **Track [Security-ZAP-DAST]: 脆弱性スキャン（OWASP ZAP DAST）パイプライン配備 & セキュリティ防御強化** | `.github/workflows/zap-dast.yml`<br>`.zap/evaluate_zap_report.py`<br>`.zap/rules.tsv`<br>`.zap/.gitignore`<br>`docs/security-scan.md`<br>`scripts/`<br>`README.md`<br>`Drops.md` | OWASP ZAP DAST 自動スキャンワークフロー（PR/push: baseline, 週次: full）新設、High リスク 0 件のゲート通過判定、非ローカル URL スキャン拒否安全ガード（`--validate-target`）、静的ホスティング向けルール制御（`rules.tsv` によるノイズ除外および CSP/SRI 等の WARN 管理）、ローカル Docker 再現スクリプト（PowerShell/Bash）および詳細仕様書（`docs/security-scan.md`）配備、`BAN-10`（`escapeHtml` 網羅適用）と連携した多層防御の確立、`test_zap_config.py` 合格。 | **【完了】** |
 | **Drop 22** | **2026-11-18** | **Track [Design-Harness]: 統合デザインハーネス準拠改修 & Design Quality Gate 統合テスト配備** | `style.css`<br>`index.html`<br>`app.js`<br>`testing/run_test_suite.py` | `Design.md` 準拠の標準 Slate & Blue トークン体系への移行、`[data-theme="dark"]` & テーマ切替ボタン（`localStorage` 永続化）、Sticky グラスモーフィズムヘッダー、初期ソート（`id` 昇順）・ヘッダー（`ID ▲`）の100%一致、件数ステータスバーのテーブル直上配置、0件選択肢除外（`BAN-02`）、全動的埋め込みへの `escapeHtml` 適用（`BAN-10`）、4段階品質ゲートを検証する `testing/run_test_suite.py` の配備（Gate 1〜4 完全合格）。 | **【完了】** |
 | **Drop 21** | **ローカルサーバー自動起動スクリプト (`start.bat`) 配備 & ポート 8007/8057 統合** | **2026-11-08** | 全プロジェクトポート規約準拠の `start.bat` 新設、ポート 8007/8057 自動探索、多重起動防止、状態記録ファイル (`.server_port`, `.server_pid`) の配備および `README.md` 更新。 |
@@ -160,6 +176,29 @@ ZAP DAST スキャンにより検出される主要なセキュリティアラ�
 ---
 
 ## 4. アーカイブ：実装済み一覧（詳細）
+
+### 【Drop 24】Track [Political-Funds-Data]: 総務省 収支報告書 PDF 取得・名寄せマスターDB構築・OCR ID紐づけ（2026-11-28）
+- **背景・課題**: 今後の資金・属性分析の下地として、総務省公開の「令和7年11月28日公表（令和6年分 定期公表）国会議員関係政治団体の収支報告書（`SS20251128`）」PDF を収集・保管し（GitHub にはアップロードしない運用）、各 PDF 1枚目（「収支報告書（その1）」右下の「国会議員関係政治団体の区分」内「公職の候補者の氏名」）を読み取って `data.js` の国会議員 ID と紐づける管理基盤が求められた。PDF にはテキスト層が存在しないスキャン画像が多く、回転角（0/90/180/270度）や複数様式、JBIG2 圧縮、さらには国会議員の戸籍名と通称名・ひらがな表記の差異への対応が必要であった。また、毎回の照合処理を避けるため、国会議員 ID・衆参表記名・名寄せ用通称名/ひらがなを管理するマスターデータベースの構築が求められた。
+- **技術的変更内容**:
+  1. `.gitignore`（更新）:
+     - ダウンロード先フォルダ `seijishikin_reports/` を Git 管理対象から除外。
+  2. `member_name_db.py`, `member_name_db.json`（新設）:
+     - `data.js` の全 712 名から `id`, `house`, `official_name`, `furigana`, 異体字展開（`variant_names`）, 通称名・戸籍名（`aliases`）を管理するマスター DB を構築（`lookup_index` 3,895 キー、同姓同名 `鬼木誠` や同音異字 `いとうたかえ` 等 5 件の衝突安全管理を実装）。
+     - 既存 `aliases` の非破壊引き継ぎ、アトミック保存を実装。総務省名簿および Wikipedia 裏取りにより確認した 24 名分の通称名・戸籍名ペア（`石﨑聖子`→`橋本聖子`, `橋本英子`→`自見はなこ`, `小川惠里子`→`山谷えり子`, `三好雅子`→`森まさこ`, `下村清`→`中条きよし`, `土肥理緒`→`友納理緒`, `井之上智子`→`浮島智子`, `大塚珠代`→`丸川珠代`, `森千里`→`森下千里`, `保岡広武`→`保岡宏武`, `川崎秀人`→`川崎ひでと`, `犬童周作`→`いんどう周作`, `釜萢敏`→`かまやち敏`, `小鑓隆史`→`こやり隆史`, `郡山玲`→`郡山りょう`, `田村麻美`→`田村まみ`, `永江孝子`→`ながえ孝子`, `森裕子`→`森ゆうこ`, `阿部俊子`→`あべ俊子`, `安藤高夫`→`安藤たかお`, `上野蛍`→`上野ほたる`, `福島瑞穂`→`福島みずほ`, `三原順子`→`三原じゅん子`, `英利アリフェヤー`→`英利アルフィヤ`）を登録。
+  3. `download_seijishikin.py`（新設）:
+     - 総務省 `robots.txt` および公共データ利用規約（第1.0版）を確認の上、`GLOBAL_RULES.md` §4 に準拠したクローラーを構築（`Chrome/156` 標準ヘッダー、`--delay 0.7` / 最小 `0.35` 秒ガード、`403`/`429` 即時中断、`.tmp` アトミック保存、レジューム対応）。
+     - `D:\dev\Giin\seijishikin_reports\SS20251128\pdfs\` へ全 672 件の PDF を取得、`index_meta.json` を保存。
+  4. `map_seijishikin_members.py`, `seijishikin_member_map.json`, `seijishikin_member_map.csv`（新設）:
+     - `pypdf` による 1 ページ目画像抽出・回転角正規化、少数（約 3〜5%）の JBIG2 圧縮 PDF に対する `Windows.Data.Pdf.PdfDocument` 一括レンダリングフォールバック、NumPy 高速水平罫線除去・デュアルクロップ、Windows 標準 `Windows.Media.Ocr`（`ja`）バッチ処理、`ocr_cache.json` による増分・差分 OCR 処理を実装。
+     - 標準様式・右寄りラベル・縦2行分割ラベル・上段ヘッダー配置等の複数帳票様式に対応する位置ベースパーサー（`parse_ocr_candidate_box`）および `resolve_member_match` を実装し、公式一覧名と PDF 実体が異なる `103520_0055.pdf`（一覧: `津島 淳` / PDF 実体: `辻元 清美`）については PDF 1 枚目記載実体に基づき `611 辻元 清美`（`matched_pdf_ocr_override`）へ紐づけ。
+     - 紐づけ管理ファイル `seijishikin_member_map.json` および `seijishikin_member_map.csv`（UTF-8 BOM 付）を出力（出典・公共データ利用規約第1.0版準拠・編集加工済である旨を明記）。
+  5. `testing/test_seijishikin.py`, `README.md`（新設・更新）:
+     - クローラー制約、名寄せ DB、OCR パーサー、`.gitignore` 除外、出力ファイル参照整合性を検証する 15 件の単体・統合テストを配備。
+- **定量成果**:
+  - 取得 PDF 数: **672 / 672 件**（`downloaded_valid_pdfs: 672`, `pending_download_pdfs: 0`, 取得失敗 `0` 件）。
+  - PDF 1枚目 OCR 照合: `exact` **556 件** (82.7%)、`partial` **66 件** (9.8%)、計 **622 / 672 件 (92.6%)** を OCR 抽出氏名で照合検証（`index_fallback` 38 件、`mismatch_or_fallback` 12 件）。
+  - 国会議員 ID 紐づけ: 紐づけ成功レコード **441 件** (65.6%)・ユニーク現職議員 **299 名**（`matched_official_name`: 388、`matched_alias`: 39、`matched_variant_name`: 13、`matched_pdf_ocr_override`: 1）。現行 `data.js` 非該当レコード **231 件** (34.4%, 前職・落選・引退議員・候補者等)。
+  - テスト検証: `testing/test_seijishikin.py` **15 件 OK**、`testing/run_test_suite.py`（Gate 1〜4・パーサー 21 件テスト・Node.js 5 スクリプト）**すべて PASS**。
 
 ### 【Drop 23】Track [Security-ZAP-DAST]: 脆弱性スキャン（OWASP ZAP DAST）パイプライン配備 & セキュリティ防御強化（2026-11-20）
 - **背景・課題**: 国会議員ダッシュボードの公開運用に伴い、Web アプリケーションとしてのセキュリティ堅牢性を客観的・自動的に担保する体制が求められていた。特に、静的サイト環境における潜在的な動的脆弱性（DOM-based XSS、安全でない外部リソース読み込み、セキュリティヘッダー不備等）を CI/CD で自動検出し、High リスクの混入を未然に防止する動的脆弱性スキャン（DAST）基盤の導入が必要であった。また、CI 上で一時起動するローカル HTTP サーバー環境特有の無害なアラートと本番環境におけるセキュリティ課題を明確に分類・管理するルール設定、および外部サーバーに対する意図しない誤スキャンを物理的に防ぐ安全制約の実装が課題であった。
