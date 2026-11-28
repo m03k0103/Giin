@@ -309,7 +309,7 @@ function renderBarChartRows(container, chartData, options) {
             if (item.barClass) {
                 barClass += ` ${item.barClass}`;
             } else {
-                if (item.name === '外国') barClass += ' foreign';
+                if (item.name === '日本国外' || item.name === '外国') barClass += ' foreign';
                 if (item.name === '不明') barClass += ' unknown';
             }
 
@@ -345,8 +345,14 @@ const PREFECTURE_ORDER = [
     '静岡県', '愛知県', '三重県', '滋賀県', '京都府', '大阪府', '兵庫県',
     '奈良県', '和歌山県', '鳥取県', '島根県', '岡山県', '広島県', '山口県',
     '徳島県', '香川県', '愛媛県', '高知県', '福岡県', '佐賀県', '長崎県',
-    '熊本県', '大分県', '宮崎県', '鹿児島県', '沖縄県', '外国', '不明'
+    '熊本県', '大分県', '宮崎県', '鹿児島県', '沖縄県', '日本国外'
 ];
+
+function normalizeBirthplace(bp) {
+    if (!bp) return '不明';
+    if (bp === '外国') return '日本国外';
+    return bp;
+}
 
 function renderBirthplaceChart() {
     const houseFilter = document.getElementById('birthplace-house-filter').value;
@@ -382,7 +388,7 @@ function renderBirthplaceChart() {
     });
     
     filteredMembers.forEach(m => {
-        const bp = m.birthplace || '不明';
+        const bp = normalizeBirthplace(m.birthplace);
         if (!statsMap[bp]) {
             statsMap[bp] = { name: bp, count: 0, male: 0, female: 0 };
         }
@@ -400,9 +406,11 @@ function renderBirthplaceChart() {
     } else {
         // 出身者がいる地域のみ (nonzero / top20)
         chartData = Object.keys(statsMap)
-            .filter(name => statsMap[name].count > 0)
+            .filter(name => name !== '不明' && statsMap[name].count > 0)
             .map(name => statsMap[name]);
     }
+    // 「不明」は0件前提で棒グラフ非表示
+    chartData = chartData.filter(item => item.name !== '不明');
 
     // ソート適用
     if (sortMode === 'count_desc') {
@@ -433,7 +441,7 @@ function renderBirthplaceChart() {
     renderBarChartRows(container, chartData, { totalCount, maxCount, genderMode });
 
     const houseLabel = houseFilter === 'all' ? '全体 (衆参両院)' : houseFilter;
-    const distinctRegions = Object.keys(statsMap).filter(k => statsMap[k].count > 0 && k !== '不明' && k !== '外国').length;
+    const distinctRegions = Object.keys(statsMap).filter(k => statsMap[k].count > 0 && k !== '不明' && k !== '日本国外' && k !== '外国').length;
     summaryEl.textContent = 
         `集計対象: ${houseLabel}（計${totalCount}名） / 出身都道府県数: ${distinctRegions}/47都道府県`;
 }
@@ -602,13 +610,15 @@ function populateBirthplaceFilter(members) {
 
     const bpCounts = {};
     members.forEach(m => {
-        const bp = m.birthplace || '不明';
-        bpCounts[bp] = (bpCounts[bp] || 0) + 1;
+        const bp = normalizeBirthplace(m.birthplace);
+        if (bp !== '不明') {
+            bpCounts[bp] = (bpCounts[bp] || 0) + 1;
+        }
     });
 
     select.innerHTML = '<option value="all">すべて (全都道府県)</option>';
     
-    // PREFECTURE_ORDER に基づき地域順（北海道〜沖縄・外国・不明）で追加
+    // PREFECTURE_ORDER に基づき地域順（北海道〜沖縄・日本国外）で追加
     const added = new Set();
     PREFECTURE_ORDER.forEach(bp => {
         const count = bpCounts[bp] || 0;
@@ -759,7 +769,7 @@ function formatMemberAttributes(m) {
     // 年齢（生年に基づくため通常色を維持）
     const ageDisplay = escapeHtml(formatAge(m.age));
 
-    const safeBplace = escapeHtml(m.birthplace || '-');
+    const safeBplace = escapeHtml(m.birthplace ? normalizeBirthplace(m.birthplace) : '-');
     const bplaceDisplay = isWikiBplace
         ? `<span class="source-wiki" title="Wikipedia（二次情報源）より取得">${safeBplace}</span>`
         : safeBplace;
@@ -929,7 +939,7 @@ function renderMembersList() {
         const matchHouse = houseFilter === 'all' || m.house === houseFilter;
         const matchGender = genderFilter === 'all' || m.gender === genderFilter;
         const matchParty = partyFilter === 'all' || m.party === partyFilter;
-        const matchBirthplace = birthplaceFilter === 'all' || (m.birthplace || '不明') === birthplaceFilter;
+        const matchBirthplace = birthplaceFilter === 'all' || normalizeBirthplace(m.birthplace) === birthplaceFilter;
         const matchSchool = schoolFilter === 'all' || (m.school || '不明') === schoolFilter;
         return matchHouse && matchGender && matchParty && matchBirthplace && matchSchool;
     });
@@ -948,8 +958,8 @@ function renderMembersList() {
             }
             return (a.id || '').localeCompare(b.id || '') * currentSort.direction;
         } else if (currentSort.field === 'birthplace') {
-            const orderA = PREFECTURE_ORDER.indexOf(a.birthplace || '不明');
-            const orderB = PREFECTURE_ORDER.indexOf(b.birthplace || '不明');
+            const orderA = PREFECTURE_ORDER.indexOf(normalizeBirthplace(a.birthplace));
+            const orderB = PREFECTURE_ORDER.indexOf(normalizeBirthplace(b.birthplace));
             const idxA = orderA !== -1 ? orderA : 999;
             const idxB = orderB !== -1 ? orderB : 999;
             if (idxA !== idxB) {

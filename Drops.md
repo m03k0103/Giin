@@ -18,6 +18,7 @@
 | **Track [Security-ZAP-DAST]** | **脆弱性スキャン（OWASP ZAP DAST）導入 & セキュリティ強化** | **CI/CD 自動スキャン・検出脆弱性管理・ローカル安全制約・多層防御**<br>- `.github/workflows/zap-dast.yml` による DAST 自動実行（PR/push: baseline, 週次: full）<br>- `.zap/evaluate_zap_report.py`（High リスクゲート判定 & 非ローカル拒否安全ガード）<br>- `.zap/rules.tsv` による誤検知ノイズ制御および静的ホスティングヘッダー管理<br>- `docs/security-scan.md` およびローカル Docker 実行スクリプト（`scripts/`）の配備<br>- `BAN-10`（`escapeHtml` 網羅適用）と連携した DOM-based XSS 防止 | CI/CD 自動脆弱性検出、High リスク混入防止、静的ホスティング特性に応じた適切なアラート管理、安全なローカル検証環境の確立 | **【完了】 (Drop 23)** |
 | **Track [Political-Funds-Data]** | **国会議員関係政治団体 収支報告書 PDF 取得 & ID 紐づけ基盤** | **総務省公表 PDF 取得・名寄せマスター DB・PDF 1枚目 OCR 解析・管理出力**<br>- `download_seijishikin.py` による SS20251128 国会議員関係政治団体 PDF 全件取得（`seijishikin_reports/` は `.gitignore` 除外）<br>- `member_name_db.py` / `member_name_db.json` による 712 名の公式表記・異体字・通称名/ひらがなマスター管理<br>- `map_seijishikin_members.py` による PDF 1枚目画像抽出（JBIG2 フォールバック付）・WinRT OCR 読み取り・増分キャッシュ・ID 紐づけ<br>- `seijishikin_member_map.json` / `.csv` の生成と検証テスト基盤 | 政治資金収支報告書データを用いた分析基盤の構築、通称名・異体字・戸籍名の持続的な名寄せ再利用 | **【完了】 (Drop 24)** |
 | **Track [UI-Member-Modal]** | **議員詳細ポップアップモーダル & 一覧列スリム化** | **氏名クリック詳細表示・外部リンク分離・学部名列のポップアップ移行**<br>- 一覧テーブルから「学部名」列を削除（11列→10列）<br>- 氏名クリックで詳細ポップアップ（`#member-detail-modal`：ふりがな・学部名含む全10項目）を表示、公式プロフィール外部リンク（🔗）を分離維持<br>- `Design.md` 標準トークン準拠（Light / Dark 両テーマ対応、`BAN-10` サニタイズ） | テーブルの横幅圧縮と詳細情報（学部名・ふりがな）の視認性確保、一覧からの公式ページ遷移の両立 | **【完了】 (Drop 25)** |
+| **Track [UI-Birthplace-Chart]** | **出身地別グラフの地域順デフォルト化 & 日本国外表現統一** | **地域順デフォルト設定・「日本国外」表現統一・「不明」0件前提非表示化**<br>- 出身地別棒グラフのデフォルト並び順を `geo`（地域順：北海道〜沖縄・日本国外）へ変更<br>- 属性値・パーサー（`extract_birthplace`）・既存データ（4件）・UI表記を「外国」から「日本国外」へ統一（再発防止・互換正規化を含む）<br>- 棒グラフおよびフィルタから「不明」（0件）を非表示化（47都道府県＋日本国外の48区分） | 都道府県並びの視認性向上、海外出身表記の統一、0件「不明」項目の除外によるグラフ整理 | **【完了】 (Drop 26)** |
 | **Track [Search-Filter-UX]** | **フリーワード検索（漢字・ふりがな）& 出身地フィルタ拡張** | **氏名/ふりがなインクリメンタル検索 & 出身地フィルタ（グラフ連動）**<br>- 氏名・ふりがなによるリアルタイムインクリメンタル検索ボックスの実装<br>- 出身地ドロップダウンフィルタの追加および棒グラフ行クリック時の連動絞り込み | 特定議員の即時検索、出身地軸での議員探索UXの大幅向上 | 構想 |
 | **Track [Analytics-Expansion]** | **属性分析チャートの拡充（学歴・当選回数・年代別）** | **出身校上位ランキング・当選回数分布・年代別ヒストグラム**<br>- 年代別（20代〜80代）の棒グラフ可視化 & 性別色分け切替機能<br>- 出身校別（トップ20等）の棒グラフ可視化<br>- 当選回数別の構成比チャート（新人・中堅・ベテラン比率） | 多角的な議会デモグラフィックス分析ダッシュボードへの進化 | **一部完了(Drop 14)**<br>(年代別グラフ配備済) |
 
@@ -133,6 +134,18 @@ ZAP DAST スキャンにより検出される主要なセキュリティアラ�
 
 ---
 
+### 【Track: UI-Birthplace-Chart】出身地別グラフの地域順デフォルト化 & 日本国外表現統一
+
+出身地別データ（棒グラフ）および出身地表示全般において、デフォルト並び順を地域順とし、「外国」の表記を「日本国外」に統一するとともに、0件である「不明」項目を非表示とする。
+
+| CR ID | 分類 | 内容 | 対象ファイル | 状態 |
+|:---:|:---:|:---|:---|:---:|
+| **CR-BC-01** | 並び順デフォルト | **出身地別棒グラフの地域順デフォルト化**<br>`#birthplace-sort` の初期選択を `geo`（地域順：北海道〜沖縄・日本国外）へ変更 | `index.html`<br>`app.js` | **【完了】 (Drop 26)** |
+| **CR-BC-02** | 表現統一・再発防止 | **「外国」→「日本国外」への表現統一（パーサー・データ・UI）**<br>`extract_birthplace()` の返却値を `"日本国外"` に変更（再発防止）、`data.js` の既存 4 件をアトミック置換、`PREFECTURE_ORDER`・選択肢・フィルタ・詳細表示を「日本国外」へ統一し `normalizeBirthplace()` 互換正規化を実装 | `parsers.py`<br>`data.js`<br>`index.html`<br>`app.js`<br>`AGENTS.md` | **【完了】 (Drop 26)** |
+| **CR-BC-03** | 不明非表示 & テスト | **「不明」0件前提非表示化 & 回帰テスト拡充**<br>`PREFECTURE_ORDER`（47都道府県＋日本国外の48区分）および棒グラフ・フィルタ描画から「不明」を除外し、`test_parsers.py`・`test_birthplace_chart.js` で地域順・48行表示・非表示を検証 | `app.js`<br>`test_parsers.py`<br>`testing/test_birthplace_chart.js`<br>`README.md` | **【完了】 (Drop 26)** |
+
+---
+
 ### 【Track: Search-Filter-UX】フリーワード検索（漢字・ふりがな）& 出身地フィルタ拡張
 
 議員一覧テーブルの探索性と利便性を向上させる。
@@ -157,10 +170,11 @@ ZAP DAST スキャンにより検出される主要なセキュリティアラ�
 
 ---
 
-## 3. 実装済 Drop一覧（Drop 1 〜 Drop 25）
+## 3. 実装済 Drop一覧（Drop 1 〜 Drop 26）
 
 | Drop ID | 完了日 | 施策名 | 主な変更対象 | 到達成果・定量数値 | ステータス |
 |:---:|:---:|:---|:---|:---|:---:|
+| **Drop 26** | **2026-11-28** | **Track [UI-Birthplace-Chart]: 出身地別グラフのデフォルト地域順化・「日本国外」表現統一・「不明」非表示化** | `index.html`<br>`app.js`<br>`parsers.py`<br>`data.js`<br>`test_parsers.py`<br>`testing/test_birthplace_chart.js`<br>`AGENTS.md`<br>`README.md`<br>`Drops.md` | 出身地別棒グラフ（`#birthplace-sort`）のデフォルト並び順を `geo`（地域順：北海道〜沖縄・日本国外）へ変更。出身地属性・パーサー（`extract_birthplace`）・既存 `data.js` 4件および UI 全体の「外国」表記を「日本国外」へ統一（`normalizeBirthplace` による後方互換正規化を実装）。棒グラフ・フィルタ・`PREFECTURE_ORDER`（48区分）から「不明」（0件）を除外。`test_birthplace_chart.js`（デフォルト地域順・`all` 48行・`外国`/`不明` 非表示検証）および `run_test_suite.py`（Gate 1〜4）・`test_seijishikin.py`（15件）全件合格。 | **【完了】** |
 | **Drop 25** | **2026-11-28** | **Track [UI-Member-Modal]: 議員詳細ポップアップ実装・外部リンクアイコン維持・一覧から学部名削除** | `index.html`<br>`app.js`<br>`style.css`<br>`testing/test_render_runtime.js`<br>`testing/run_test_suite.py`<br>`Drops.md`<br>`README.md` | 一覧テーブルから「学部名」列を削除（11列→10列）。氏名クリックで詳細ポップアップモーダル（`#member-detail-modal`：ふりがな・学部名を含む全10項目・Wikipedia出典色分け維持）を表示し、公式プロフィール外部リンク（`🔗`）を分離維持。属性フォーマット関数 `formatMemberAttributes()` の共通化によるコード重複解消。Light/Dark 両テーマ対応、`run_test_suite.py`（Gate 1〜4）・`test_render_runtime.js`・`test_seijishikin.py` 全件合格。 | **【完了】** |
 | **Drop 24** | **2026-11-28** | **Track [Political-Funds-Data]: 総務省 収支報告書 PDF 取得・名寄せマスターDB構築・OCR ID紐づけ** | `.gitignore`<br>`member_name_db.py`<br>`member_name_db.json`<br>`download_seijishikin.py`<br>`map_seijishikin_members.py`<br>`seijishikin_member_map.json`<br>`seijishikin_member_map.csv`<br>`testing/test_seijishikin.py`<br>`README.md`<br>`Drops.md` | 総務省 SS20251128 国会議員関係政治団体 PDF 全 672 件取得（失敗 0 件、`seijishikin_reports/` は `.gitignore` 除外済）。名寄せ DB (`member_name_db.json`) へ 712 名・24 名の戸籍名/通称名 `aliases`・3,895 キー登録。PDF 1枚目 WinRT OCR 照合（`exact`: 556 件 / 82.7%, `partial`: 66 件 / 9.8%, 計 92.6%）および ID 紐づけ完了（紐づけ済 441 件・ユニーク 299 名、内 `matched_official_name`: 388, `matched_alias`: 39, `matched_variant_name`: 13, `matched_pdf_ocr_override`: 1［`103520_0055.pdf` → `611 辻元 清美`］、未該当 231 件）。`test_seijishikin.py` 15 件 OK・`run_test_suite.py` Gate 1〜4 全 PASS。 | **【完了】** |
 | **Drop 23** | **2026-11-20** | **Track [Security-ZAP-DAST]: 脆弱性スキャン（OWASP ZAP DAST）パイプライン配備 & セキュリティ防御強化** | `.github/workflows/zap-dast.yml`<br>`.zap/evaluate_zap_report.py`<br>`.zap/rules.tsv`<br>`.zap/.gitignore`<br>`docs/security-scan.md`<br>`scripts/`<br>`README.md`<br>`Drops.md` | OWASP ZAP DAST 自動スキャンワークフロー（PR/push: baseline, 週次: full）新設、High リスク 0 件のゲート通過判定、非ローカル URL スキャン拒否安全ガード（`--validate-target`）、静的ホスティング向けルール制御（`rules.tsv` によるノイズ除外および CSP/SRI 等の WARN 管理）、ローカル Docker 再現スクリプト（PowerShell/Bash）および詳細仕様書（`docs/security-scan.md`）配備、`BAN-10`（`escapeHtml` 網羅適用）と連携した多層防御の確立、`test_zap_config.py` 合格。 | **【完了】** |
@@ -190,6 +204,24 @@ ZAP DAST スキャンにより検出される主要なセキュリティアラ�
 ---
 
 ## 4. アーカイブ：実装済み一覧（詳細）
+
+### 【Drop 26】Track [UI-Birthplace-Chart]: 出身地別グラフのデフォルト地域順化・「日本国外」表現統一・「不明」非表示化（2026-11-28）
+- **背景・課題**: 出身地別データ（棒グラフ）において、デフォルトの並び順を北から南への地域順とすること、また「外国」という表現を「日本国外」へ統一し、データ上 0 件となっている「不明」項目を棒グラフから非表示とすることが要望された。
+- **技術的変更内容**:
+  1. `parsers.py`, `data.js`, `test_parsers.py`:
+     - `extract_birthplace()` の海外出身返却値を `"外国"` から `"日本国外"` へ変更し、今後の再スクレイピング時の再発防止を実装（`test_parsers.py` 2ケース更新）。
+     - `data.js` 内の既存 `"birthplace": "外国"` 4件を `"日本国外"` へアトミック置換（`os.replace`）。全712名中 `"不明"` は 0件であることを確認。
+  2. `index.html`:
+     - `#birthplace-sort` の先頭選択肢を `geo`（`地域順 (北海道〜沖縄・日本国外)`、デフォルト選択）へ変更。
+     - `#birthplace-display-mode` の `all` オプション表記を `全国47都道府県＋日本国外` に更新。
+  3. `app.js`:
+     - `PREFECTURE_ORDER` から `'不明'` を削除し、`'外国'` を `'日本国外'` に置換（計48区分）。
+     - `normalizeBirthplace(bp)` ヘルパーを追加し、`renderBirthplaceChart()`、`populateBirthplaceFilter()`、`formatMemberAttributes()`、`renderMembersList()` で旧値 `'外国'` を受けた場合も `'日本国外'` として統一処理。
+     - `renderBirthplaceChart()`（`nonzero` / `top20` / `all` の全表示モード）および `populateBirthplaceFilter()` から `'不明'` を非表示化。
+  4. `testing/test_birthplace_chart.js`, `AGENTS.md`, `README.md`:
+     - `test_birthplace_chart.js` にデフォルト `geo` 地域順（先頭 `北海道`・末尾 `日本国外`）、`all` モード48行確認、`外国`/`不明` 非含確認を追加。
+     - `AGENTS.md` §3-2 および `README.md` の出身地仕様説明を更新。
+- **定量成果**: `PREFECTURE_ORDER` 48区分構成（47都道府県＋`日本国外`）、`data.js` 対象4件置換、`testing/run_test_suite.py`（Gate 1〜4）・`testing/test_birthplace_chart.js`・`testing/test_seijishikin.py`（15件）全件合格。
 
 ### 【Drop 25】Track [UI-Member-Modal]: 議員詳細ポップアップ実装・外部リンクアイコン維持・一覧から学部名削除（2026-11-28）
 - **背景・課題**: 議員個別リストの横幅を抑えつつ各議員の詳細属性（ふりがな、学部名等）を確認しやすくするため、一覧テーブルから「学部名」列を削除してポップアップ表示へ移行し、氏名クリックで詳細モーダルを表示しつつ外部リンクアイコン（🔗）による公式プロフィール遷移を維持する UI 改善が要望された。

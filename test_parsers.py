@@ -80,8 +80,8 @@ class TestExtractBirthplace(unittest.TestCase):
         self.assertEqual(extract_birthplace('大阪出身、大学進学に伴い上京'), '大阪府')
 
     def test_foreign(self):
-        self.assertEqual(extract_birthplace('台湾台北市生まれ'), '外国')
-        self.assertEqual(extract_birthplace('ブラジル・サンパウロ出身'), '外国')
+        self.assertEqual(extract_birthplace('台湾台北市生まれ'), '日本国外')
+        self.assertEqual(extract_birthplace('ブラジル・サンパウロ出身'), '日本国外')
 
     def test_unknown(self):
         self.assertEqual(extract_birthplace(''), '不明')
