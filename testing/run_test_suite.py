@@ -60,13 +60,20 @@ def run_gate1_static_checks():
             ('status-bar', '件数ステータスバー (テーブル直上)'),
             ('pagination-info', '件数情報表示スパン'),
             ('members-table', '議員一覧テーブル'),
-            ('sort-id', 'IDソートヘッダー')
+            ('sort-id', 'IDソートヘッダー'),
+            ('member-detail-modal', '議員詳細ポップアップモーダル')
         ]
         for elem_id, label in required_elements:
             if f'id="{elem_id}"' not in html and f"id='{elem_id}'" not in html:
                 errors.append(f"index.html に必須要素 '{elem_id}' ({label}) が見つかりません")
             else:
                 print(f"  ✓ 必須UI要素 '{elem_id}' ({label}) 存在確認")
+
+        # 一覧から学部名列が削除されていることの確認 (Drop 25)
+        if 'id="sort-faculty"' in html or "id='sort-faculty'" in html:
+            errors.append("index.html の一覧テーブルに削除対象の 'sort-faculty' が残っています")
+        else:
+            print("  ✓ 一覧テーブル学部名列の非表示化 (sort-faculty 非存在) 確認")
 
         # 初期ソートインジケーター確認
         if 'id="sort-id">ID ▲</th>' not in html:
