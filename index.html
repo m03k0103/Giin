@@ -266,6 +266,7 @@
                 <span class="legend-item"><span class="legend-badge primary"></span>通常色: 衆参公式Web（一次情報源・生年など）</span>
                 <span class="legend-item"><span class="legend-badge wiki"></span><span class="source-wiki">オレンジ色文字</span>: Wikipedia / Wikidata 補完（生年月日の月日・性別・出身地など）</span>
             </div>
+            <p class="source-note">※ 「政治団体」「R6収入額（本年の収入額）」「R6支出額（支出総額）」は総務大臣届出の「令和6年分 定期公表 国会議員関係政治団体」収支報告書に基づく表示です（都道府県選挙管理委員会届出分は対象外。複数団体を保有する議員は一覧に合算額を表示し、氏名クリックで団体別内訳を表示します）。</p>
 
             <div class="table-container">
                 <table id="members-table">
@@ -281,6 +282,9 @@
                             <th class="sortable" id="sort-gender">性別</th>
                             <th class="sortable" id="sort-birthplace">出身地</th>
                             <th class="sortable" id="sort-school">出身校</th>
+                            <th>政治団体</th>
+                            <th class="sortable" id="sort-income">R6収入額</th>
+                            <th class="sortable" id="sort-expenditure">R6支出額</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -307,6 +311,7 @@
     </div>
 
     <script src="data.js"></script>
+    <script src="seijishikin_summary.js"></script>
     <script src="app.js"></script>
 </body>
 </html>
