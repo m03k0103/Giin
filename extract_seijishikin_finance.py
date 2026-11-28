@@ -58,6 +58,7 @@ if sys.platform == 'win32':
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_FINANCE_CACHE = os.path.join(DEFAULT_REPORTS_DIR, 'finance_ocr_cache.json')
 DEFAULT_SUMMARY_JS = os.path.join(BASE_DIR, 'seijishikin_summary.js')
+DEFAULT_OVERRIDES_DIR = os.path.join(BASE_DIR, 'seijishikin_overrides')
 
 PS_RENDER_PAGE_SCRIPT = r"""
 param(
@@ -917,10 +918,44 @@ def _atomic_write_map_csv(filepath, records):
         raise last_err
 
 
-def build_seijishikin_summary_payload(records, source_meta=None):
+def fiscal_year_to_short_label(fiscal_year):
+    """「令和6年」→「R6」、「令和7年」→「R7」などの短縮ラベルを生成する。"""
+    s = (fiscal_year or '').strip()
+    if s in ('令和元年', '令和1年'):
+        return 'R1'
+    m = re.search(r'令和\s*(\d+)\s*年', s)
+    if m:
+        return f"R{int(m.group(1))}"
+    m = re.search(r'平成\s*(\d+)\s*年', s)
+    if m:
+        return f"H{int(m.group(1))}"
+    m = re.search(r'\b(20\d{2})\b', s)
+    if m:
+        return m.group(1)
+    return s or 'R6'
+
+
+def fiscal_year_sort_key(fiscal_year):
+    """年度を新しい順（降順ソート）で並べるための数値キーを返す。"""
+    s = (fiscal_year or '').strip()
+    if '令和元年' in s:
+        return 2019
+    m = re.search(r'令和\s*(\d+)\s*年', s)
+    if m:
+        return 2018 + int(m.group(1))
+    m = re.search(r'平成\s*(\d+)\s*年', s)
+    if m:
+        return 1988 + int(m.group(1))
+    m = re.search(r'(20\d{2})', s)
+    if m:
+        return int(m.group(1))
+    return 0
+
+
+def build_seijishikin_summary_payload(records, source_meta=None, fiscal_year=None, release_id=None, source_url=None):
     """
     seijishikin_member_map.json のレコード群から、フロントエンド参照用の
-    window.SEIJISHIKIN_DATA ペイロード（議員ID単位・複数団体合算対応）を構築する。
+    window.SEIJISHIKIN_DATA 年度別ペイロード（議員ID単位・複数団体合算対応）を構築する。
     """
     jst = timezone(timedelta(hours=9))
     by_member = {}
@@ -957,21 +992,98 @@ def build_seijishikin_summary_payload(records, source_meta=None):
         if exp is not None:
             bucket['total_expenditure'] = (bucket['total_expenditure'] or 0) + exp
 
+    src_meta = source_meta or {}
+    fy = (fiscal_year or src_meta.get('fiscal_year') or '令和6年').strip()
+    rel_id = (release_id or src_meta.get('release_id') or 'SS20251128').strip()
+    url = source_url or src_meta.get('url') or f'https://www.soumu.go.jp/senkyo/seiji_s/seijishikin/reports/{rel_id}/SG/index.html'
+    default_src = (
+        f'総務省ホームページ（公開ID: {rel_id}・{fy}分 定期公表 国会議員関係政治団体の収支報告書）'
+        if (fy != '令和6年' or rel_id != 'SS20251128')
+        else '総務省ホームページ（令和7年11月28日公表・令和6年分 定期公表 国会議員関係政治団体の収支報告書）'
+    )
+
     return {
-        'fiscal_year': '令和6年',
-        'source': (source_meta or {}).get(
-            'name',
-            '総務省ホームページ（令和7年11月28日公表・令和6年分 定期公表 国会議員関係政治団体の収支報告書）',
-        ),
-        'source_url': (source_meta or {}).get(
-            'url',
-            'https://www.soumu.go.jp/senkyo/seiji_s/seijishikin/reports/SS20251128/SG/index.html',
-        ),
+        'fiscal_year': fy,
+        'short_label': fiscal_year_to_short_label(fy),
+        'release_id': rel_id,
+        'source': src_meta.get('name', default_src),
+        'source_url': url,
         'note': '総務大臣届出の国会議員関係政治団体のみ対象（都道府県選挙管理委員会届出分は対象外）。',
         'last_updated': datetime.now(jst).isoformat(timespec='seconds'),
         'matched_member_count': len(by_member),
         'matched_org_count': sum(b['org_count'] for b in by_member.values()),
         'by_member_id': by_member,
+    }
+
+
+def load_existing_summary_js(summary_js_path):
+    """既存の seijishikin_summary.js から JSON ペイロードを読み込む。存在しない場合は None。"""
+    if not summary_js_path or not os.path.exists(summary_js_path):
+        return None
+    try:
+        with open(summary_js_path, 'r', encoding='utf-8') as f:
+            raw = f.read().strip()
+        if '=' not in raw:
+            return None
+        json_part = raw.split('=', 1)[1].rstrip(';\r\n ')
+        data = json.loads(json_part)
+        return data if isinstance(data, dict) else None
+    except Exception:
+        return None
+
+
+def merge_multi_year_summary_payload(existing_summary, new_year_payload):
+    """
+    既存の複数年度（または旧単一年度）ペイロードへ新年度の集計データを非破壊マージし、
+    最新年度をトップレベルおよび default_year に反映した統合ペイロードを構築する。
+    """
+    years = {}
+    if isinstance(existing_summary, dict):
+        if isinstance(existing_summary.get('years'), dict):
+            for yk, yv in existing_summary['years'].items():
+                if isinstance(yv, dict) and 'by_member_id' in yv:
+                    entry = dict(yv)
+                    entry.setdefault('fiscal_year', yk)
+                    entry.setdefault('short_label', fiscal_year_to_short_label(entry['fiscal_year']))
+                    entry.setdefault('release_id', 'SS20251128')
+                    years[entry['fiscal_year']] = entry
+        elif 'by_member_id' in existing_summary:
+            fy_old = existing_summary.get('fiscal_year', '令和6年')
+            entry = {
+                'fiscal_year': fy_old,
+                'short_label': existing_summary.get('short_label') or fiscal_year_to_short_label(fy_old),
+                'release_id': existing_summary.get('release_id', 'SS20251128'),
+                'source': existing_summary.get('source', ''),
+                'source_url': existing_summary.get('source_url', ''),
+                'note': existing_summary.get('note', ''),
+                'last_updated': existing_summary.get('last_updated', ''),
+                'matched_member_count': existing_summary.get('matched_member_count', len(existing_summary['by_member_id'])),
+                'matched_org_count': existing_summary.get('matched_org_count', 0),
+                'by_member_id': existing_summary['by_member_id'],
+            }
+            years[fy_old] = entry
+
+    new_fy = new_year_payload['fiscal_year']
+    years[new_fy] = new_year_payload
+
+    available_years = sorted(years.keys(), key=fiscal_year_sort_key, reverse=True)
+    default_year = available_years[0]
+    latest = years[default_year]
+
+    return {
+        'default_year': default_year,
+        'available_years': available_years,
+        'fiscal_year': latest['fiscal_year'],
+        'short_label': latest.get('short_label') or fiscal_year_to_short_label(latest['fiscal_year']),
+        'release_id': latest.get('release_id', ''),
+        'source': latest.get('source', ''),
+        'source_url': latest.get('source_url', ''),
+        'note': latest.get('note', ''),
+        'last_updated': new_year_payload.get('last_updated', latest.get('last_updated', '')),
+        'matched_member_count': latest.get('matched_member_count', 0),
+        'matched_org_count': latest.get('matched_org_count', 0),
+        'by_member_id': latest.get('by_member_id', {}),
+        'years': {y: years[y] for y in available_years},
     }
 
 
@@ -1119,146 +1231,125 @@ def _ov(inc_tot, prev, curr, exp, nxt, page_used, note):
     }
 
 
-VERIFIED_FINANCE_OVERRIDES = {
-    '100740_0007.pdf': _ov(5000000, 3000000, 2000000, 0, 5000000, 2, '手書き二重線訂正確認'),
-    '100240_0016.pdf': _ov(4468000, 0, 4468000, 3049263, 1418737, 2, '願により訂正(R8.7.17)手書き値確認'),
-    '003540_0047.pdf': _ov(47685043, 14360624, 33324419, 30129578, 17555465, 3, 'P2削除印→P3本頁追加訂正版確認'),
-    '102480_0018.pdf': _ov(7926258, 1698258, 6228000, 7885321, 40937, 2, 'P2明朝OCR欠落目視補完'),
-    '003830_0018.pdf': _ov(19818685, 3818677, 16000008, 16277378, 3541307, 2, 'P2明朝OCR欠落目視補完'),
-    '100580_0010.pdf': _ov(3941588, 3941588, 0, 2473152, 1468436, 2, '願により訂正(R8.11.6)手書き値確認'),
-    '001085_0012.pdf': _ov(1380000, 0, 1380000, 195100, 1184900, 2, 'P2先頭1・末尾00目視補完'),
-    '105610_0013.pdf': _ov(3332763, 3310297, 22466, 1182132, 2150631, 2, '二重線訂正上段確定値・支出内訳突合確認'),
-    '005100_0023.pdf': _ov(27209214, 17208448, 10000766, 18080082, 9129132, 2, 'P2目視確認'),
-    '003325_0039.pdf': _ov(25409651, 1233833, 24175818, 25004159, 405492, 2, 'P2明朝OCR欠落目視補完'),
-    '003610_0028.pdf': _ov(29906931, 969981, 28936950, 28551342, 1355589, 5, 'P2-4削除後P5確定版確認'),
-    '004510_0024.pdf': _ov(14771769, 4271578, 10500191, 9488859, 5282910, 2, 'P2明朝OCR欠落目視補完'),
-    '101070_0006.pdf': _ov(0, 0, 0, 0, 0, 2, 'P2全項目0確認'),
-    '101680_0023.pdf': _ov(51100117, 11410117, 39690000, 42400525, 8699592, 2, 'P2目視確認'),
-    '102990_0057.pdf': _ov(266941856, 172090894, 94850962, 136058560, 130883296, 2, 'P2マス目様式9桁目視確認'),
-    '005170_0009.pdf': _ov(30000000, 0, 30000000, 205000, 29795000, 2, 'P2目視確認'),
-    '100935_0014.pdf': _ov(33241487, 18740342, 14501145, 14121317, 19120170, 2, 'P2目視確認'),
-    '101820_0017.pdf': _ov(20465891, 6415311, 14050580, 9010120, 11455771, 2, '願いにより訂正(R8.7.2)手書き値確認'),
-    '001020_0027.pdf': _ov(10981187, 53105, 10928082, 10946058, 35129, 2, 'P2先頭1欠落目視補完'),
-    '104910_0015.pdf': _ov(4192616, 3792616, 400000, 4023174, 169442, 2, 'P2目視確認'),
-    '003770_0007.pdf': _ov(5334230, 0, 5334230, 0, 5334230, 2, 'P2手書きマス目値確認'),
-    '102040_0035.pdf': _ov(78579254, 77156552, 1422702, 24943843, 53635411, 2, 'P2手書き二重線訂正後確認'),
-    '004470_0046.pdf': _ov(11774261, 514184, 11260077, 11626261, 148000, 2, 'P2目視確認'),
-    '003440_0056.pdf': _ov(70672371, 24796676, 45875695, 32819593, 37852778, 3, 'P2斜線削除→P3確定版確認'),
-    '104080_0042.pdf': _ov(53560292, 16482928, 37077364, 44879263, 8681029, 2, 'P2二重線訂正上段確定値確認'),
-    '103140_0013.pdf': _ov(17808570, 8588570, 9220000, 3438772, 14369798, 2, 'P2目視確認'),
-    '104950_0018.pdf': _ov(18102022, 4962022, 13140000, 12586399, 5515623, 2, 'P2目視確認'),
-    '104450_0061.pdf': _ov(106767128, 0, 106767128, 73931909, 32835219, 2, 'P2目視確認'),
-    '104660_0069.pdf': _ov(229081103, 156055880, 73025223, 70069591, 159011512, 2, 'P2二重線訂正上段確定値確認'),
-    '102810_0028.pdf': _ov(40847214, 357214, 40490000, 40559489, 287725, 2, 'P2手書き風フォント値確認'),
-    '104930_0032.pdf': _ov(24630972, 820972, 23810000, 19645294, 4985678, 2, 'P2目視確認'),
-    '100150_0013.pdf': _ov(13421001, 13421001, 0, 2716663, 10704338, 2, 'P2目視確認'),
-    '102670_0015.pdf': _ov(94293655, 79523655, 14770000, 20969966, 73323689, 2, 'P2複数回手書き訂正確定値確認'),
-    '102270_0008.pdf': _ov(3914, 714, 3200, 2200, 1714, 2, 'P2目視確認'),
-    '003310_0027.pdf': _ov(26362008, 7702008, 18660000, 16256201, 10105807, 2, 'P2手書き二重線訂正・押印確認'),
-    '005070_0017.pdf': _ov(51098667, 40503888, 10594779, 6170979, 44927688, 2, 'P2目視確認'),
-    '105440_0010.pdf': _ov(46527915, 46525155, 2760, 1070965, 45456950, 2, 'P2目視確認'),
-    '001200_0024.pdf': _ov(8460589, 414826, 8045763, 8376894, 83695, 2, 'P2目視確認'),
-    '105490_0014.pdf': _ov(750761, 100090, 650671, 661480, 89281, 2, 'P2目視確認'),
-    '005060_0032.pdf': _ov(18798411, 0, 18798411, 18798411, 0, 2, 'P2明瞭・P3空白表除外'),
-    '100160_0027.pdf': _ov(71208080, 45815467, 25392613, 12371404, 58836676, 2, 'P2目視補完'),
-    '003760_0033.pdf': _ov(43936915, 9802591, 34134324, 27663773, 16273142, 2, 'P2目視確認'),
-    '102470_0008.pdf': _ov(106002, 105998, 4, 67400, 38602, 2, 'P2先頭1欠落目視補完'),
-    '100330_0020.pdf': _ov(12252306, 129800, 12122506, 11555481, 696825, 2, 'P2目視補完'),
-    '100340_0016.pdf': _ov(11866162, 3794162, 8072000, 4840415, 7025747, 2, 'P2目視補完'),
-    '104330_0014.pdf': _ov(10620878, 10603709, 17169, 3244955, 7375923, 2, 'P2先頭1欠落目視補完'),
-    '104740_0009.pdf': _ov(159686, 159677, 9, 1133, 158553, 2, 'P2先頭1欠落目視補完'),
-    '102210_0026.pdf': _ov(24294692, 8744139, 15550553, 4274684, 20020008, 2, 'P2目視補完'),
-    '102500_0029.pdf': _ov(116841737, 92007342, 24834395, 34939294, 81902443, 2, 'P2マス目9桁先頭1目視補完'),
-    '003430_0049.pdf': _ov(46929181, 21500437, 25428744, 21647928, 25281253, 2, 'P2目視補完'),
-    '100470_0011.pdf': _ov(53947101, 17894221, 36052880, 27456555, 26490546, 2, 'P2目視確認'),
-    '103490_0018.pdf': _ov(16012373, 9312373, 6700000, 5322027, 10690346, 2, 'P2先頭1欠落目視補完'),
-    '104580_0068.pdf': _ov(81079997, 43800879, 37279118, 29525430, 51554567, 2, 'P2目視確認'),
-    '001260_0028.pdf': _ov(36806258, 29306258, 7500000, 10014750, 26791508, 2, 'P2先頭1等欠落目視補完'),
-    '100570_0011.pdf': _ov(8902250, 5862250, 3040000, 1047447, 7854803, 2, 'P2先頭1欠落目視補完'),
-    '004550_0006.pdf': _ov(0, 0, 0, 0, 0, 2, 'P2全項目0円印刷確認'),
-    '101670_0039.pdf': _ov(43555082, 30863059, 12692023, 15200757, 28354325, 2, 'P2目視確認'),
-    '003800_0025.pdf': _ov(80039230, 63225791, 16813439, 5369786, 74669444, 2, 'P2桁欠落目視補完'),
-    '104020_0012.pdf': _ov(53764547, 53764356, 191, 26278720, 27485827, 2, 'P2目視補完'),
-    '100880_0029.pdf': _ov(22636495, 1734838, 20901657, 18203308, 4433187, 2, 'P2二重線訂正上段確定値確認'),
-    '100140_0024.pdf': _ov(20196506, 1561426, 18635080, 19814073, 382433, 2, 'P2目視補完'),
-    '101360_0009.pdf': _ov(255760, 55760, 200000, 153550, 102210, 2, 'P2先頭1欠落目視補完'),
-    '100980_0044.pdf': _ov(144862216, 78610216, 66252000, 44899907, 99962309, 3, 'P2斜線削除→P3確定版確認'),
-    '100990_0022.pdf': _ov(17688252, 14013252, 3675000, 5351099, 12337153, 2, 'P2目視確認'),
-    '103790_0005.pdf': _ov(0, 0, 0, 0, 0, 2, 'P2全項目0円印刷確認'),
-    '100230_0012.pdf': _ov(10006932, 7306486, 2700446, 4377949, 5628983, 2, 'P2目視確認'),
-    '003490_0012.pdf': _ov(10000000, 0, 10000000, 105581, 9894419, 3, 'P2注意事項→P3確定版確認'),
-    '104180_0027.pdf': _ov(35018531, 26748416, 8270115, 14062939, 20955592, 2, 'P2目視確認'),
-    '003850_0026.pdf': _ov(32673613, 14639145, 18034468, 12071955, 20601658, 2, 'P2目視確認'),
-    '001820_0020.pdf': _ov(24234380, 2935085, 21299295, 13458032, 10776348, 2, 'P2目視確認'),
-    '105630_0025.pdf': _ov(38368817, 31966008, 6402809, 7378588, 30990229, 2, 'P2目視確認'),
-    '001340_0025.pdf': _ov(13289258, 6158394, 7130864, 7312186, 5977072, 2, 'P2目視確認'),
-    '102880_0031.pdf': _ov(87060855, 32040425, 55020430, 50791511, 36269344, 2, 'P2目視確認'),
-    '102580_0041.pdf': _ov(265368863, 255184448, 10184415, 98279802, 167089061, 2, 'P2マス目9桁目視確認'),
-    '101650_0013.pdf': _ov(5000307, 0, 5000307, 624980, 4375327, 2, 'P2目視確認'),
-    '005120_0023.pdf': _ov(21601716, 11600380, 10001336, 6064400, 15537316, 2, 'P2目視確認'),
-    '101660_0011.pdf': _ov(1105101, 1105053, 48, 602305, 502796, 2, 'P2目視確認'),
-    '003360_0034.pdf': _ov(40629796, 21475504, 19154292, 21559351, 19070445, 2, 'P2手書き二重線訂正確認'),
-    '101830_0040.pdf': _ov(218087123, 170583620, 47503503, 32953182, 185133941, 2, 'P2¥記号付き金額目視確認'),
-    '102450_0047.pdf': _ov(119114433, 53284281, 65830152, 60364646, 58749787, 2, 'P2マス目9桁目視確認'),
-    '104860_0028.pdf': _ov(24487053, 19892218, 4594835, 4837691, 19649362, 2, 'P2目視確認'),
-    '101630_0029.pdf': _ov(18517000, 189210, 18327790, 10151730, 8365270, 2, 'P2目視確認'),
-    '001030_0027.pdf': _ov(9071296, 1091218, 7980078, 8017628, 1053668, 2, 'P2目視確認'),
-    '103700_0019.pdf': _ov(3143056, 390646, 2752410, 3059824, 83232, 2, 'P2目視確認'),
-    '003670_0024.pdf': _ov(37330076, 10198175, 27131901, 18007389, 19322687, 2, 'P2目視確認'),
-    '102620_0012.pdf': _ov(16096669, 15795638, 301031, 1065012, 15031657, 2, 'P2目視確認'),
-    '102940_0063.pdf': _ov(79550142, 39398045, 40152097, 41064362, 38485780, 2, 'P2目視確認'),
-    '102460_0120.pdf': _ov(209541015, 134656065, 74884950, 122271479, 87269536, 2, 'P2マス目9桁先頭桁目視確認'),
-    '103310_0069.pdf': _ov(475613740, 329921740, 145692000, 148577334, 327036406, 2, 'P2二重線訂正上段確定値9桁目視確認'),
-    '103650_0018.pdf': _ov(37153481, 26121849, 11031632, 11657649, 25495832, 2, 'P2目視確認'),
-    '104060_0032.pdf': _ov(14645992, 6645713, 8000279, 11054378, 3591614, 2, 'P2目視確認'),
-    '103340_0014.pdf': _ov(4772073, 318966, 4453107, 2790872, 1981201, 3, 'P2削除→P3本ページ追加訂正版確認'),
-    '102860_0027.pdf': _ov(8578241, 5508081, 3070160, 2816570, 5761671, 2, 'P2目視確認'),
-    '103350_0015.pdf': _ov(2130889, 630849, 1500040, 1446542, 684347, 2, 'P2目視確認'),
-    '104440_0016.pdf': _ov(8172259, 3971678, 4200581, 5566974, 2605285, 2, 'P2目視確認'),
-    '103360_0015.pdf': _ov(3257430, 3014151, 243279, 991427, 2266003, 2, 'P2マス目目視確認'),
-    '105350_0049.pdf': _ov(44601850, 13411137, 31190713, 27172300, 17429550, 2, 'P2手書き二重線訂正確認'),
-    '101450_0021.pdf': _ov(106106285, 50635616, 55470669, 13750504, 92355781, 2, 'P2目視確認'),
-    '102820_0018.pdf': _ov(48124453, 48123998, 455, 3036920, 45087533, 2, 'P2目視確認'),
-    '103860_0040.pdf': _ov(64918260, 60158116, 4760144, 36184560, 28733700, 2, 'P2目視確認'),
-    '105540_0005.pdf': _ov(0, 0, 0, 0, 0, 2, 'P2全項目0円手書き確認'),
-    '003530_0023.pdf': _ov(45883374, 27953251, 17930123, 18188007, 27695367, 2, 'P2目視確認'),
-    '103890_0032.pdf': _ov(95037206, 73147099, 21890107, 15483316, 79553890, 2, 'P2目視確認'),
-    '105370_0006.pdf': _ov(0, 0, 0, 0, 0, 2, 'P2全項目0円印刷確認'),
-    '101090_0007.pdf': _ov(0, 0, 0, 0, 0, 2, 'P2全項目0円印刷確認'),
-    '103020_0079.pdf': _ov(250215836, 160127398, 90088438, 122173524, 128042312, 2, 'P2目視確認'),
-    '104590_0032.pdf': _ov(127067496, 124189967, 2877529, 40140646, 86926850, 2, 'P2目視確認'),
-    '101480_0029.pdf': _ov(21948746, 2405598, 19543148, 20251834, 1696912, 2, 'P2目視確認'),
-    '104340_0017.pdf': _ov(23564941, 12963360, 10601581, 4115328, 19449613, 2, 'P2目視確認'),
-    '102760_0030.pdf': _ov(71110993, 33475219, 37635774, 27192439, 43918554, 2, 'P2目視確認'),
-    '001860_0032.pdf': _ov(149611000, 90319221, 59291779, 19978489, 129632511, 2, 'P2マス目9桁目視確認'),
-    '104370_0008.pdf': _ov(2120154, 2120018, 136, 117750, 2002404, 2, 'P2マス目目視確認'),
-    '102910_0006.pdf': _ov(1791953, 1791953, 0, 0, 1791953, 2, 'P2手書きマス目値確認'),
-    '104400_0056.pdf': _ov(136666959, 96117375, 40549584, 85320390, 51346569, 2, 'P2二重線訂正上段確定値9桁目視確認'),
-    '003410_0027.pdf': _ov(38431497, 16033024, 22398473, 18116384, 20315113, 2, 'P2目視確認'),
-    '001040_0028.pdf': _ov(7891538, 834692, 7056846, 6837416, 1054122, 2, 'P2目視確認'),
-    '104880_0038.pdf': _ov(19726504, 5261997, 14464507, 13756874, 5969630, 2, 'P2手書き二重線訂正確認'),
-    '104560_0031.pdf': _ov(4508111, 1867737, 2640374, 2722236, 1785875, 2, 'P2目視確認'),
-    '003880_0029.pdf': _ov(31096230, 15093856, 16002374, 19959946, 11136284, 2, 'P2手書き二重線訂正確認'),
-    '103620_0018.pdf': _ov(5726829, 1436779, 4290050, 2776732, 2950097, 2, 'P2目視確認'),
-    '104650_0019.pdf': _ov(8611000, 0, 8611000, 6324798, 2286202, 2, 'P2手書き二重線訂正確認'),
-    '101860_0028.pdf': _ov(277320103, 253334071, 23986032, 24934102, 252386001, 2, 'P2目視確認'),
-    '101210_0009.pdf': _ov(818634, 818582, 52, 140660, 677974, 2, 'P2目視確認'),
-    '104810_0030.pdf': _ov(38964640, 11036758, 27927882, 37823723, 1140917, 2, 'P2手書き二重線訂正確認'),
-    '104960_0019.pdf': _ov(17396119, 9455767, 7940352, 11184439, 6211680, 2, 'P2目視確認'),
-    '105000_0058.pdf': _ov(201548849, 145058716, 56490133, 63143204, 138405645, 2, 'P2マス目9桁目視確認'),
-    '103250_0027.pdf': _ov(118846507, 113737393, 5109114, 18454905, 100391602, 2, 'P2目視確認'),
-    '102490_0040.pdf': _ov(150672866, 130694727, 19978139, 26688558, 123984308, 2, 'P2目視確認'),
-    '005160_0022.pdf': _ov(14067971, 3402376, 10665595, 8696706, 5371265, 2, 'P2目視確認'),
-    '105130_0013.pdf': _ov(65298091, 43515517, 21782574, 10770664, 54527427, 2, 'P2網掛けセル目視確認'),
-    '105070_0006.pdf': _ov(11, 11, 0, 0, 11, 2, 'P2少額目視確認'),
-    '105200_0041.pdf': _ov(23187611, 2497503, 20690108, 22777802, 409809, 2, 'P2目視確認'),
-    '102010_0019.pdf': _ov(14067712, 2987561, 11080151, 12095300, 1972412, 2, 'P2目視確認'),
-    '104920_0055.pdf': _ov(9598107, 2828043, 6770064, 8724128, 873979, 2, 'P2目視確認'),
-    '101120_0016.pdf': _ov(1939850, 939774, 1000076, 1090612, 849238, 2, 'P2目視確認'),
-    '105270_0015.pdf': _ov(2171291, 1236485, 934806, 604125, 1567166, 2, 'P2手書きマス目値確認'),
-    '102530_0019.pdf': _ov(38787127, 37694739, 1092388, 8198300, 30588827, 2, 'P2目視確認'),
-    '105570_0022.pdf': _ov(42658757, 29578747, 13080010, 32821037, 9837720, 2, 'P2マス目目視確認'),
-}
+def load_verified_overrides(overrides_path):
+    """
+    年度別オーバーライド JSON ファイル（例: seijishikin_overrides/SS20251128.json）を読み込み、
+    全エントリに対して会計恒等式アサーション（_ov）を実行した上で辞書を返す。ファイル未存在時は {}。
+    """
+    if not overrides_path or not os.path.exists(overrides_path):
+        return {}
+    with open(overrides_path, 'r', encoding='utf-8') as f:
+        raw = json.load(f)
+    if not isinstance(raw, dict):
+        raise ValueError(f"オーバーライドファイルは JSON オブジェクト形式である必要があります: {overrides_path}")
+
+    verified = {}
+    for fn, item in raw.items():
+        verified[fn] = _ov(
+            int(item['income_total']),
+            int(item['carried_over_prev']),
+            int(item['income_current_year']),
+            int(item['expenditure_total']),
+            int(item['carried_over_next']),
+            int(item.get('page_used', 2)),
+            str(item.get('note', fn)),
+        )
+    return verified
+
+
+DEFAULT_SS20251128_OVERRIDES = os.path.join(DEFAULT_OVERRIDES_DIR, 'SS20251128.json')
+VERIFIED_FINANCE_OVERRIDES = load_verified_overrides(DEFAULT_SS20251128_OVERRIDES)
+
+
+def export_unverified_review_bundle(unverified_items, reports_dir):
+    """
+    自動検算で確定できなかった PDF（partial / unverified）の一覧 JSON (review_pending.json) と
+    目視確認用コンタクトシート画像 (review_sheet_*.png) を reports_dir へ出力する。
+    """
+    if not unverified_items:
+        return None
+
+    os.makedirs(reports_dir, exist_ok=True)
+    review_json_path = os.path.join(reports_dir, 'review_pending.json')
+    review_records = []
+    targets = []
+    seen_fn = set()
+    for item in unverified_items:
+        fn = item['pdf_filename']
+        review_records.append(dict(item))
+        if fn not in seen_fn and item.get('pdf_path') and is_valid_existing_pdf(item['pdf_path']):
+            seen_fn.add(fn)
+            targets.append((fn, item['pdf_path'], item.get('page_used') or 2))
+
+    atomic_write_json(review_json_path, {
+        'count': len(review_records),
+        'items': review_records,
+    })
+
+    sheet_paths = []
+    if targets:
+        tmp_render = os.path.join(reports_dir, '_tmp_review_render')
+        os.makedirs(tmp_render, exist_ok=True)
+        try:
+            by_page = {}
+            for fn, ppath, pnum in targets:
+                by_page.setdefault(int(pnum), []).append((fn, ppath))
+            page_images = {}
+            for pnum, p_targets in by_page.items():
+                page_idx = max(1, pnum - 1)
+                imgs = _render_and_prepare_page_images(p_targets, page_index=page_idx, render_dir=tmp_render)
+                page_images.update(imgs)
+
+            label_font = _load_anchor_font(20)
+            per_sheet = 6
+            card_w = 1360
+            header_h = 34
+            for chunk_idx in range(0, len(review_records), per_sheet):
+                chunk = review_records[chunk_idx:chunk_idx + per_sheet]
+                cards = []
+                for idx_in_chunk, rec in enumerate(chunk, start=chunk_idx + 1):
+                    fn = rec['pdf_filename']
+                    im = page_images.get(fn)
+                    if im is not None:
+                        if im.height > im.width:
+                            im = im.rotate(-90, expand=True)
+                        crop = im.convert('RGB').crop((0, 0, im.width, int(im.height * 0.58)))
+                        scale = card_w / float(crop.width)
+                        crop_h = max(120, int(crop.height * scale))
+                        body_img = crop.resize((card_w, crop_h), Image.Resampling.LANCZOS)
+                    else:
+                        crop_h = 120
+                        body_img = Image.new('RGB', (card_w, crop_h), (245, 245, 245))
+                        d_empty = ImageDraw.Draw(body_img)
+                        d_empty.text((24, 48), 'PDFページ画像を描画できませんでした（直接PDFを参照してください）', fill=(120, 40, 40), font=label_font)
+
+                    card = Image.new('RGB', (card_w, header_h + crop_h + 8), (255, 255, 255))
+                    draw = ImageDraw.Draw(card)
+                    draw.rectangle((0, 0, card_w, header_h), fill=(241, 245, 249))
+                    raw_preview = ' / '.join(str(x) for x in (rec.get('raw_texts') or [])[:5])
+                    title = f"[{idx_in_chunk}] {fn} | {rec.get('org_name', '')} | status={rec.get('status')} | OCR={raw_preview[:80]}"
+                    draw.text((12, 6), title, fill=(15, 23, 42), font=label_font)
+                    card.paste(body_img, (0, header_h))
+                    cards.append(card)
+
+                total_h = sum(c.height for c in cards)
+                sheet = Image.new('RGB', (card_w, total_h), (226, 232, 240))
+                y_cursor = 0
+                for c in cards:
+                    sheet.paste(c, (0, y_cursor))
+                    y_cursor += c.height
+                sheet_num = (chunk_idx // per_sheet) + 1
+                sheet_path = os.path.join(reports_dir, f'review_sheet_{sheet_num}.png')
+                sheet.save(sheet_path)
+                sheet_paths.append(sheet_path)
+        finally:
+            shutil.rmtree(tmp_render, ignore_errors=True)
+
+    return {
+        'json_path': review_json_path,
+        'sheet_paths': sheet_paths,
+        'count': len(review_records),
+    }
 
 
 def extract_all_finance(
@@ -1269,6 +1360,12 @@ def extract_all_finance(
     reports_dir=DEFAULT_REPORTS_DIR,
     limit=None,
     use_cache=True,
+    fiscal_year=None,
+    release_id=None,
+    source_url=None,
+    overrides_path=None,
+    merge_existing_summary=True,
+    rebuild_only=False,
 ):
     """
     seijishikin_member_map.json 内の国会議員 ID 紐づけ済み PDF の 2 ページ目収支総括表を
@@ -1277,6 +1374,18 @@ def extract_all_finance(
     with open(map_json_path, 'r', encoding='utf-8') as f:
         map_obj = json.load(f)
     records = map_obj.get('records', [])
+    src_meta = map_obj.get('source') or {}
+
+    resolved_release_id = (
+        release_id
+        or src_meta.get('release_id')
+        or os.path.basename(os.path.normpath(reports_dir))
+        or 'SS20251128'
+    )
+    resolved_fiscal_year = fiscal_year or src_meta.get('fiscal_year') or '令和6年'
+    resolved_source_url = source_url or src_meta.get('url')
+    resolved_overrides_path = overrides_path or os.path.join(DEFAULT_OVERRIDES_DIR, f'{resolved_release_id}.json')
+    active_overrides = load_verified_overrides(resolved_overrides_path)
 
     # 紐づけ済みユニーク PDF を収集
     matched_targets = []
@@ -1288,8 +1397,8 @@ def extract_all_finance(
         if fn in seen:
             continue
         seen.add(fn)
-        pdf_path = os.path.join(BASE_DIR, r.get('local_path', f'seijishikin_reports/SS20251128/pdfs/{fn}'))
-        if is_valid_existing_pdf(pdf_path):
+        pdf_path = os.path.join(BASE_DIR, r.get('local_path', f'seijishikin_reports/{resolved_release_id}/pdfs/{fn}'))
+        if is_valid_existing_pdf(pdf_path) or isinstance(r.get('finance'), dict) or fn in active_overrides:
             matched_targets.append((fn, pdf_path))
         if limit is not None and len(matched_targets) >= limit:
             break
@@ -1306,20 +1415,30 @@ def extract_all_finance(
     to_process = []
     cache_hits = 0
     file_sizes = {}
+    existing_fin_by_pdf = {
+        r['pdf_filename']: r['finance']
+        for r in records
+        if r.get('diet_member_id') and isinstance(r.get('finance'), dict)
+    }
 
     for fn, pdf_path in matched_targets:
-        fsize = os.path.getsize(pdf_path)
-        file_sizes[fn] = fsize
+        fsize = os.path.getsize(pdf_path) if os.path.exists(pdf_path) else None
+        if fsize is not None:
+            file_sizes[fn] = fsize
         cached = cache.get(fn) if use_cache else None
-        if cached and cached.get('file_size') == fsize and isinstance(cached.get('finance'), dict):
+        if cached and (fsize is None or cached.get('file_size') == fsize) and isinstance(cached.get('finance'), dict):
             finance_by_pdf[fn] = cached['finance']
             cache_hits += 1
-        else:
+        elif rebuild_only:
+            if fn in existing_fin_by_pdf:
+                finance_by_pdf[fn] = existing_fin_by_pdf[fn]
+        elif fsize is not None:
             to_process.append((fn, pdf_path))
 
     print(
-        f"[収支抽出準備] 紐づけ済PDF: {len(matched_targets)} 件 "
-        f"(キャッシュヒット: {cache_hits} 件 / 新規解析対象: {len(to_process)} 件)"
+        f"[収支抽出準備] 年度={resolved_fiscal_year} ({resolved_release_id}) / "
+        f"紐づけ済PDF: {len(matched_targets)} 件 (オーバーライド: {len(active_overrides)} 件 / "
+        f"キャッシュヒット: {cache_hits} 件 / 新規解析対象: {len(to_process)} 件)"
     )
 
     tmp_dir = os.path.join(reports_dir, '_tmp_finance_ocr')
@@ -1491,14 +1610,15 @@ def extract_all_finance(
             atomic_write_json(cache_path, cache)
             print(f"[収支キャッシュ更新] {cache_path} (登録計: {len(cache)} 件)")
 
-        # map_obj に統合（検証済みオーバーライドがあれば優先適用）
+        # map_obj に統合（年度別検証済みオーバーライドがあれば優先適用）
         ver_counts = {}
         unverified_list = []
+        unverified_items = []
         for r in records:
             if not r.get('diet_member_id'):
                 continue
             fn = r['pdf_filename']
-            fin = VERIFIED_FINANCE_OVERRIDES.get(fn) or finance_by_pdf.get(fn)
+            fin = active_overrides.get(fn) or finance_by_pdf.get(fn)
             if fin:
                 clean_fin = {
                     'income_total': fin.get('income_total'),
@@ -1514,28 +1634,64 @@ def extract_all_finance(
                 ver_counts[st] = ver_counts.get(st, 0) + 1
                 if st in ('partial', 'unverified'):
                     unverified_list.append((fn, r.get('org_name', ''), st, fin.get('raw_texts')))
+                    unverified_items.append({
+                        'pdf_filename': fn,
+                        'org_name': r.get('org_name', ''),
+                        'diet_member_id': r.get('diet_member_id'),
+                        'diet_member_name': r.get('diet_member_name', ''),
+                        'status': st,
+                        'page_used': clean_fin['page_used'],
+                        'raw_texts': fin.get('raw_texts'),
+                        'pdf_path': os.path.join(BASE_DIR, r.get('local_path', f'seijishikin_reports/{resolved_release_id}/pdfs/{fn}')),
+                    })
 
         map_obj.setdefault('summary', {})['finance_extraction'] = {
+            'fiscal_year': resolved_fiscal_year,
+            'release_id': resolved_release_id,
             'processed_matched_orgs': len(matched_targets),
             'verification_counts': ver_counts,
         }
 
-        summary_payload = build_seijishikin_summary_payload(records, source_meta=map_obj.get('source'))
+        year_summary_payload = build_seijishikin_summary_payload(
+            records,
+            source_meta=src_meta,
+            fiscal_year=resolved_fiscal_year,
+            release_id=resolved_release_id,
+            source_url=resolved_source_url,
+        )
+        if merge_existing_summary:
+            existing_summary = load_existing_summary_js(summary_js_path)
+            summary_payload = merge_multi_year_summary_payload(existing_summary, year_summary_payload)
+        else:
+            summary_payload = merge_multi_year_summary_payload(None, year_summary_payload)
 
+        review_bundle = None
         if limit is None:
             atomic_write_json(map_json_path, map_obj)
             _atomic_write_map_csv(map_csv_path, records)
             write_seijishikin_summary_js(summary_payload, summary_js_path)
             print(f"[更新完了] JSON: {map_json_path}")
             print(f"[更新完了] CSV : {map_csv_path}")
-            print(f"[生成完了] JS  : {summary_js_path}")
+            print(f"[生成完了] JS  : {summary_js_path} (収載年度: {', '.join(summary_payload.get('available_years', []))})")
+            if unverified_items:
+                review_bundle = export_unverified_review_bundle(unverified_items, reports_dir)
 
         print(f"[検算結果サマリー] {json.dumps(ver_counts, ensure_ascii=False)}")
         if unverified_list:
             print(f"[要確認 (partial/unverified)] {len(unverified_list)} 件:")
             for item in unverified_list[:25]:
                 print(" ", item)
-        return {'verification_counts': ver_counts, 'unverified': unverified_list, 'summary_payload': summary_payload}
+            if review_bundle:
+                print(f"[確認シート出力] JSON: {review_bundle['json_path']}")
+                for sp in review_bundle['sheet_paths']:
+                    print(f"[確認シート画像] {sp}")
+                print(f"[目視補正手順] {resolved_overrides_path} へ確定値を追記し、`--rebuild-only` で再反映してください。")
+        return {
+            'verification_counts': ver_counts,
+            'unverified': unverified_list,
+            'review_bundle': review_bundle,
+            'summary_payload': summary_payload,
+        }
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
@@ -1547,6 +1703,12 @@ def main():
     parser.add_argument('--summary-js', default=DEFAULT_SUMMARY_JS, help='フロントエンド用 JS 出力パス')
     parser.add_argument('--cache', default=DEFAULT_FINANCE_CACHE, help='収支 OCR キャッシュ JSON パス')
     parser.add_argument('--reports-dir', default=DEFAULT_REPORTS_DIR, help='収支報告書ディレクトリ')
+    parser.add_argument('--fiscal-year', default=None, help='対象収支年度（例: 令和7年）')
+    parser.add_argument('--release-id', default=None, help='総務省公開ID（例: SS20251128）')
+    parser.add_argument('--source-url', default=None, help='出典一覧ページ URL')
+    parser.add_argument('--overrides-json', default=None, help='年度別目視補正 JSON パス')
+    parser.add_argument('--no-merge-years', action='store_true', help='既存の過去年度データをマージせず単一年度のみ出力する')
+    parser.add_argument('--rebuild-only', action='store_true', help='新規OCRを実行せず既存キャッシュ・オーバーライドのみから再生成する')
     parser.add_argument('--limit', type=int, default=None, help='テスト用処理件数上限（limit指定時はファイル上書きしない）')
     parser.add_argument('--no-cache', action='store_true', help='キャッシュを使用せず再OCRする')
     args = parser.parse_args()
@@ -1559,6 +1721,12 @@ def main():
         reports_dir=args.reports_dir,
         limit=args.limit,
         use_cache=not args.no_cache,
+        fiscal_year=args.fiscal_year,
+        release_id=args.release_id,
+        source_url=args.source_url,
+        overrides_path=args.overrides_json,
+        merge_existing_summary=not args.no_merge_years,
+        rebuild_only=args.rebuild_only,
     )
 
 

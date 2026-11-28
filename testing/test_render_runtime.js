@@ -252,4 +252,79 @@ if (!getElement('sort-expenditure').textContent.includes('▼')) {
 }
 console.log('7. R6 income & expenditure sort checks passed!');
 
-console.log('\nALL DROP 22, DROP 25 & DROP 27 UNIT CHECKS PASSED SUCCESSFULLY!');
+// 8. Multi-Year Switching & Modal Year Tabs (Drop 28)
+const fySelect = getElement('filter-fiscal-year');
+if (fySelect.value !== '令和6年') {
+    throw new Error(`Expected initial filter-fiscal-year value '令和6年', got '${fySelect.value}'`);
+}
+if (!getElement('members-source-note').textContent.includes('R6収入額')) {
+    throw new Error('Source note must mention R6収入額 for 令和6年');
+}
+
+vm.runInContext(`
+    const mockY6 = window.SEIJISHIKIN_DATA.years ? window.SEIJISHIKIN_DATA.years['令和6年'] : window.SEIJISHIKIN_DATA;
+    initSeijishikinYears({
+        default_year: '令和7年',
+        available_years: ['令和7年', '令和6年'],
+        years: {
+            '令和7年': {
+                fiscal_year: '令和7年',
+                short_label: 'R7',
+                release_id: 'SS20261127',
+                by_member_id: {
+                    '001': {
+                        total_income: 8888000,
+                        total_expenditure: 4444000,
+                        org_count: 1,
+                        orgs: [{
+                            org_name: 'テスト令和7政治団体',
+                            income: 8888000,
+                            expenditure: 4444000,
+                            verified: 'exact',
+                            pdf_filename: 'mock_r7.pdf',
+                            source_url: 'https://www.soumu.go.jp/mock_r7.pdf'
+                        }]
+                    }
+                }
+            },
+            '令和6年': mockY6
+        }
+    });
+    currentSort = { field: 'id', direction: 1 };
+    applyFiscalYearToMembers(currentFiscalYear);
+    populateFiscalYearFilter();
+    updateFiscalYearUI();
+    updateSortHeaders();
+    renderMembersList();
+`, context);
+
+if (getElement('filter-fiscal-year').value !== '令和7年') {
+    throw new Error('Fiscal year selector must default to latest year 令和7年 when 2 years exist');
+}
+if (!getElement('sort-income').textContent.includes('R7収入額') || !getElement('sort-expenditure').textContent.includes('R7支出額')) {
+    throw new Error('Sort headers must dynamically update to R7収入額 / R7支出額');
+}
+if (!tbody.children[0].innerHTML.includes('8,888,000円') || !tbody.children[0].innerHTML.includes('テスト令和7政治団体')) {
+    throw new Error('Table row 001 must render R7 data after switching to 令和7年');
+}
+
+vm.runInContext("openMemberModal('001')", context);
+const modalBodyY7 = getElement('modal-member-body').innerHTML;
+if (!modalBodyY7.includes('modal-finance-year-tabs') || !modalBodyY7.includes('令和7年分') || !modalBodyY7.includes('令和6年分')) {
+    throw new Error('Modal must show year switch tabs when >=2 years exist');
+}
+if (!modalBodyY7.includes('テスト令和7政治団体') || !modalBodyY7.includes('R7収入額')) {
+    throw new Error('Modal must default to selected year 令和7年 breakdown');
+}
+vm.runInContext("openMemberModal('001', '令和6年')", context);
+const modalBodyY6Tab = getElement('modal-member-body').innerHTML;
+if (!modalBodyY6Tab.includes('自由主義研究会') || !modalBodyY6Tab.includes('5,936,824円')) {
+    throw new Error('Modal year tab switch to 令和6年 must display 令和6年 breakdown');
+}
+vm.runInContext("handleFiscalYearChange('令和6年')", context);
+if (!getElement('sort-income').textContent.includes('R6収入額') || !tbody.children[0].innerHTML.includes('5,936,824円')) {
+    throw new Error('Switching filter-fiscal-year back to 令和6年 must restore R6 header and values');
+}
+console.log('8. Multi-year selector, dynamic headers & modal year tab checks passed!');
+
+console.log('\nALL DROP 22, DROP 25, DROP 27 & DROP 28 UNIT CHECKS PASSED SUCCESSFULLY!');

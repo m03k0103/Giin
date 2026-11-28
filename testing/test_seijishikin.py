@@ -565,6 +565,102 @@ class TestFinanceExtraction(unittest.TestCase):
         self.assertEqual(summary['matched_member_count'], len(summary['by_member_id']))
         self.assertIn('001', summary['by_member_id'])
         self.assertGreaterEqual(summary['by_member_id']['001']['org_count'], 2)
+        self.assertIn('available_years', summary)
+        self.assertIn('years', summary)
+        self.assertIn(summary['default_year'], summary['years'])
+
+    def test_extract_release_id_and_fiscal_year_helpers(self):
+        from download_seijishikin import extract_release_id_from_url
+        self.assertEqual(
+            extract_release_id_from_url('https://www.soumu.go.jp/senkyo/seiji_s/seijishikin/reports/SS20251128/SG/index.html'),
+            'SS20251128',
+        )
+        self.assertEqual(
+            extract_release_id_from_url('https://www.soumu.go.jp/senkyo/seiji_s/seijishikin/reports/SS20261127/SG/index.html'),
+            'SS20261127',
+        )
+        with self.assertRaises(ValueError):
+            extract_release_id_from_url('https://www.soumu.go.jp/senkyo/index.html')
+
+        self.assertEqual(self.fin.fiscal_year_to_short_label('令和6年'), 'R6')
+        self.assertEqual(self.fin.fiscal_year_to_short_label('令和7年'), 'R7')
+        self.assertEqual(self.fin.fiscal_year_to_short_label('令和元年'), 'R1')
+        ordered = sorted(['令和6年', '令和7年', '令和元年'], key=self.fin.fiscal_year_sort_key, reverse=True)
+        self.assertEqual(ordered, ['令和7年', '令和6年', '令和元年'])
+
+    def test_load_verified_overrides_and_production_file(self):
+        import json
+        import tempfile
+        root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        prod_ov = os.path.join(root_dir, 'seijishikin_overrides', 'SS20251128.json')
+        self.assertTrue(os.path.exists(prod_ov), 'seijishikin_overrides/SS20251128.json が存在しません')
+        loaded_prod = self.fin.load_verified_overrides(prod_ov)
+        self.assertEqual(len(loaded_prod), 138)
+
+        self.assertEqual(self.fin.load_verified_overrides(os.path.join(root_dir, 'nonexistent_xyz.json')), {})
+
+        with tempfile.TemporaryDirectory() as tmpd:
+            bad_path = os.path.join(tmpd, 'bad.json')
+            with open(bad_path, 'w', encoding='utf-8') as f:
+                json.dump({'bad.pdf': {
+                    'income_total': 1000, 'carried_over_prev': 100, 'income_current_year': 200,
+                    'expenditure_total': 100, 'carried_over_next': 900, 'page_used': 2, 'note': 'bad',
+                }}, f)
+            with self.assertRaises(AssertionError):
+                self.fin.load_verified_overrides(bad_path)
+
+    def test_merge_multi_year_summary_payload_preserves_past_year(self):
+        y6 = self.fin.build_seijishikin_summary_payload(
+            [{
+                'diet_member_id': '001',
+                'org_name': 'テストR6会',
+                'pdf_filename': 'r6.pdf',
+                'source_url': 'https://example.com/SS20251128/r6.pdf',
+                'finance': {'income_current_year': 1000, 'expenditure_total': 500, 'verified': 'exact'},
+            }],
+            fiscal_year='令和6年',
+            release_id='SS20251128',
+        )
+        y7 = self.fin.build_seijishikin_summary_payload(
+            [{
+                'diet_member_id': '001',
+                'org_name': 'テストR7会',
+                'pdf_filename': 'r7.pdf',
+                'source_url': 'https://example.com/SS20261127/r7.pdf',
+                'finance': {'income_current_year': 2200, 'expenditure_total': 900, 'verified': 'exact'},
+            }],
+            fiscal_year='令和7年',
+            release_id='SS20261127',
+        )
+        merged_1 = self.fin.merge_multi_year_summary_payload(None, y6)
+        merged_2 = self.fin.merge_multi_year_summary_payload(merged_1, y7)
+
+        self.assertEqual(merged_2['default_year'], '令和7年')
+        self.assertEqual(merged_2['available_years'], ['令和7年', '令和6年'])
+        self.assertEqual(merged_2['short_label'], 'R7')
+        self.assertEqual(merged_2['by_member_id']['001']['total_income'], 2200)
+        self.assertEqual(merged_2['years']['令和6年']['by_member_id']['001']['total_income'], 1000)
+
+    def test_export_unverified_review_bundle(self):
+        import json
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmpd:
+            bundle = self.fin.export_unverified_review_bundle(
+                [{
+                    'pdf_filename': 'dummy.pdf',
+                    'org_name': '確認テスト団体',
+                    'status': 'partial',
+                    'page_used': 2,
+                    'raw_texts': ['100', '[blank]'],
+                }],
+                tmpd,
+            )
+            self.assertIsNotNone(bundle)
+            self.assertTrue(os.path.exists(bundle['json_path']))
+            with open(bundle['json_path'], 'r', encoding='utf-8') as f:
+                data = json.load(f)
+            self.assertEqual(data['count'], 1)
+            self.assertEqual(data['items'][0]['pdf_filename'], 'dummy.pdf')
 
 
 if __name__ == '__main__':

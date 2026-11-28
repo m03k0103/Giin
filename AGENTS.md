@@ -112,3 +112,19 @@
    python scraper.py --wiki-enrich -i 056,226
    ```
    - `data.js` 内で出身地や生年月日が「不明」となっているレコードに対し、Wikipedia / Wikidata から属性を自動照会・安全に補完する（`manualLock: true` レコードは保護）。
+
+---
+
+## 5. 政治資金収支報告書 次年度データ更新運用規約
+
+総務省ホームページで次年度（例: 令和7年分）の国会議員関係政治団体 収支報告書一覧 URL が公開され、ユーザーから一覧 URL（`.../SSYYYYMMDD/SG/index.html`）と対象年度が連携された場合は、**年1回定期実行などの自動化設定は行わず**、以下のオンデマンド手順でサイトへ反映する（詳細手順: [`docs/seijishikin-annual-update.md`](file:///d:/dev/Giin/docs/seijishikin-annual-update.md)）：
+
+1. **一括更新 CLI の実行**:
+   ```bash
+   python update_seijishikin_year.py --url "<SG_INDEX_URL>" --fiscal-year "<令和○年>"
+   ```
+   - 既存過去年度（令和6年分等）を非破壊で保持したまま、`seijishikin_reports/<公開ID>/` へ取得・OCR 名寄せ・収支抽出を行い、`seijishikin_summary.js`（`window.SEIJISHIKIN_DATA.years`）へ新年度を追加マージする。
+2. **未確定 PDF の目視補正と再ビルド**:
+   - `partial` / `unverified` が残った場合は自動出力された `seijishikin_reports/<公開ID>/review_pending.json` および `review_sheet_*.png` を目視確認し、`seijishikin_overrides/<公開ID>.json` へ会計恒等式検証済みの確定値を記録した上で `--rebuild-only` を実行する（100% 検算確定を必須とする）。
+3. **検証・公開**:
+   - `python testing/run_test_suite.py`（Gate 1〜4）・`python -m unittest testing/test_seijishikin.py -v` およびブラウザ実画面確認を実施した上でコミット・プッシュする。`seijishikin_reports/` は絶対に Git 管理へ含めないこと。

@@ -105,7 +105,7 @@ python -m http.server 8007
 - **会派別データ**: 各政党・会派ごとの平均年齢・中央値・最高年齢・所属人数を一覧表示します。
 - **出身地別データ（棒グラフ）**: 都道府県別・日本国外の議員数を横棒グラフで視覚化します（不明は0件前提で非表示）。議院別（全体/衆議院/参議院）、性別表示切替（色分けあり/なし）、並び順（デフォルト：地域順 / 議員数順 / 女性比率が高い順・低い順）、表示対象（出身者がいる地域のみ/上位20地域/全国47都道府県＋日本国外）の切り替え、各地域の「女性比率バッジ」の常時表示に対応しています。
 - **年代別データ（棒グラフ）**: 20代から80代までの各世代の議員数を横棒グラフで視覚化します。議院別（全体/衆議院/参議院）の絞り込み、並び順（若い順/高い順/議員数順/女性比率が高い順・低い順）の変更に加え、「性別の色分けあり（男性・女性スタックバー＋凡例表示）」と「性別の色分けなし（単色バー）」の切り替え、各世代の「女性比率バッジ」の常時表示に対応しています。
-- **個別リスト**: 全議員のID、氏名、議院、会派、当選回数、生年月日、年齢、性別、出身地、出身校、政治団体、R6収入額（本年の収入額）、R6支出額（支出総額）の全13列を一覧表示します。「議院」「性別」「会派」「出身地」「出身校」による複合絞り込み、および「ID」「氏名」「会派」「当選回数」「年齢」「性別」「出身地」「出身校」「R6収入額」「R6支出額」列での昇順・降順ソートが可能です（R6収支の未該当 `-` は昇順・降順問わず常に末尾に配置）。複数の国会議員関係政治団体を保有する議員は、団体名を改行並記し、金額を合算表示します。氏名をクリックすると詳細ポップアップ（ふりがな・学部名を含む全属性、関係政治団体の団体別収支内訳・合計行・総務省PDFリンク、公式プロフィールリンク）が表示され、氏名横の `🔗` アイコンから直接公式プロフィールページを開くことができます。
+- **個別リスト**: 全議員のID、氏名、議院、会派、当選回数、生年月日、年齢、性別、出身地、出身校、政治団体、収入額（本年の収入額）、支出額（支出総額）の全13列を一覧表示します（最大幅 `1520px` のワイドレイアウト＆見切れ・縦折り返し抑制）。「議院」「性別」「会派」「出身地」「出身校」による複合絞り込みと、**「収支年度」切替（デフォルト最新年度）**、および「ID」「氏名」「会派」「当選回数」「年齢」「性別」「出身地」「出身校」「R○収入額」「R○支出額」列での昇順・降順ソートが可能です（収支未該当 `-` は昇順・降順問わず常に末尾に配置）。複数の国会議員関係政治団体を保有する議員は、団体名を改行並記し、金額を合算表示します。氏名をクリックすると詳細ポップアップ（ふりがな・学部名を含む全属性、関係政治団体の団体別収支内訳・合計行・総務省PDFリンク・複数年度時ポップアップ内年度切替タブ、公式プロフィールリンク）が表示され、氏名横の `🔗` アイコンから直接公式プロフィールページを開くことができます。
 
 ## 情報源
 - **一次情報源**:
@@ -117,36 +117,33 @@ python -m http.server 8007
 - **日本国民年齢データ（参考情報）**:
   - 国立社会保障・人口問題研究所「人口統計資料集(2024)」表12-8「都道府県別人口の平均年齢，中位数年齢および年齢構造指数：2022年」（https://www.ipss.go.jp/syoushika/tohkei/Popular/P_Detail2024.asp?fname=T12-08.htm）に基づく
 - **国会議員関係政治団体 政治資金収支報告書データ（総務省公表資料）**:
-  - 出典：総務省ホームページ「令和7年11月28日公表（令和6年分 定期公表）総務大臣届出の国会議員関係政治団体の収支報告書」（https://www.soumu.go.jp/senkyo/seiji_s/seijishikin/reports/SS20251128/SG/index.html）
-  - 公共データ利用規約（第1.0版）に基づき出典を記載のうえ、PDF 1枚目の「公職の候補者の氏名」による名寄せ ID 紐づけデータ（`seijishikin_member_map.json` / `seijishikin_member_map.csv`）および 2ページ目「収支の総括表」から抽出した令和6年収支集計データ（`seijishikin_summary.js`）を収録しています（都道府県選挙管理委員会届出分は対象外。PDF 本体格納先 `seijishikin_reports/` は `.gitignore` 対象）。
+  - 出典：総務省ホームページ「定期公表 総務大臣届出の国会議員関係政治団体の収支報告書」（令和6年分：https://www.soumu.go.jp/senkyo/seiji_s/seijishikin/reports/SS20251128/SG/index.html）
+  - 公共データ利用規約（第1.0版）に基づき出典を記載のうえ、PDF 1枚目の「公職の候補者の氏名」による名寄せ ID 紐づけデータ（`seijishikin_member_map.json` / `seijishikin_member_map.csv`）および 2ページ目「収支の総括表」から抽出した年度別集計データ（複数年度対応 `seijishikin_summary.js`）を収録しています（都道府県選挙管理委員会届出分は対象外。PDF 本体格納先 `seijishikin_reports/` は `.gitignore` 対象）。
 
-## 政治資金収支報告書 PDF 取得・名寄せ DB・収支抽出
+## 政治資金収支報告書 PDF 取得・名寄せ DB・次年度データ更新
 
-1. **国会議員 名寄せマスター DB の更新・検索**
+次年度の収支報告書一覧 URL が公開された際は、ワンストップ CLI `update_seijishikin_year.py` により過去年度を保持したまま一括反映できます（詳細手順は [docs/seijishikin-annual-update.md](docs/seijishikin-annual-update.md) を参照）。
+
+1. **次年度データの一括取得〜OCR〜複数年度反映（推奨）**
    ```bash
+   python update_seijishikin_year.py \
+     --url "https://www.soumu.go.jp/senkyo/seiji_s/seijishikin/reports/SS20261127/SG/index.html" \
+     --fiscal-year "令和7年"
+   ```
+   - `download_seijishikin.py` → `map_seijishikin_members.py` → `extract_seijishikin_finance.py` を一気通貫で実行し、既存年度を保持したまま `seijishikin_summary.js` を更新します。
+   - 自動検算未確定 PDF がある場合は `seijishikin_reports/<公開ID>/review_pending.json` と `review_sheet_*.png` を自動出力するため、年度別補正ファイル（`seijishikin_overrides/<公開ID>.json`）へ確定値を追記後に `--rebuild-only` を実行してください。
+
+2. **個別スクリプトによる段階実行・保守**
+   ```bash
+   # 名寄せマスター DB 更新
    python member_name_db.py
-   # 氏名検索テスト
-   python member_name_db.py --lookup "石﨑 聖子" --house 参議院
+   # 指定 URL の PDF ダウンロード
+   python download_seijishikin.py --url "<SG_INDEX_URL>" --delay 0.7
+   # PDF 1枚目 OCR & ID 紐づけ
+   python map_seijishikin_members.py --reports-dir seijishikin_reports/<公開ID> --fiscal-year "<令和○年>"
+   # 2ページ目 収支抽出 & キャッシュ・オーバーライドからの再構築
+   python extract_seijishikin_finance.py --rebuild-only
    ```
-   `data.js` の全衆参議員と戸籍名・通称名・異体字・ふりがなを `member_name_db.json` で一元管理します。
-
-2. **収支報告書 PDF のダウンロード（Git 管理対象外）**
-   ```bash
-   python download_seijishikin.py --delay 0.7
-   ```
-   `GLOBAL_RULES.md` §4 に準拠（同一ドメイン直列アクセス、最小 0.35 秒ガード、標準ブラウザヘッダー）し、`seijishikin_reports/SS20251128/pdfs/` へ保存します。
-
-3. **PDF 1枚目 OCR 読み取り & 国会議員 ID 紐づけ管理ファイル出力**
-   ```bash
-   python map_seijishikin_members.py
-   ```
-   ダウンロード済み PDF の 1 ページ目（「公職の候補者の氏名」欄）をローカル WinRT OCR で読み取り、`member_name_db.json` と照合して `seijishikin_member_map.json` および `seijishikin_member_map.csv` を生成します（増分キャッシュ `ocr_cache.json` 対応）。
-
-4. **令和6年 収支総額抽出（2ページ目 収支の総括表）& ダッシュボード用データ出力**
-   ```bash
-   python extract_seijishikin_finance.py
-   ```
-   紐づけ済み政治団体の PDF 2ページ目（未記載時は 3/4/5 ページ目フォールバック）から「本年の収入額」「支出総額」等を抽出し、2つの会計恒等式による検算を経て `seijishikin_summary.js` および `seijishikin_member_map.json` / `.csv` をアトミック更新します。
 
 ## セキュリティスキャン (OWASP ZAP DAST)
 
