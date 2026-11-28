@@ -102,6 +102,8 @@ const globalMock = {
     console: console,
     Date: Date,
     Math: Math,
+    Number: Number,
+    isFinite: isFinite,
     parseInt: parseInt,
     parseFloat: parseFloat,
     String: String,
@@ -116,6 +118,9 @@ const context = vm.createContext(globalMock);
 
 const dataJs = fs.readFileSync('data.js', 'utf8');
 vm.runInContext(dataJs, context);
+
+const summaryJs = fs.readFileSync('seijishikin_summary.js', 'utf8');
+vm.runInContext(summaryJs, context);
 
 const appJs = fs.readFileSync('app.js', 'utf8');
 vm.runInContext(appJs, context);
@@ -167,15 +172,15 @@ if (tbody.children.length !== 712) {
     throw new Error(`Expected 712 rows, got ${tbody.children.length}`);
 }
 
-// Check first row ID & 10-column layout (Drop 25)
+// Check first row ID & 13-column layout (Drop 27)
 const firstRow = tbody.children[0];
 console.log('   First row HTML sample:', firstRow.innerHTML.slice(0, 120));
 if (!firstRow.innerHTML.includes('001')) {
     throw new Error('First row should have ID 001 under ascending ID sort');
 }
-const tdMatches = firstRow.innerHTML.match(/<td>/g) || [];
-if (tdMatches.length !== 10) {
-    throw new Error(`Expected 10 columns (without faculty column), got ${tdMatches.length}`);
+const tdMatches = firstRow.innerHTML.match(/<td(?:\s|>)/g) || [];
+if (tdMatches.length !== 13) {
+    throw new Error(`Expected 13 columns (with political org, R6 income, and R6 expenditure columns), got ${tdMatches.length}`);
 }
 if (firstRow.innerHTML.includes('工学部')) {
     throw new Error('Faculty should not appear directly inside the table row');
@@ -183,8 +188,14 @@ if (firstRow.innerHTML.includes('工学部')) {
 if (!firstRow.innerHTML.includes('class="member-name-btn"') || !firstRow.innerHTML.includes('class="profile-link-icon"')) {
     throw new Error('Name cell must include both member-name-btn and profile-link-icon');
 }
+if (!firstRow.innerHTML.includes('class="org-name-list"') || !firstRow.innerHTML.includes('自由主義研究会') || !firstRow.innerHTML.includes('東京逢友会')) {
+    throw new Error('First row (ID 001) should render stacked multi-org names in org-name-list');
+}
+if (!firstRow.innerHTML.includes('5,936,824円') || !firstRow.innerHTML.includes('10,313,572円')) {
+    throw new Error('First row (ID 001) should render summed R6 income and expenditure amounts');
+}
 
-// 6. Member Detail Popup Modal (Drop 25)
+// 6. Member Detail Popup Modal (Drop 25 & Drop 27)
 vm.runInContext("openMemberModal('001')", context);
 const modalEl = getElement('member-detail-modal');
 if (modalEl.hidden !== false || modalEl.getAttribute('hidden') !== null) {
@@ -200,8 +211,16 @@ if (!modalName.includes('逢沢') || !modalFuri.includes('あいさわ')) {
 if (!modalBody.includes('工学部') || !modalBody.includes('慶應義塾大学')) {
     throw new Error('Modal body must display faculty (工学部) and school');
 }
+if (!modalBody.includes('関係政治団体') || !modalBody.includes('合計 (2団体)') || !modalBody.includes('102260_0026.pdf')) {
+    throw new Error('Modal body must display per-org finance table, total row, and PDF link for multi-org member 001');
+}
 if (!modalFooter.includes('001.html') || !modalFooter.includes('🔗')) {
     throw new Error('Modal footer must include external profile link');
+}
+vm.runInContext("openMemberModal('002')", context);
+const modalBodyNoOrg = getElement('modal-member-body').innerHTML;
+if (!modalBodyNoOrg.includes('modal-finance-empty')) {
+    throw new Error('Member without registered MIC orgs (002) should display modal-finance-empty notice');
 }
 vm.runInContext('closeMemberModal()', context);
 if (modalEl.hidden !== true || modalEl.getAttribute('hidden') === null) {
@@ -209,4 +228,28 @@ if (modalEl.hidden !== true || modalEl.getAttribute('hidden') === null) {
 }
 console.log('6. Member detail popup modal open/content/close checks passed!');
 
-console.log('\nALL DROP 22 & DROP 25 UNIT CHECKS PASSED SUCCESSFULLY!');
+// 7. R6 Income / Expenditure Sort & Null-Last Placement (Drop 27)
+vm.runInContext("handleTableSort('income')", context);
+if (!getElement('sort-income').textContent.includes('▼')) {
+    throw new Error('Income sort header should default to descending (▼)');
+}
+const topIncomeRow = tbody.children[0].innerHTML;
+const bottomIncomeRowDesc = tbody.children[tbody.children.length - 1].innerHTML;
+if (!topIncomeRow.includes('円') || !bottomIncomeRowDesc.includes('>-<')) {
+    throw new Error('Descending income sort must put funded members first and missing (-) at bottom');
+}
+vm.runInContext("handleTableSort('income')", context);
+if (!getElement('sort-income').textContent.includes('▲')) {
+    throw new Error('Second click on income sort header should toggle to ascending (▲)');
+}
+const bottomIncomeRowAsc = tbody.children[tbody.children.length - 1].innerHTML;
+if (!bottomIncomeRowAsc.includes('>-<')) {
+    throw new Error('Ascending income sort must still keep missing (-) at bottom');
+}
+vm.runInContext("handleTableSort('expenditure')", context);
+if (!getElement('sort-expenditure').textContent.includes('▼')) {
+    throw new Error('Expenditure sort header should default to descending (▼)');
+}
+console.log('7. R6 income & expenditure sort checks passed!');
+
+console.log('\nALL DROP 22, DROP 25 & DROP 27 UNIT CHECKS PASSED SUCCESSFULLY!');

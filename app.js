@@ -89,6 +89,10 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('sort-gender').addEventListener('click', () => handleTableSort('gender'));
     document.getElementById('sort-birthplace').addEventListener('click', () => handleTableSort('birthplace'));
     document.getElementById('sort-school').addEventListener('click', () => handleTableSort('school'));
+    const sortIncomeEl = document.getElementById('sort-income');
+    if (sortIncomeEl) sortIncomeEl.addEventListener('click', () => handleTableSort('income'));
+    const sortExpEl = document.getElementById('sort-expenditure');
+    if (sortExpEl) sortExpEl.addEventListener('click', () => handleTableSort('expenditure'));
 
     document.getElementById('birthplace-house-filter').addEventListener('change', renderBirthplaceChart);
     document.getElementById('birthplace-sort').addEventListener('change', renderBirthplaceChart);
@@ -203,12 +207,21 @@ async function fetchData() {
         // 年齢の基準日: 当日時点
         const now = new Date();
         const refDate = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-        
-        // 各議員レコードに対して生年月（日）から動的に年齢を計算・付与
-        const enrichedMembers = (data.members || []).map(m => ({
-            ...m,
-            age: calculateAge(m.birthdate, refDate)
-        }));
+        const seijishikinMap = (typeof window !== 'undefined' && window.SEIJISHIKIN_DATA && window.SEIJISHIKIN_DATA.by_member_id)
+            ? window.SEIJISHIKIN_DATA.by_member_id
+            : {};
+
+        // 各議員レコードに対して生年月（日）から動的に年齢を計算・付与し、政治資金収支データを結合
+        const enrichedMembers = (data.members || []).map(m => {
+            const fundInfo = seijishikinMap[String(m.id)] || null;
+            return {
+                ...m,
+                age: calculateAge(m.birthdate, refDate),
+                political_orgs: fundInfo && Array.isArray(fundInfo.orgs) ? fundInfo.orgs : [],
+                r6_income: fundInfo && typeof fundInfo.total_income === 'number' ? fundInfo.total_income : null,
+                r6_expenditure: fundInfo && typeof fundInfo.total_expenditure === 'number' ? fundInfo.total_expenditure : null
+            };
+        });
 
         // 集計データを動的に算出
         const summary = {
@@ -695,12 +708,19 @@ function renderPartyTable(parties) {
     if (fragment !== tbody) { tbody.appendChild(fragment); }
 }
 
+function formatYen(val) {
+    if (val === null || val === undefined || typeof val !== 'number' || !isFinite(val)) {
+        return '-';
+    }
+    return `${Math.round(val).toLocaleString('ja-JP')}円`;
+}
+
 function handleTableSort(field) {
     if (currentSort.field === field) {
         currentSort.direction *= -1;
     } else {
         currentSort.field = field;
-        currentSort.direction = (field === 'age' || field === 'elections') ? -1 : 1;
+        currentSort.direction = (field === 'age' || field === 'elections' || field === 'income' || field === 'expenditure') ? -1 : 1;
     }
     updateSortHeaders();
     renderMembersList();
@@ -715,6 +735,8 @@ function updateSortHeaders() {
     const genderTh = document.getElementById('sort-gender');
     const bpTh = document.getElementById('sort-birthplace');
     const schTh = document.getElementById('sort-school');
+    const incTh = document.getElementById('sort-income');
+    const expTh = document.getElementById('sort-expenditure');
 
     if (idTh) idTh.textContent = `ID ${currentSort.field === 'id' ? (currentSort.direction === 1 ? '▲' : '▼') : ''}`;
     if (nameTh) nameTh.textContent = `氏名 ${currentSort.field === 'name' ? (currentSort.direction === 1 ? '▲' : '▼') : ''}`;
@@ -724,6 +746,8 @@ function updateSortHeaders() {
     if (genderTh) genderTh.textContent = `性別 ${currentSort.field === 'gender' ? (currentSort.direction === 1 ? '▲' : '▼') : ''}`;
     if (bpTh) bpTh.textContent = `出身地 ${currentSort.field === 'birthplace' ? (currentSort.direction === 1 ? '▲' : '▼') : ''}`;
     if (schTh) schTh.textContent = `出身校 ${currentSort.field === 'school' ? (currentSort.direction === 1 ? '▲' : '▼') : ''}`;
+    if (incTh) incTh.textContent = `R6収入額 ${currentSort.field === 'income' ? (currentSort.direction === -1 ? '▼' : '▲') : ''}`;
+    if (expTh) expTh.textContent = `R6支出額 ${currentSort.field === 'expenditure' ? (currentSort.direction === -1 ? '▼' : '▲') : ''}`;
 }
 
 /**
@@ -838,6 +862,70 @@ function initMemberModal() {
     });
 }
 
+function buildModalFinanceSection(member) {
+    const orgs = Array.isArray(member.political_orgs) ? member.political_orgs : [];
+    const orgCountText = escapeHtml(String(orgs.length));
+
+    if (orgs.length === 0) {
+        return `
+            <section class="modal-finance-section">
+                <div class="modal-finance-header">
+                    <span class="modal-finance-title">関係政治団体（令和6年分 収支状況）</span>
+                    <span class="modal-finance-sub">出典: 総務省公表資料</span>
+                </div>
+                <p class="modal-finance-empty">総務大臣届出の国会議員関係政治団体（令和6年分公表分）に該当記録はありません（都道府県選管届出分は対象外）。</p>
+            </section>
+        `;
+    }
+
+    const rowsHtml = orgs.map(org => {
+        const rawUrl = org.source_url && /^https?:\/\//i.test(org.source_url) ? org.source_url : '';
+        const pdfLink = rawUrl
+            ? `<a href="${escapeHtml(rawUrl)}" target="_blank" rel="noopener noreferrer" class="modal-finance-link" title="総務省 収支報告書PDFを開く">PDF 🔗</a>`
+            : '-';
+        return `
+            <tr>
+                <td>${escapeHtml(org.org_name || '-')}</td>
+                <td class="num-cell">${escapeHtml(formatYen(org.income))}</td>
+                <td class="num-cell">${escapeHtml(formatYen(org.expenditure))}</td>
+                <td>${pdfLink}</td>
+            </tr>
+        `;
+    }).join('');
+
+    const totalRowHtml = orgs.length >= 2 ? `
+        <tr class="modal-finance-total">
+            <td>合計 (${orgCountText}団体)</td>
+            <td class="num-cell">${escapeHtml(formatYen(member.r6_income))}</td>
+            <td class="num-cell">${escapeHtml(formatYen(member.r6_expenditure))}</td>
+            <td></td>
+        </tr>
+    ` : '';
+
+    return `
+        <section class="modal-finance-section">
+            <div class="modal-finance-header">
+                <span class="modal-finance-title">関係政治団体（令和6年分 収支状況）</span>
+                <span class="modal-finance-sub">出典: 総務省公表 政治資金収支報告書 (${orgCountText}団体)</span>
+            </div>
+            <table class="modal-finance-table">
+                <thead>
+                    <tr>
+                        <th>政治団体名</th>
+                        <th style="text-align: right;">R6収入額</th>
+                        <th style="text-align: right;">R6支出額</th>
+                        <th>資料</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    ${rowsHtml}
+                    ${totalRowHtml}
+                </tbody>
+            </table>
+        </section>
+    `;
+}
+
 function openMemberModal(memberId) {
     if (typeof document === 'undefined') return;
     const modal = document.getElementById('member-detail-modal');
@@ -900,6 +988,7 @@ function openMemberModal(memberId) {
                     <dd>${attrs.facultyDisplay}</dd>
                 </div>
             </dl>
+            ${buildModalFinanceSection(m)}
         `;
     }
 
@@ -994,6 +1083,19 @@ function renderMembersList() {
                 return pA.localeCompare(pB, 'ja') * currentSort.direction;
             }
             return (a.id || '').localeCompare(b.id || '') * currentSort.direction;
+        } else if (currentSort.field === 'income' || currentSort.field === 'expenditure') {
+            const key = currentSort.field === 'income' ? 'r6_income' : 'r6_expenditure';
+            const vA = a[key];
+            const vB = b[key];
+            if (vA === null && vB === null) {
+                return (parseInt(a.id, 10) || 0) - (parseInt(b.id, 10) || 0);
+            }
+            if (vA === null) return 1;
+            if (vB === null) return -1;
+            if (vA !== vB) {
+                return (vA - vB) * currentSort.direction;
+            }
+            return (parseInt(a.id, 10) || 0) - (parseInt(b.id, 10) || 0);
         } else {
             const idA = parseInt(a.id, 10) || 0;
             const idB = parseInt(b.id, 10) || 0;
@@ -1017,6 +1119,10 @@ function renderMembersList() {
         const nameCell = `<span class="member-name-cell">${nameButton}${externalLink}</span>`;
 
         const attrs = formatMemberAttributes(m);
+        const orgs = Array.isArray(m.political_orgs) ? m.political_orgs : [];
+        const orgsHtml = orgs.length > 0
+            ? `<div class="org-name-list">${orgs.map(o => `<div class="org-name-item">${escapeHtml(o.org_name || '-')}</div>`).join('')}</div>`
+            : '-';
 
         tr.innerHTML = `
             <td>${escapeHtml(m.id || '-')}</td>
@@ -1029,6 +1135,9 @@ function renderMembersList() {
             <td>${attrs.genderDisplay}</td>
             <td>${attrs.bplaceDisplay}</td>
             <td>${attrs.schoolDisplay}</td>
+            <td>${orgsHtml}</td>
+            <td class="num-cell">${escapeHtml(formatYen(m.r6_income))}</td>
+            <td class="num-cell">${escapeHtml(formatYen(m.r6_expenditure))}</td>
         `;
         fragment.appendChild(tr);
     });

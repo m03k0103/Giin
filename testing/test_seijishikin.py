@@ -417,5 +417,155 @@ class TestOcrParsingAndGitignore(unittest.TestCase):
         self.assertEqual(len(rows), len(records))
 
 
+class TestFinanceExtraction(unittest.TestCase):
+    """extract_seijishikin_finance の数値パース・会計検算・統合データ生成テスト"""
+
+    @classmethod
+    def setUpClass(cls):
+        import extract_seijishikin_finance as finance_mod
+        cls.fin = finance_mod
+
+    def test_normalize_ocr_number_token(self):
+        self.assertEqual(self.fin.normalize_ocr_number_token('12,345,678円'), 12345678)
+        self.assertEqual(self.fin.normalize_ocr_number_token('¥ 7,500,000'), 7500000)
+        self.assertEqual(self.fin.normalize_ocr_number_token('0'), 0)
+        # 桁区切りカンマ不正や非数値ノイズを拒否すること
+        self.assertIsNone(self.fin.normalize_ocr_number_token('12,34'))
+        self.assertIsNone(self.fin.normalize_ocr_number_token('第1行'))
+
+    def test_parse_strip_ocr_words_and_blank_guard(self):
+        meta = {
+            'row_y_ranges': [(0, 45), (50, 95), (100, 145), (150, 195), (200, 245)],
+            'blank_flags': [False, False, False, False, False],
+        }
+        words = [
+            {'t': '36,806,258円', 'x': 120, 'y': 15, 'w': 90, 'h': 18},
+            {'t': '29,306,258円', 'x': 120, 'y': 65, 'w': 90, 'h': 18},
+            {'t': '7,500,000円', 'x': 120, 'y': 115, 'w': 80, 'h': 18},
+            {'t': '10,014,750円', 'x': 120, 'y': 165, 'w': 90, 'h': 18},
+            {'t': '26,791,508円', 'x': 120, 'y': 215, 'w': 90, 'h': 18},
+        ]
+        values, _ = self.fin.parse_strip_ocr_words(words, meta)
+        self.assertEqual(values, [36806258, 29306258, 7500000, 10014750, 26791508])
+
+        # 全行空白判定時は偽0を作らず None を返すこと
+        blank_meta = {
+            'row_y_ranges': meta['row_y_ranges'],
+            'blank_flags': [True, True, True, True, True],
+        }
+        blank_vals, _ = self.fin.parse_strip_ocr_words([], blank_meta)
+        self.assertEqual(blank_vals, [None, None, None, None, None])
+
+    def test_verify_and_finalize_finance_identities(self):
+        exact = self.fin.verify_and_finalize_finance([36806258, 29306258, 7500000, 10014750, 26791508])
+        self.assertEqual(exact['verified'], 'exact')
+        self.assertEqual(exact['income_current_year'], 7500000)
+        self.assertEqual(exact['expenditure_total'], 10014750)
+
+        zero_inf = self.fin.verify_and_finalize_finance([1000, 1000, None, 400, 600])
+        self.assertEqual(zero_inf['verified'], 'exact_zero_inferred')
+        self.assertEqual(zero_inf['income_current_year'], 0)
+
+        # 非ゼロ逆算や all-0 4/5 推論は偽数値混入防止のため partial となること
+        nonzero_partial = self.fin.verify_and_finalize_finance([1000, 400, None, 500, 500])
+        self.assertEqual(nonzero_partial['verified'], 'partial')
+        all_zero_partial = self.fin.verify_and_finalize_finance([0, 0, None, 0, 0])
+        self.assertEqual(all_zero_partial['verified'], 'partial')
+
+        # 空白行が3行以上の場合は all-0 偽確定を禁止すること
+        guarded = self.fin.verify_and_finalize_finance([0, 0, 0, 0, 0], [True, True, True, False, False])
+        self.assertEqual(guarded['verified'], 'unverified')
+
+    def test_combine_variant_candidates(self):
+        combined = self.fin.combine_variant_candidates([
+            [1000, None, 600, 500, 500],
+            [1000, 400, None, 500, None],
+        ])
+        self.assertIsNotNone(combined)
+        self.assertEqual(combined['verified'], 'exact_cross_variant')
+        self.assertEqual(combined['income_current_year'], 600)
+        self.assertEqual(combined['expenditure_total'], 500)
+
+    def test_verified_finance_overrides_identities(self):
+        for fname, rec in self.fin.VERIFIED_FINANCE_OVERRIDES.items():
+            with self.subTest(pdf=fname):
+                self.assertEqual(rec['verified'], 'manual_verified')
+                self.assertEqual(
+                    rec['income_total'],
+                    rec['carried_over_prev'] + rec['income_current_year'],
+                )
+                self.assertEqual(
+                    rec['income_total'] - rec['expenditure_total'],
+                    rec['carried_over_next'],
+                )
+
+    def test_build_seijishikin_summary_payload_aggregates_multi_orgs(self):
+        records = [
+            {
+                'match_status': 'matched',
+                'diet_member_id': '999',
+                'org_name': 'テスト政経会',
+                'pdf_filename': 'a.pdf',
+                'source_url': 'https://example.com/a.pdf',
+                'finance': {
+                    'income_current_year': 7500000,
+                    'expenditure_total': 10014750,
+                    'verified': 'exact',
+                },
+            },
+            {
+                'match_status': 'matched',
+                'diet_member_id': '999',
+                'org_name': 'テスト後援会',
+                'pdf_filename': 'b.pdf',
+                'source_url': 'https://example.com/b.pdf',
+                'finance': {
+                    'income_current_year': 2500000,
+                    'expenditure_total': 1000000,
+                    'verified': 'exact',
+                },
+            },
+        ]
+        payload = self.fin.build_seijishikin_summary_payload(records)
+        self.assertEqual(payload['matched_member_count'], 1)
+        self.assertEqual(payload['matched_org_count'], 2)
+        member_entry = payload['by_member_id']['999']
+        self.assertEqual(member_entry['total_income'], 10000000)
+        self.assertEqual(member_entry['total_expenditure'], 11014750)
+        self.assertEqual(member_entry['org_count'], 2)
+
+    def test_generated_finance_summary_integrity_if_present(self):
+        import json
+        root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        map_json = os.path.join(root_dir, 'seijishikin_member_map.json')
+        summary_js = os.path.join(root_dir, 'seijishikin_summary.js')
+        if not (os.path.exists(map_json) and os.path.exists(summary_js)):
+            self.skipTest('生成済みの収支データファイルが存在しないためスキップ')
+
+        with open(map_json, 'r', encoding='utf-8') as f:
+            payload = json.load(f)
+        allowed = {'exact', 'exact_zero_inferred', 'exact_cross_variant', 'manual_verified'}
+        matched_recs = [
+            r for r in payload.get('records', [])
+            if r.get('diet_member_id') or any(
+                m.get('diet_member_id') for m in (r.get('additional_matched_members') or [])
+            )
+        ]
+        self.assertGreater(len(matched_recs), 400)
+        for rec in matched_recs:
+            fin = rec.get('finance') or {}
+            self.assertIn(fin.get('verified'), allowed, f"{rec.get('pdf_filename')} の検算ステータスが不正です")
+            self.assertIsInstance(fin.get('income_current_year'), int)
+            self.assertIsInstance(fin.get('expenditure_total'), int)
+
+        with open(summary_js, 'r', encoding='utf-8') as f:
+            js_text = f.read()
+        self.assertTrue(js_text.startswith('window.SEIJISHIKIN_DATA ='))
+        summary = json.loads(js_text.split('=', 1)[1].rstrip(';\r\n '))
+        self.assertEqual(summary['matched_member_count'], len(summary['by_member_id']))
+        self.assertIn('001', summary['by_member_id'])
+        self.assertGreaterEqual(summary['by_member_id']['001']['org_count'], 2)
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -765,7 +765,7 @@ select:focus {
 
 .modal-dialog {
     width: 100%;
-    max-width: 560px;
+    max-width: 620px;
     max-height: 90vh;
     overflow-y: auto;
     background-color: var(--bg-input);
@@ -894,4 +894,136 @@ select:focus {
 
 .modal-external-link:hover {
     background-color: var(--accent-primary-hover);
+}
+
+/* ==========================================================================
+   Political Funds Table Cells & Modal Section
+   ========================================================================== */
+
+.source-note {
+    margin: -6px 0 12px 0;
+    font-size: 0.8rem;
+    line-height: 1.5;
+    color: var(--text-secondary);
+}
+
+.org-name-list {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 170px;
+}
+
+.org-name-item {
+    line-height: 1.35;
+    font-size: 0.86rem;
+}
+
+.num-cell {
+    text-align: right;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
+.modal-finance-section {
+    margin-top: 18px;
+    padding-top: 16px;
+    border-top: 1px solid var(--border-color);
+}
+
+.modal-finance-header {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 10px;
+}
+
+.modal-finance-title {
+    margin: 0;
+    font-size: 0.92rem;
+    font-weight: 700;
+    color: var(--text-primary);
+}
+
+.modal-finance-sub {
+    font-size: 0.74rem;
+    color: var(--text-secondary);
+}
+
+.modal-finance-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.85rem;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    overflow: hidden;
+}
+
+.modal-finance-table th,
+.modal-finance-table td {
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--border-color);
+    text-align: left;
+}
+
+.modal-finance-table thead th {
+    background-color: var(--bg-secondary);
+    color: var(--text-secondary);
+    font-size: 0.76rem;
+    font-weight: 600;
+}
+
+.modal-finance-table th.num-cell,
+.modal-finance-table td.num-cell {
+    text-align: right;
+}
+
+.modal-finance-table tbody tr:last-child td,
+.modal-finance-table tfoot tr:last-child th,
+.modal-finance-table tfoot tr:last-child td {
+    border-bottom: none;
+}
+
+.modal-finance-total th,
+.modal-finance-total td {
+    background-color: var(--bg-secondary);
+    font-weight: 700;
+    color: var(--text-primary);
+    border-top: 2px solid var(--border-color-strong);
+}
+
+.modal-finance-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    color: var(--accent-primary);
+    text-decoration: none;
+    font-size: 0.85em;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.modal-finance-link:hover {
+    text-decoration: underline;
+    color: var(--accent-primary-hover);
+}
+
+[data-theme="dark"] .modal-finance-link {
+    color: #60a5fa;
+}
+
+[data-theme="dark"] .modal-finance-link:hover {
+    color: #93c5fd;
+}
+
+.modal-finance-empty {
+    margin: 0;
+    padding: 10px 12px;
+    font-size: 0.84rem;
+    color: var(--text-secondary);
+    background-color: var(--bg-secondary);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
 }
