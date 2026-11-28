@@ -72,6 +72,7 @@ function applyTheme(theme) {
 
 document.addEventListener('DOMContentLoaded', () => {
     initTheme();
+    initMemberModal();
     fetchData();
 
     document.getElementById('filter-house').addEventListener('change', renderMembersList);
@@ -88,7 +89,6 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('sort-gender').addEventListener('click', () => handleTableSort('gender'));
     document.getElementById('sort-birthplace').addEventListener('click', () => handleTableSort('birthplace'));
     document.getElementById('sort-school').addEventListener('click', () => handleTableSort('school'));
-    document.getElementById('sort-faculty').addEventListener('click', () => handleTableSort('faculty'));
 
     document.getElementById('birthplace-house-filter').addEventListener('change', renderBirthplaceChart);
     document.getElementById('birthplace-sort').addEventListener('change', renderBirthplaceChart);
@@ -705,7 +705,6 @@ function updateSortHeaders() {
     const genderTh = document.getElementById('sort-gender');
     const bpTh = document.getElementById('sort-birthplace');
     const schTh = document.getElementById('sort-school');
-    const facTh = document.getElementById('sort-faculty');
 
     if (idTh) idTh.textContent = `ID ${currentSort.field === 'id' ? (currentSort.direction === 1 ? '▲' : '▼') : ''}`;
     if (nameTh) nameTh.textContent = `氏名 ${currentSort.field === 'name' ? (currentSort.direction === 1 ? '▲' : '▼') : ''}`;
@@ -715,7 +714,208 @@ function updateSortHeaders() {
     if (genderTh) genderTh.textContent = `性別 ${currentSort.field === 'gender' ? (currentSort.direction === 1 ? '▲' : '▼') : ''}`;
     if (bpTh) bpTh.textContent = `出身地 ${currentSort.field === 'birthplace' ? (currentSort.direction === 1 ? '▲' : '▼') : ''}`;
     if (schTh) schTh.textContent = `出身校 ${currentSort.field === 'school' ? (currentSort.direction === 1 ? '▲' : '▼') : ''}`;
-    if (facTh) facTh.textContent = `学部名 ${currentSort.field === 'faculty' ? (currentSort.direction === 1 ? '▲' : '▼') : ''}`;
+}
+
+/**
+ * 議員属性の表示用HTML（XSSエスケープ済・Wikipedia補完色分け済）を共通生成
+ */
+function formatMemberAttributes(m) {
+    const elecDisplay = (m.elections !== undefined && m.elections !== null) ? `${escapeHtml(m.elections)}回` : '-';
+
+    const secFields = m.secondary_fields || (m.secondary_source === 'wikipedia' ? ['birthplace'] : []);
+    const isWikiBdateFull = secFields.includes('birthdate');
+    const isWikiBdateDay = secFields.includes('birthdate_day');
+    const isWikiBdateMonthDay = secFields.includes('birthdate_month_day');
+    const isWikiBplace = secFields.includes('birthplace');
+    const isWikiSchool = secFields.includes('school');
+    const isWikiGender = secFields.includes('gender');
+
+    let bdateDisplay = escapeHtml(m.birthdate || '-');
+    if (m.birthdate) {
+        const rawBdate = String(m.birthdate);
+        if (isWikiBdateDay) {
+            // 日のみ補完: YYYY年M月 は通常色、D日 のみオレンジ色
+            const match = rawBdate.match(/^(\d+年\d+月)(\d+日)$/);
+            if (match) {
+                bdateDisplay = `${escapeHtml(match[1])}<span class="source-wiki" title="日をWikipediaより補完">${escapeHtml(match[2])}</span>`;
+            }
+        } else if (isWikiBdateMonthDay) {
+            // 月日を補完: YYYY年 は通常色、M月D日 のみオレンジ色
+            const match = rawBdate.match(/^(\d+年)(\d+月\d+日)$/);
+            if (match) {
+                bdateDisplay = `${escapeHtml(match[1])}<span class="source-wiki" title="月日をWikipediaより補完">${escapeHtml(match[2])}</span>`;
+            }
+        } else if (isWikiBdateFull) {
+            // 公式に生年月日未記載で全量補完: 生年は通常色、月日のみオレンジ色
+            const match = rawBdate.match(/^(\d+年)(.*)$/);
+            if (match) {
+                bdateDisplay = `${escapeHtml(match[1])}<span class="source-wiki" title="月日をWikipediaより補完">${escapeHtml(match[2])}</span>`;
+            } else {
+                bdateDisplay = `<span class="source-wiki" title="Wikipediaより補完">${escapeHtml(rawBdate)}</span>`;
+            }
+        }
+    }
+
+    // 年齢（生年に基づくため通常色を維持）
+    const ageDisplay = escapeHtml(formatAge(m.age));
+
+    const safeBplace = escapeHtml(m.birthplace || '-');
+    const bplaceDisplay = isWikiBplace
+        ? `<span class="source-wiki" title="Wikipedia（二次情報源）より取得">${safeBplace}</span>`
+        : safeBplace;
+
+    const safeSchool = escapeHtml(m.school || '-');
+    const schoolDisplay = isWikiSchool
+        ? `<span class="source-wiki" title="Wikipedia（二次情報源）より取得">${safeSchool}</span>`
+        : safeSchool;
+
+    const safeFaculty = escapeHtml(m.faculty || '-');
+    const facultyDisplay = (isWikiSchool && m.faculty && m.faculty !== '-' && m.faculty !== 'N/A')
+        ? `<span class="source-wiki" title="Wikipedia（二次情報源）より取得">${safeFaculty}</span>`
+        : safeFaculty;
+
+    const safeGender = escapeHtml(m.gender || '-');
+    const genderDisplay = isWikiGender
+        ? `<span class="source-wiki" title="Wikipedia（二次情報源）より取得">${safeGender}</span>`
+        : safeGender;
+
+    return {
+        elecDisplay,
+        bdateDisplay,
+        ageDisplay,
+        genderDisplay,
+        bplaceDisplay,
+        schoolDisplay,
+        facultyDisplay
+    };
+}
+
+function initMemberModal() {
+    if (typeof document === 'undefined') return;
+    const modal = document.getElementById('member-detail-modal');
+    const closeBtn = document.getElementById('modal-close-btn');
+    const tbody = document.querySelector('#members-table tbody');
+
+    if (tbody) {
+        tbody.addEventListener('click', (e) => {
+            const btn = e.target && e.target.closest ? e.target.closest('.member-name-btn') : null;
+            if (btn) {
+                const memberId = btn.getAttribute('data-member-id');
+                openMemberModal(memberId);
+            }
+        });
+    }
+
+    if (closeBtn) {
+        closeBtn.addEventListener('click', closeMemberModal);
+    }
+
+    if (modal) {
+        modal.addEventListener('click', (e) => {
+            if (e.target === modal) {
+                closeMemberModal();
+            }
+        });
+    }
+
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+            const activeModal = document.getElementById('member-detail-modal');
+            if (activeModal && !activeModal.hidden && activeModal.getAttribute('hidden') === null) {
+                closeMemberModal();
+            }
+        }
+    });
+}
+
+function openMemberModal(memberId) {
+    if (typeof document === 'undefined') return;
+    const modal = document.getElementById('member-detail-modal');
+    if (!modal) return;
+
+    const m = (globalData.members || []).find(item => String(item.id) === String(memberId));
+    if (!m) return;
+
+    const nameEl = document.getElementById('modal-member-name');
+    const furiEl = document.getElementById('modal-member-furigana');
+    const bodyEl = document.getElementById('modal-member-body');
+    const footerEl = document.getElementById('modal-member-footer');
+
+    if (nameEl) nameEl.textContent = m.name || '-';
+    if (furiEl) furiEl.textContent = m.furigana || '';
+
+    const attrs = formatMemberAttributes(m);
+
+    if (bodyEl) {
+        bodyEl.innerHTML = `
+            <dl class="modal-detail-grid">
+                <div class="modal-detail-item">
+                    <dt>ID</dt>
+                    <dd>${escapeHtml(m.id || '-')}</dd>
+                </div>
+                <div class="modal-detail-item">
+                    <dt>議院</dt>
+                    <dd>${escapeHtml(m.house || '-')}</dd>
+                </div>
+                <div class="modal-detail-item">
+                    <dt>会派</dt>
+                    <dd>${escapeHtml(m.party || '-')}</dd>
+                </div>
+                <div class="modal-detail-item">
+                    <dt>当選回数</dt>
+                    <dd>${attrs.elecDisplay}</dd>
+                </div>
+                <div class="modal-detail-item">
+                    <dt>生年月日</dt>
+                    <dd>${attrs.bdateDisplay}</dd>
+                </div>
+                <div class="modal-detail-item">
+                    <dt>年齢</dt>
+                    <dd>${attrs.ageDisplay}</dd>
+                </div>
+                <div class="modal-detail-item">
+                    <dt>性別</dt>
+                    <dd>${attrs.genderDisplay}</dd>
+                </div>
+                <div class="modal-detail-item">
+                    <dt>出身地</dt>
+                    <dd>${attrs.bplaceDisplay}</dd>
+                </div>
+                <div class="modal-detail-item">
+                    <dt>出身校</dt>
+                    <dd>${attrs.schoolDisplay}</dd>
+                </div>
+                <div class="modal-detail-item">
+                    <dt>学部名</dt>
+                    <dd>${attrs.facultyDisplay}</dd>
+                </div>
+            </dl>
+        `;
+    }
+
+    if (footerEl) {
+        const safeUrl = m.profile_url ? escapeHtml(m.profile_url) : '';
+        const extHtml = safeUrl
+            ? `<a href="${safeUrl}" target="_blank" rel="noopener noreferrer" class="modal-external-link">公式プロフィールページを開く 🔗</a>`
+            : '';
+        footerEl.innerHTML = `
+            <span class="modal-source-note"><span class="source-wiki">オレンジ色</span>は Wikipedia / Wikidata 補完情報です</span>
+            ${extHtml}
+        `;
+    }
+
+    if (modal.removeAttribute) modal.removeAttribute('hidden');
+    modal.hidden = false;
+    if (modal.classList && modal.classList.add) modal.classList.add('is-open');
+}
+
+function closeMemberModal() {
+    if (typeof document === 'undefined') return;
+    const modal = document.getElementById('member-detail-modal');
+    if (!modal) return;
+    if (modal.setAttribute) modal.setAttribute('hidden', '');
+    modal.hidden = true;
+    if (modal.classList && modal.classList.remove) modal.classList.remove('is-open');
 }
 
 function renderMembersList() {
@@ -784,20 +984,6 @@ function renderMembersList() {
                 return pA.localeCompare(pB, 'ja') * currentSort.direction;
             }
             return (a.id || '').localeCompare(b.id || '') * currentSort.direction;
-        } else if (currentSort.field === 'faculty') {
-            const fA = a.faculty || '-';
-            const fB = b.faculty || '-';
-            const isEmpA = fA === '-' || fA === 'N/A' || fA === '';
-            const isEmpB = fB === '-' || fB === 'N/A' || fB === '';
-            if (isEmpA && isEmpB) {
-                return (a.id || '').localeCompare(b.id || '') * currentSort.direction;
-            }
-            if (isEmpA) return 1;
-            if (isEmpB) return -1;
-            if (fA !== fB) {
-                return fA.localeCompare(fB, 'ja') * currentSort.direction;
-            }
-            return (a.id || '').localeCompare(b.id || '') * currentSort.direction;
         } else {
             const idA = parseInt(a.id, 10) || 0;
             const idB = parseInt(b.id, 10) || 0;
@@ -811,82 +997,28 @@ function renderMembersList() {
 
     filtered.forEach(m => {
         const tr = document.createElement('tr');
+        const safeIdAttr = escapeHtml(m.id || '');
         const safeName = escapeHtml(m.name || '-');
         const safeUrl = m.profile_url ? escapeHtml(m.profile_url) : '';
-        const nameCell = safeUrl 
-            ? `<a href="${safeUrl}" target="_blank" rel="noopener noreferrer" class="profile-link" title="公式プロフィールページを開く">${safeName} 🔗</a>`
-            : safeName;
-        const elecDisplay = (m.elections !== undefined && m.elections !== null) ? `${escapeHtml(m.elections)}回` : '-';
+        const nameButton = `<button type="button" class="member-name-btn" data-member-id="${safeIdAttr}" title="議員詳細を表示">${safeName}</button>`;
+        const externalLink = safeUrl
+            ? `<a href="${safeUrl}" target="_blank" rel="noopener noreferrer" class="profile-link-icon" title="公式プロフィールページを開く" aria-label="${safeName}の公式プロフィールを新しいタブで開く">🔗</a>`
+            : '';
+        const nameCell = `<span class="member-name-cell">${nameButton}${externalLink}</span>`;
 
-        const secFields = m.secondary_fields || (m.secondary_source === 'wikipedia' ? ['birthplace'] : []);
-        const isWikiBdateFull = secFields.includes('birthdate');
-        const isWikiBdateDay = secFields.includes('birthdate_day');
-        const isWikiBdateMonthDay = secFields.includes('birthdate_month_day');
-        const isWikiBplace = secFields.includes('birthplace');
-        const isWikiSchool = secFields.includes('school');
-
-        let bdateDisplay = escapeHtml(m.birthdate || '-');
-        if (m.birthdate) {
-            const rawBdate = String(m.birthdate);
-            if (isWikiBdateDay) {
-                // 日のみ補完: YYYY年M月 は通常色、D日 のみオレンジ色
-                const match = rawBdate.match(/^(\d+年\d+月)(\d+日)$/);
-                if (match) {
-                    bdateDisplay = `${escapeHtml(match[1])}<span class="source-wiki" title="日をWikipediaより補完">${escapeHtml(match[2])}</span>`;
-                }
-            } else if (isWikiBdateMonthDay) {
-                // 月日を補完: YYYY年 は通常色、M月D日 のみオレンジ色
-                const match = rawBdate.match(/^(\d+年)(\d+月\d+日)$/);
-                if (match) {
-                    bdateDisplay = `${escapeHtml(match[1])}<span class="source-wiki" title="月日をWikipediaより補完">${escapeHtml(match[2])}</span>`;
-                }
-            } else if (isWikiBdateFull) {
-                // 公式に生年月日未記載で全量補完: 生年は通常色、月日のみオレンジ色
-                const match = rawBdate.match(/^(\d+年)(.*)$/);
-                if (match) {
-                    bdateDisplay = `${escapeHtml(match[1])}<span class="source-wiki" title="月日をWikipediaより補完">${escapeHtml(match[2])}</span>`;
-                } else {
-                    bdateDisplay = `<span class="source-wiki" title="Wikipediaより補完">${escapeHtml(rawBdate)}</span>`;
-                }
-            }
-        }
-
-        // 年齢（生年に基づくため通常色を維持）
-        const ageDisplay = escapeHtml(formatAge(m.age));
-
-        const safeBplace = escapeHtml(m.birthplace || '-');
-        const bplaceDisplay = isWikiBplace 
-            ? `<span class="source-wiki" title="Wikipedia（二次情報源）より取得">${safeBplace}</span>` 
-            : safeBplace;
-
-        const safeSchool = escapeHtml(m.school || '-');
-        const schoolDisplay = isWikiSchool 
-            ? `<span class="source-wiki" title="Wikipedia（二次情報源）より取得">${safeSchool}</span>` 
-            : safeSchool;
-
-        const safeFaculty = escapeHtml(m.faculty || '-');
-        const facultyDisplay = (isWikiSchool && m.faculty && m.faculty !== '-' && m.faculty !== 'N/A')
-            ? `<span class="source-wiki" title="Wikipedia（二次情報源）より取得">${safeFaculty}</span>` 
-            : safeFaculty;
-
-        const isWikiGender = secFields.includes('gender');
-        const safeGender = escapeHtml(m.gender || '-');
-        const genderDisplay = isWikiGender 
-            ? `<span class="source-wiki" title="Wikipedia（二次情報源）より取得">${safeGender}</span>` 
-            : safeGender;
+        const attrs = formatMemberAttributes(m);
 
         tr.innerHTML = `
             <td>${escapeHtml(m.id || '-')}</td>
             <td>${nameCell}</td>
             <td>${escapeHtml(m.house || '-')}</td>
             <td>${escapeHtml(m.party || '-')}</td>
-            <td>${elecDisplay}</td>
-            <td>${bdateDisplay}</td>
-            <td>${ageDisplay}</td>
-            <td>${genderDisplay}</td>
-            <td>${bplaceDisplay}</td>
-            <td>${schoolDisplay}</td>
-            <td>${facultyDisplay}</td>
+            <td>${attrs.elecDisplay}</td>
+            <td>${attrs.bdateDisplay}</td>
+            <td>${attrs.ageDisplay}</td>
+            <td>${attrs.genderDisplay}</td>
+            <td>${attrs.bplaceDisplay}</td>
+            <td>${attrs.schoolDisplay}</td>
         `;
         fragment.appendChild(tr);
     });
