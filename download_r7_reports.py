@@ -71,20 +71,26 @@ def _get_session() -> requests.Session:
     return _thread_local.session
 
 
-def build_round_robin_queue(rows: List[Dict[str, str]], skip_existing: bool = True) -> List[Dict[str, str]]:
+def build_round_robin_queue(
+    rows: List[Dict[str, str]],
+    skip_existing: bool = True,
+    source_filter: Optional[str] = None,
+) -> List[Dict[str, str]]:
     """
     未ダウンロード行をデータソース別にグループ化し、各ソースから1件ずつ交互に取り出す
     ラウンドロビン順のダウンロードキューを構築する。
     """
     by_source: Dict[str, List[Dict[str, str]]] = {}
     for r in rows:
+        src = (r.get('データソース') or '不明').strip()
+        if source_filter and src != source_filter:
+            continue
         dst = r.get('保存先パス') or ''
         if skip_existing:
             if r.get('ダウンロード済みフラグ') == '既ダウンロード' and dst and is_valid_existing_pdf(dst):
                 continue
             if dst and is_valid_existing_pdf(dst):
                 continue
-        src = (r.get('データソース') or '不明').strip()
         by_source.setdefault(src, []).append(r)
 
     if not by_source:
@@ -117,7 +123,7 @@ def _download_one(
 
     session = _get_session()
     try:
-        resp = limiter.fetch(session, url, timeout=timeout, retries=3)
+        resp = limiter.fetch(session, url, timeout=timeout, retries=4, retry_on_404=True)
         if resp is None:
             return {'status': 'failed', 'url': url, 'dst': dst, 'source': src, 'error': 'HTTP 404 or fetch failed'}
         content = resp.content
@@ -153,7 +159,10 @@ def sync_csv_download_flags(list_csv: str):
             updated += 1
 
     if fieldnames:
-        _atomic_write_csv(list_csv, fieldnames, rows)
+        try:
+            _atomic_write_csv(list_csv, fieldnames, rows)
+        except PermissionError as exc:
+            print(f"[WARN] {list_csv} がロック中のため更新をスキップしました ({exc})", file=sys.stderr)
     return updated, len(rows)
 
 
@@ -165,6 +174,7 @@ def run_round_robin_download(
     workers: int = 4,
     limit: Optional[int] = None,
     sync_csv: bool = True,
+    source_filter: Optional[str] = None,
 ) -> Dict:
     """ラウンドロビンキューに従って PDF を順次・分散ダウンロードする。"""
     delay = validate_delay(delay)
@@ -173,7 +183,7 @@ def run_round_robin_download(
     with open(list_csv, 'r', encoding='utf-8-sig') as f:
         rows = list(csv.DictReader(f))
 
-    queue = build_round_robin_queue(rows, skip_existing=True)
+    queue = build_round_robin_queue(rows, skip_existing=True, source_filter=source_filter)
     if limit is not None:
         queue = queue[:limit]
 
@@ -233,11 +243,22 @@ def run_round_robin_download(
             json.dump(prog, f, ensure_ascii=False, indent=2)
         os.replace(tmp_p, progress_json)
 
-    _atomic_write_csv(
-        failed_csv,
-        ['status', 'source', 'url', 'dst', 'error'],
-        failed_items,
-    )
+    actual_failed_csv = failed_csv
+    try:
+        _atomic_write_csv(
+            failed_csv,
+            ['status', 'source', 'url', 'dst', 'error'],
+            failed_items,
+        )
+    except PermissionError as exc:
+        root_p, ext_p = os.path.splitext(failed_csv)
+        actual_failed_csv = f"{root_p}_latest{ext_p}"
+        print(f"[WARN] {failed_csv} がロック中のため代替パスへ保存します: {actual_failed_csv} ({exc})", file=sys.stderr)
+        _atomic_write_csv(
+            actual_failed_csv,
+            ['status', 'source', 'url', 'dst', 'error'],
+            failed_items,
+        )
 
     if sync_csv:
         sync_csv_download_flags(list_csv)
@@ -248,7 +269,7 @@ def run_round_robin_download(
         'skipped': skipped,
         'failed': len(failed_items),
         'blocked': blocked,
-        'failed_csv': failed_csv,
+        'failed_csv': actual_failed_csv,
     }
 
 
@@ -260,6 +281,7 @@ def main():
     parser.add_argument('--delay', type=float, default=DEFAULT_DOWNLOAD_DELAY, help=f'同一ホスト最小間隔（秒、最小 {MIN_DELAY}）')
     parser.add_argument('--workers', type=int, default=4, help='異なるホスト間の並列数')
     parser.add_argument('--limit', type=int, default=None, help='テスト用ダウンロード件数上限')
+    parser.add_argument('--source', default=None, help='特定データソース名（例: 東京都）のみに絞り込んで実行')
     parser.add_argument('--no-sync-csv', action='store_true', help='完了後に CSV のダウンロード済みフラグを更新しない')
     args = parser.parse_args()
 
@@ -272,6 +294,7 @@ def main():
         workers=args.workers,
         limit=args.limit,
         sync_csv=not args.no_sync_csv,
+        source_filter=args.source,
     )
     print(f"[完了] {json.dumps(res, ensure_ascii=False)}")
 

@@ -111,6 +111,7 @@ class HostRateLimiter:
         timeout: int = REQUEST_TIMEOUT,
         retries: int = 3,
         referer: Optional[str] = None,
+        retry_on_404: bool = False,
     ) -> Optional[requests.Response]:
         host = urllib.parse.urlparse(url).netloc.lower()
         if self.is_blocked(host):
@@ -133,6 +134,10 @@ class HostRateLimiter:
                             f"HTTP {resp.status_code} を検知したためホスト {host} を即時中断: {url}"
                         )
                     if resp.status_code == 404:
+                        if retry_on_404 and attempt < retries:
+                            session.cookies.clear()
+                            time.sleep(1.0 * attempt)
+                            continue
                         return None
                     resp.raise_for_status()
                     return resp

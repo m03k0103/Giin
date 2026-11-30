@@ -7,6 +7,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest.mock import MagicMock, patch
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if PROJECT_ROOT not in sys.path:
@@ -134,6 +135,23 @@ class TestRoundRobinDownloader(unittest.TestCase):
         ]
         q = dlr.build_round_robin_queue(rows)
         self.assertEqual([x['ダウンロードURL'] for x in q], ['u1', 'h1', 'o1', 'u2', 'h2', 'u3'])
+
+        q_tok = dlr.build_round_robin_queue(rows, source_filter='北海道')
+        self.assertEqual([x['ダウンロードURL'] for x in q_tok], ['h1', 'h2'])
+
+    def test_host_rate_limiter_retry_on_404(self):
+        limiter = bld.HostRateLimiter(delay=0.35)
+        r404 = MagicMock(status_code=404)
+        r200 = MagicMock(status_code=200, content=b'%PDF-1.4\n' + b'0' * 150)
+        session = MagicMock()
+        session.get.side_effect = [r404, r404, r200]
+
+        with patch('build_r7_download_list.time.sleep'):
+            resp_no_retry = limiter.fetch(session, 'https://example.com/a', retries=3, retry_on_404=False)
+            self.assertIsNone(resp_no_retry)
+            resp_retry = limiter.fetch(session, 'https://example.com/b', retries=3, retry_on_404=True)
+            self.assertIs(resp_retry, r200)
+            session.cookies.clear.assert_called_once()
 
 
 if __name__ == '__main__':
