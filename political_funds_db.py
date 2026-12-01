@@ -303,6 +303,10 @@ CREATE TABLE IF NOT EXISTS reports (
     verified_status TEXT,
     page_used INTEGER,
     parsed_at TEXT,
+    grant_expense_total INTEGER DEFAULT NULL,
+    grant_expense_itemized_total INTEGER DEFAULT NULL,
+    grant_expense_other_total INTEGER DEFAULT NULL,
+    grant_reconcile_status TEXT DEFAULT NULL,
     UNIQUE (org_id, fiscal_year),
     FOREIGN KEY (org_id) REFERENCES organizations(org_id) ON DELETE CASCADE
 );
@@ -345,6 +349,9 @@ CREATE TABLE IF NOT EXISTS expense_details (
     purpose TEXT DEFAULT '',
     payee_name TEXT NOT NULL,
 {expense_addr_col}    payee_prefecture TEXT NOT NULL DEFAULT '不明',
+    recipient_type TEXT NOT NULL DEFAULT '不明',
+    recipient_org_id INTEGER DEFAULT NULL,
+    is_other_aggregate INTEGER NOT NULL DEFAULT 0,
     amount INTEGER NOT NULL,
     transaction_date TEXT DEFAULT '',
     FOREIGN KEY (report_id) REFERENCES reports(report_id) ON DELETE CASCADE
@@ -365,6 +372,7 @@ CREATE INDEX IF NOT EXISTS idx_income_donor_id ON income_details(donor_id);
 CREATE INDEX IF NOT EXISTS idx_income_payer ON income_details(payer_name);
 CREATE INDEX IF NOT EXISTS idx_expense_report_id ON expense_details(report_id);
 CREATE INDEX IF NOT EXISTS idx_expense_payee ON expense_details(payee_name);
+CREATE INDEX IF NOT EXISTS idx_expense_recipient_org ON expense_details(recipient_org_id);
 
 -- 国会議員 × 年度別 収支集計ビュー
 CREATE VIEW IF NOT EXISTS v_politician_yearly_summary AS
@@ -468,6 +476,68 @@ SELECT
 FROM v_donor_politician_totals
 WHERE politician_id IS NOT NULL
 GROUP BY politician_id, diet_member_id, politician_name, party, fiscal_year, donor_type;
+
+-- (その13) 寄附・交付金 合計額 vs (その15) 明細合計額 突合ビュー
+CREATE VIEW IF NOT EXISTS v_grant_reconciliation AS
+SELECT
+    r.report_id,
+    o.org_id,
+    o.pref_code,
+    o.org_name,
+    o.org_category,
+    r.fiscal_year,
+    r.grant_expense_total,
+    r.grant_expense_itemized_total,
+    r.grant_expense_other_total,
+    r.grant_reconcile_status,
+    COALESCE(SUM(CASE WHEN e.category = '寄附・交付金' THEN e.amount ELSE 0 END), 0) AS detail_total_sum,
+    COALESCE(SUM(CASE WHEN e.category = '寄附・交付金' AND e.is_other_aggregate = 0 THEN e.amount ELSE 0 END), 0) AS detail_itemized_sum,
+    COALESCE(SUM(CASE WHEN e.category = '寄附・交付金' AND e.is_other_aggregate = 1 THEN e.amount ELSE 0 END), 0) AS detail_other_sum,
+    COUNT(CASE WHEN e.category = '寄附・交付金' AND e.is_other_aggregate = 0 THEN 1 END) AS detail_itemized_count,
+    CASE
+        WHEN r.grant_expense_total IS NULL THEN NULL
+        ELSE r.grant_expense_total - COALESCE(SUM(CASE WHEN e.category = '寄附・交付金' THEN e.amount ELSE 0 END), 0)
+    END AS grant_diff
+FROM reports r
+JOIN organizations o ON o.org_id = r.org_id
+LEFT JOIN expense_details e ON e.report_id = r.report_id
+GROUP BY r.report_id;
+
+-- 政治資金 収入・支出 ネットワーク統合ビュー（可視化基盤用）
+CREATE VIEW IF NOT EXISTS v_org_fund_flows AS
+SELECT
+    'income' AS flow_direction,
+    r.fiscal_year,
+    o.org_id,
+    o.pref_code,
+    o.org_name,
+    i.donor_type AS counterparty_type,
+    i.payer_name AS counterparty_name,
+    NULL AS counterparty_org_id,
+    i.payer_prefecture AS counterparty_prefecture,
+    i.amount,
+    i.transaction_date,
+    i.category
+FROM income_details i
+JOIN reports r ON r.report_id = i.report_id
+JOIN organizations o ON o.org_id = r.org_id
+UNION ALL
+SELECT
+    'expense' AS flow_direction,
+    r.fiscal_year,
+    o.org_id,
+    o.pref_code,
+    o.org_name,
+    e.recipient_type AS counterparty_type,
+    e.payee_name AS counterparty_name,
+    e.recipient_org_id AS counterparty_org_id,
+    e.payee_prefecture AS counterparty_prefecture,
+    e.amount,
+    e.transaction_date,
+    e.category
+FROM expense_details e
+JOIN reports r ON r.report_id = e.report_id
+JOIN organizations o ON o.org_id = r.org_id;
 '''
 
 
@@ -515,14 +585,39 @@ def _safe_replace(tmp_path: str, dst_path: str):
     os.replace(tmp_path, dst_path)
 
 
+def _ensure_schema_migrations(conn: sqlite3.Connection) -> None:
+    """既存 SQLite DB に対し、新規追加カラムを非破壊でマイグレーションする。"""
+    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+    if 'reports' in tables:
+        rep_cols = {r[1] for r in conn.execute('PRAGMA table_info(reports)').fetchall()}
+        for col_name, col_def in (
+            ('grant_expense_total', 'INTEGER DEFAULT NULL'),
+            ('grant_expense_itemized_total', 'INTEGER DEFAULT NULL'),
+            ('grant_expense_other_total', 'INTEGER DEFAULT NULL'),
+            ('grant_reconcile_status', 'TEXT DEFAULT NULL'),
+        ):
+            if col_name not in rep_cols:
+                conn.execute(f'ALTER TABLE reports ADD COLUMN {col_name} {col_def}')
+    if 'expense_details' in tables:
+        exp_cols = {r[1] for r in conn.execute('PRAGMA table_info(expense_details)').fetchall()}
+        for col_name, col_def in (
+            ('recipient_type', "TEXT NOT NULL DEFAULT '不明'"),
+            ('recipient_org_id', 'INTEGER DEFAULT NULL'),
+            ('is_other_aggregate', 'INTEGER NOT NULL DEFAULT 0'),
+        ):
+            if col_name not in exp_cols:
+                conn.execute(f'ALTER TABLE expense_details ADD COLUMN {col_name} {col_def}')
+
+
 def init_db(db_path: str = DEFAULT_PRIVATE_DB_PATH, is_private: bool = True) -> sqlite3.Connection:
-    """SQLite DB ファイルを初期化（DDL 適用・外部キー有効化）して接続を返す。"""
+    """SQLite DB ファイルを初期化（DDL 適用・マイグレーション・外部キー有効化）して接続を返す。"""
     parent = os.path.dirname(os.path.abspath(db_path))
     if parent:
         os.makedirs(parent, exist_ok=True)
     conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
     conn.execute('PRAGMA foreign_keys = ON;')
+    _ensure_schema_migrations(conn)
     conn.executescript(build_ddl_script(include_private_columns=is_private))
     return conn
 
@@ -951,6 +1046,109 @@ def upsert_donor_and_income_details(
     return inserted
 
 
+def _norm_org_lookup_key(name: str) -> str:
+    return re.sub(r'[\s\u3000]+', '', unicodedata.normalize('NFKC', name or '')).strip()
+
+
+def build_org_name_lookup(conn: sqlite3.Connection) -> Dict[str, int]:
+    """organizations テーブルから正規化団体名 -> org_id の一意/総務省優先辞書を構築する。"""
+    rows = conn.execute('SELECT org_id, org_name, pref_code FROM organizations ORDER BY pref_code, org_id').fetchall()
+    by_key: Dict[str, int] = {}
+    for r in rows:
+        k = _norm_org_lookup_key(r[1])
+        if not k:
+            continue
+        # 総務省('00') を優先して先勝ち登録
+        if k not in by_key:
+            by_key[k] = int(r[0])
+    return by_key
+
+
+def infer_recipient_type(payee_name: str, is_other_aggregate: bool = False, matched_org_id: Optional[int] = None) -> str:
+    """支出先名称と団体突合結果から受領者区分を推定する。"""
+    if is_other_aggregate:
+        return 'その他集約'
+    if matched_org_id is not None:
+        return '政治団体'
+    name = unicodedata.normalize('NFKC', payee_name or '').strip()
+    if re.search(r'(?:株式会社|有限会社|合同会社|合資会社|一般社団法人|公益社団法人|一般財団法人|公益財団法人|医療法人|学校法人|社会福祉法人|協同組合|監査法人|税理士法人|弁護士法人)', name):
+        return '法人その他の団体'
+    if re.search(r'(?:支部|総支部|後援会|政治連盟|連盟|政経|研究会|協議会|委員会|政策会|の会|を育てる会|を支援する会|を守る会|党)$', name):
+        return '政治団体'
+    return '個人' if name else '不明'
+
+
+def upsert_grant_expenses(
+    conn: sqlite3.Connection,
+    report_id: int,
+    grant_summary: Dict[str, Any],
+    grant_items: List[Dict[str, Any]],
+    org_name_lookup: Optional[Dict[str, int]] = None,
+) -> int:
+    """
+    (その13)「寄附・交付金」合計額と (その15) 個別寄附・交付金明細を冪等登録し、
+    reports の突合ステータスを更新する。
+    """
+    has_exp_addr = _has_column(conn, 'expense_details', 'payee_address')
+    inserted = 0
+    with conn:
+        conn.execute("DELETE FROM expense_details WHERE report_id = ? AND category = '寄附・交付金'", (report_id,))
+
+        for e in grant_items:
+            amt = int(e.get('amount') or 0)
+            if amt <= 0:
+                continue
+            is_other = 1 if e.get('is_other_aggregate') else 0
+            payee_name = re.sub(r'\s+', ' ', str(e.get('payee_name') or ('その他の寄附・交付金' if is_other else '不明')).strip())
+            raw_addr = str(e.get('payee_address') or '').strip()
+            pref = str(e.get('payee_prefecture') or '').strip() or ('' if is_other else normalize_prefecture_from_address(raw_addr)) or '不明'
+            sub_cat = str(e.get('sub_category') or '寄附・交付金').strip()
+            purpose = str(e.get('purpose') or '').strip()
+            tx_date = str(e.get('transaction_date') or '').strip()
+
+            rec_org_id: Optional[int] = None
+            if not is_other and org_name_lookup:
+                rec_org_id = org_name_lookup.get(_norm_org_lookup_key(payee_name))
+            rec_type = str(e.get('recipient_type') or '').strip() or infer_recipient_type(
+                payee_name, is_other_aggregate=bool(is_other), matched_org_id=rec_org_id
+            )
+
+            if has_exp_addr:
+                conn.execute(
+                    '''INSERT INTO expense_details
+                           (report_id, category, sub_category, purpose, payee_name, payee_address,
+                            payee_prefecture, recipient_type, recipient_org_id, is_other_aggregate, amount, transaction_date)
+                       VALUES (?, '寄附・交付金', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+                    (report_id, sub_cat, purpose, payee_name, raw_addr, pref, rec_type, rec_org_id, is_other, amt, tx_date),
+                )
+            else:
+                conn.execute(
+                    '''INSERT INTO expense_details
+                           (report_id, category, sub_category, purpose, payee_name,
+                            payee_prefecture, recipient_type, recipient_org_id, is_other_aggregate, amount, transaction_date)
+                       VALUES (?, '寄附・交付金', ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+                    (report_id, sub_cat, purpose, payee_name, pref, rec_type, rec_org_id, is_other, amt, tx_date),
+                )
+            inserted += 1
+
+        conn.execute(
+            '''UPDATE reports
+               SET grant_expense_total = ?,
+                   grant_expense_itemized_total = ?,
+                   grant_expense_other_total = ?,
+                   grant_reconcile_status = ?
+               WHERE report_id = ?''',
+            (
+                grant_summary.get('grant_expense_total'),
+                grant_summary.get('grant_expense_itemized_total'),
+                grant_summary.get('grant_expense_other_total'),
+                grant_summary.get('grant_reconcile_status'),
+                report_id,
+            ),
+        )
+    return inserted
+
+
 def save_parsed_report(
     conn: sqlite3.Connection,
     pref_code: str,
@@ -1150,10 +1348,19 @@ def export_public_db(
         'politicians': ['politician_id', 'diet_member_id', 'name', 'furigana', 'office_type', 'house', 'constituency', 'party', 'pref_code', 'elections', 'gender', 'profile_url'],
         'organizations': ['org_id', 'org_name', 'org_category', 'law_clause', 'representative_name', 'treasurer_name', 'pref_code', 'politician_id'],
         'organization_politician_links': ['link_id', 'org_id', 'politician_id', 'fiscal_year', 'is_primary', 'match_status', 'ocr_verified', 'source_candidate_name', 'created_at'],
-        'reports': ['report_id', 'org_id', 'fiscal_year', 'carry_over_prev', 'income_current_year', 'total_income', 'total_expense', 'carry_over_next', 'pdf_url', 'local_pdf_path', 'parse_status', 'verified_status', 'page_used', 'parsed_at'],
+        'reports': [
+            'report_id', 'org_id', 'fiscal_year', 'carry_over_prev', 'income_current_year',
+            'total_income', 'total_expense', 'carry_over_next', 'pdf_url', 'local_pdf_path',
+            'parse_status', 'verified_status', 'page_used', 'parsed_at',
+            'grant_expense_total', 'grant_expense_itemized_total', 'grant_expense_other_total', 'grant_reconcile_status',
+        ],
         'donors': ['donor_id', 'donor_key', 'donor_type', 'donor_name', 'prefecture', 'occupation_raw', 'occupation_category', 'created_at'],
         'income_details': ['income_id', 'report_id', 'donor_id', 'donor_type', 'category', 'payer_name', 'payer_prefecture', 'payer_occupation', 'occupation_category', 'amount', 'transaction_date'],
-        'expense_details': ['expense_id', 'report_id', 'category', 'sub_category', 'purpose', 'payee_name', 'payee_prefecture', 'amount', 'transaction_date'],
+        'expense_details': [
+            'expense_id', 'report_id', 'category', 'sub_category', 'purpose', 'payee_name',
+            'payee_prefecture', 'recipient_type', 'recipient_org_id', 'is_other_aggregate',
+            'amount', 'transaction_date',
+        ],
     }
 
     where_clauses: Dict[str, str] = {}
@@ -1161,11 +1368,12 @@ def export_public_db(
         linked_org_subq = (
             "org_id IN (SELECT org_id FROM organization_politician_links) "
             "OR politician_id IS NOT NULL "
-            "OR org_id IN (SELECT org_id FROM reports WHERE parse_status = 'parsed')"
+            "OR org_id IN (SELECT org_id FROM reports WHERE parse_status = 'parsed' OR grant_reconcile_status IS NOT NULL)"
         )
         where_clauses['organizations'] = f"WHERE {linked_org_subq}"
         where_clauses['reports'] = (
             "WHERE parse_status = 'parsed' "
+            "OR grant_reconcile_status IS NOT NULL "
             "OR org_id IN (SELECT org_id FROM organization_politician_links) "
             "OR org_id IN (SELECT org_id FROM organizations WHERE politician_id IS NOT NULL)"
         )

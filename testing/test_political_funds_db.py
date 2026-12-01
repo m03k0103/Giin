@@ -284,6 +284,95 @@ class TestPoliticalFundsDb(unittest.TestCase):
             self.assertEqual({d['p'] for d in payload['donors']}, {'東京都', '大阪府'})
             self.assertEqual({d['o'] for d in payload['donors']}, {'会社役員', '医師・医療'})
 
+    def test_grant_reconciliation_and_org_fund_flows_and_public_export(self):
+        with tempfile.TemporaryDirectory() as tmpd:
+            priv_db = os.path.join(tmpd, 'private.db')
+            pub_db = os.path.join(tmpd, 'public.db')
+            conn = pfdb.init_db(priv_db, is_private=True)
+            try:
+                pfdb.seed_prefectures(conn)
+                # 寄附元団体と寄附先団体を事前登録
+                with conn:
+                    conn.execute(
+                        "INSERT INTO organizations (org_name, pref_code, org_category) VALUES ('日本看護連盟', '00', 'その他の政治団体')"
+                    )
+                    conn.execute(
+                        "INSERT INTO organizations (org_name, pref_code, org_category) VALUES ('あべ俊子政策研究会', '00', '国会議員関係政治団体')"
+                    )
+                src_org_id = conn.execute("SELECT org_id FROM organizations WHERE org_name='日本看護連盟'").fetchone()[0]
+                dst_org_id = conn.execute("SELECT org_id FROM organizations WHERE org_name='あべ俊子政策研究会'").fetchone()[0]
+                with conn:
+                    cur = conn.execute(
+                        "INSERT INTO reports (org_id, fiscal_year, pdf_url) VALUES (?, 'R7', 'https://example.com/kango.pdf')",
+                        (src_org_id,),
+                    )
+                    rid = cur.lastrowid
+
+                lookup = pfdb.build_org_name_lookup(conn)
+                cnt = pfdb.upsert_grant_expenses(
+                    conn,
+                    rid,
+                    {
+                        'grant_expense_total': 556769720,
+                        'grant_expense_itemized_total': 540369720,
+                        'grant_expense_other_total': 16400000,
+                        'grant_reconcile_status': 'exact',
+                    },
+                    [
+                        {
+                            'amount': 540369720,
+                            'is_other_aggregate': False,
+                            'payee_name': 'あべ俊子政策研究会',
+                            'payee_address': '東京都千代田区永田町2-2-1-514',
+                            'payee_prefecture': '東京都',
+                            'sub_category': '寄附金',
+                            'purpose': '寄附金',
+                            'transaction_date': 'R7.1.31',
+                        },
+                        {
+                            'amount': 16400000,
+                            'is_other_aggregate': True,
+                            'payee_name': 'その他の寄附・交付金（明細記載基準未満）',
+                            'payee_address': '',
+                            'payee_prefecture': None,
+                            'sub_category': '寄附・交付金',
+                            'purpose': 'その他の寄附・交付金',
+                            'transaction_date': '',
+                            'recipient_type': 'その他集約',
+                        },
+                    ],
+                    org_name_lookup=lookup,
+                )
+                self.assertEqual(cnt, 2)
+
+                rec = conn.execute(
+                    'SELECT grant_expense_total, detail_total_sum, grant_diff, grant_reconcile_status FROM v_grant_reconciliation WHERE report_id = ?',
+                    (rid,),
+                ).fetchone()
+                self.assertEqual(tuple(rec), (556769720, 556769720, 0, 'exact'))
+
+                flow = conn.execute(
+                    "SELECT flow_direction, counterparty_name, counterparty_org_id, amount FROM v_org_fund_flows WHERE org_id = ? AND counterparty_type != 'その他集約'",
+                    (src_org_id,),
+                ).fetchone()
+                self.assertEqual(tuple(flow), ('expense', 'あべ俊子政策研究会', dst_org_id, 540369720))
+            finally:
+                conn.close()
+
+            pfdb.export_public_db(priv_db, pub_db)
+            c_pub = sqlite3.connect(pub_db)
+            try:
+                cols = [r[1] for r in c_pub.execute('PRAGMA table_info(expense_details)')]
+                self.assertNotIn('payee_address', cols)
+                self.assertIn('recipient_org_id', cols)
+                rec_pub = c_pub.execute(
+                    'SELECT grant_diff, grant_reconcile_status FROM v_grant_reconciliation WHERE org_name = ?',
+                    ('日本看護連盟',),
+                ).fetchone()
+                self.assertEqual(tuple(rec_pub), (0, 'exact'))
+            finally:
+                c_pub.close()
+
 
 if __name__ == '__main__':
     unittest.main()
