@@ -409,8 +409,8 @@
                             <th>都道府県</th>
                             <th>職業・種別</th>
                             <th>寄附総額</th>
-                            <th>政党別寄附額</th>
-                            <th>政治家別寄附先</th>
+                            <th>寄附先政党数</th>
+                            <th>寄附先議員数</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -436,6 +436,21 @@
             </div>
             <div id="modal-member-body" class="modal-body"></div>
             <div id="modal-member-footer" class="modal-footer"></div>
+        </div>
+    </div>
+
+    <!-- 寄附者詳細（寄附先一覧）ポップアップモーダル -->
+    <div id="donor-detail-modal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="modal-donor-name" hidden>
+        <div class="modal-dialog">
+            <div class="modal-header">
+                <div class="modal-title-group">
+                    <h3 id="modal-donor-name"></h3>
+                    <span id="modal-donor-meta" class="modal-furigana"></span>
+                </div>
+                <button type="button" id="donor-modal-close-btn" class="modal-close-btn" aria-label="閉じる" title="閉じる">×</button>
+            </div>
+            <div id="modal-donor-body" class="modal-body"></div>
+            <div id="modal-donor-footer" class="modal-footer"></div>
         </div>
     </div>
 

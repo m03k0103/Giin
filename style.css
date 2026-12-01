@@ -1186,15 +1186,13 @@ select:focus {
 
 #donor-lookup-table th,
 #donor-lookup-table td {
-    padding: 10px 8px;
-    vertical-align: top;
+    padding: 9px 10px;
+    vertical-align: middle;
     font-size: 0.85rem;
+    white-space: nowrap;
 }
 
-#donor-lookup-table td:nth-child(2),
-#donor-lookup-table td:nth-child(3),
-#donor-lookup-table td:nth-child(4),
-#donor-lookup-table td:nth-child(5) {
+#donor-lookup-table .donor-name-btn {
     white-space: nowrap;
 }
 

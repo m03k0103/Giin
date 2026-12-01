@@ -79,6 +79,55 @@ class TestExtractDonors(unittest.TestCase):
         self.assertEqual(items[0]['amount'], 1000000)
         self.assertEqual(items[0]['payer_address'], '東京都港区赤坂2-14-9ライオンズ305')
 
+    def test_is_garbled_scanner_text_and_dotted_amount_and_dedup(self):
+        garbled = (
+            "（その7)\n日本看護連盟 I I l I 21510 01010 R7/2/28 東京都渋谷区神宮前 5-8-2\n"
+            "3 I I I I ' ' '\n4 （小計） I I I 7 I 5 I 0 01010"
+        )
+        self.assertTrue(exd.is_garbled_scanner_text(garbled))
+        self.assertFalse(exd.is_garbled_scanner_text('（その7）\n1 陸山会 1,000,000 R7/6/20 東京都港区赤坂1-1-1'))
+
+        # ドット枠 'ー' 連結金額の抽出と (小計) 行スキップ検証
+        w, h = 2400, 1700
+        words = [
+            {'t': '(その7)', 'x': 0.08 * w, 'y': 0.06 * h, 'w': 80, 'h': 24},
+            {'t': '寄附の内訳', 'x': 0.11 * w, 'y': 0.09 * h, 'w': 120, 'h': 24},
+            {'t': '3.政治団体', 'x': 0.73 * w, 'y': 0.09 * h, 'w': 120, 'h': 24},
+            {'t': '番号', 'x': 0.04 * w, 'y': 0.13 * h, 'w': 30, 'h': 20},
+            {'t': '氏名', 'x': 0.13 * w, 'y': 0.13 * h, 'w': 60, 'h': 20},
+            {'t': '金額', 'x': 0.43 * w, 'y': 0.13 * h, 'w': 60, 'h': 20},
+            {'t': '年', 'x': 0.543 * w, 'y': 0.13 * h, 'w': 24, 'h': 20},
+            {'t': '住所', 'x': 0.60 * w, 'y': 0.13 * h, 'w': 60, 'h': 20},
+            # 行1: 1ー0ー00ー00 (= 100,000)
+            {'t': '16', 'x': 0.04 * w, 'y': 0.23 * h, 'w': 20, 'h': 20},
+            {'t': '静岡県看護連盟', 'x': 0.08 * w, 'y': 0.23 * h, 'w': 180, 'h': 20},
+            {'t': '1ー0ー00ー00', 'x': 0.43 * w, 'y': 0.23 * h, 'w': 140, 'h': 20},
+            {'t': 'R7/1/20', 'x': 0.545 * w, 'y': 0.23 * h, 'w': 80, 'h': 20},
+            {'t': '静岡県静岡市1-1', 'x': 0.59 * w, 'y': 0.23 * h, 'w': 180, 'h': 20},
+            # 行2: (小計) 行は金額があってもスキップ
+            {'t': '18', 'x': 0.04 * w, 'y': 0.28 * h, 'w': 20, 'h': 20},
+            {'t': '(小計)', 'x': 0.08 * w, 'y': 0.28 * h, 'w': 90, 'h': 20},
+            {'t': '1ー5ー00ー00', 'x': 0.43 * w, 'y': 0.28 * h, 'w': 140, 'h': 20},
+        ]
+        items, dtype = exd.parse_son7_ocr_page({'text': '(その7) 寄附の内訳 3.政治団体', 'words': words, 'img_w': w, 'img_h': h})
+        self.assertEqual(dtype, '政治団体')
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]['payer_name'], '静岡県看護連盟')
+        self.assertEqual(items[0]['amount'], 100000)
+
+        # 訂正差替ページの重複除去検証
+        p_slashed = [
+            {'payer_name': '自主党', 'amount': 5000000, 'transaction_date': 'R7/3/25'},
+            {'payer_name': '自由党', 'amount': 10000000, 'transaction_date': 'R7/6/27'},
+        ]
+        p_clean = [
+            {'payer_name': '自由民主党島根県支部連合会', 'amount': 5000000, 'transaction_date': 'R7/3/25'},
+            {'payer_name': '自由民主党島根県支部連合会', 'amount': 10000000, 'transaction_date': 'R7/6/27'},
+        ]
+        deduped = exd.deduplicate_amended_son7_pages([p_slashed, p_clean])
+        self.assertEqual(len(deduped), 2)
+        self.assertEqual(deduped[0]['payer_name'], '自由民主党島根県支部連合会')
+
 
 if __name__ == '__main__':
     unittest.main()

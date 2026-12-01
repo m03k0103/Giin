@@ -298,6 +298,12 @@ document.addEventListener('DOMContentLoaded', () => {
     const donorTbody = document.querySelector('#donor-lookup-table tbody');
     if (donorTbody && donorTbody.addEventListener) {
         donorTbody.addEventListener('click', (e) => {
+            const donorBtn = e.target && e.target.closest ? e.target.closest('.donor-name-btn') : null;
+            if (donorBtn) {
+                const donorKey = donorBtn.getAttribute('data-donor-key');
+                if (donorKey) openDonorModal(donorKey);
+                return;
+            }
             const btn = e.target && e.target.closest ? e.target.closest('.donor-member-link-btn') : null;
             if (btn) {
                 const memberId = btn.getAttribute('data-member-id');
@@ -1073,8 +1079,40 @@ function initMemberModal() {
         });
     }
 
+    const donorModal = document.getElementById('donor-detail-modal');
+    const donorCloseBtn = document.getElementById('donor-modal-close-btn');
+    const donorBodyEl = document.getElementById('modal-donor-body');
+    if (donorCloseBtn) {
+        donorCloseBtn.addEventListener('click', closeDonorModal);
+    }
+    if (donorModal) {
+        donorModal.addEventListener('click', (e) => {
+            if (e.target === donorModal) {
+                closeDonorModal();
+            }
+        });
+    }
+    if (donorBodyEl && donorBodyEl.addEventListener) {
+        donorBodyEl.addEventListener('click', (e) => {
+            const memBtn = e.target && e.target.closest ? e.target.closest('.donor-member-link-btn') : null;
+            if (memBtn) {
+                const memberId = memBtn.getAttribute('data-member-id');
+                const yr = memBtn.getAttribute('data-modal-year') || null;
+                if (memberId) {
+                    closeDonorModal();
+                    openMemberModal(memberId, yr);
+                }
+            }
+        });
+    }
+
     document.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') {
+            const activeDonorModal = document.getElementById('donor-detail-modal');
+            if (activeDonorModal && !activeDonorModal.hidden && activeDonorModal.getAttribute('hidden') === null) {
+                closeDonorModal();
+                return;
+            }
             const activeModal = document.getElementById('member-detail-modal');
             if (activeModal && !activeModal.hidden && activeModal.getAttribute('hidden') === null) {
                 closeMemberModal();
@@ -1776,23 +1814,14 @@ function renderDonorLookup() {
             const tr = document.createElement('tr');
             const badgeCls = getDonorTypeBadgeClass(item.donorType);
 
-            const partyChips = item.partyTotals.map(pt =>
-                `<span class="donor-chip">${escapeHtml(pt.party)}: ${escapeHtml(formatYen(pt.amount))}</span>`
-            ).join('');
-
-            const memberChips = item.memberTotals.map(mt => {
-                const btnHtml = `<button type="button" class="donor-member-link-btn" data-member-id="${escapeHtml(mt.mid)}" title="議員詳細を表示">${escapeHtml(mt.name)}</button>`;
-                return `<span class="donor-chip">${btnHtml}<span>(${escapeHtml(mt.party || '-')} / ${escapeHtml(formatYen(mt.amount))})</span></span>`;
-            }).join('');
-
             tr.innerHTML = `
-                <td>${escapeHtml(item.donorName)}</td>
+                <td><button type="button" class="member-name-btn donor-name-btn" data-donor-key="${escapeHtml(item.donorKey)}" title="寄附先の詳細を表示">${escapeHtml(item.donorName)}</button></td>
                 <td><span class="${escapeHtml(badgeCls)}">${escapeHtml(item.donorType)}</span></td>
                 <td>${escapeHtml(item.prefecture)}</td>
                 <td>${escapeHtml(item.occupation)}</td>
                 <td class="num-cell">${escapeHtml(formatYen(item.totalAmount))}</td>
-                <td><div class="donor-chip-list">${partyChips}</div></td>
-                <td><div class="donor-chip-list">${memberChips}</div></td>
+                <td class="num-cell">${escapeHtml(`${item.partyTotals.length}党`)}</td>
+                <td class="num-cell">${escapeHtml(`${item.memberTotals.length}名`)}</td>
             `;
             fragment.appendChild(tr);
         });
@@ -1812,6 +1841,134 @@ function renderDonorLookup() {
             if (moreBtn.setAttribute) moreBtn.setAttribute('hidden', '');
         }
     }
+}
+
+/**
+ * 寄附者詳細ポップアップモーダルを開く（政党別寄附額・政治家別寄附先一覧）
+ */
+function openDonorModal(donorKey, requestedYear = null) {
+    if (typeof document === 'undefined') return;
+    const modal = document.getElementById('donor-detail-modal');
+    if (!modal) return;
+
+    const activeYear = (requestedYear && seijishikinYears[requestedYear]) ? requestedYear : currentFiscalYear;
+    const activeDonors = resolveDonorsForYear(activeYear) || seijishikinDonors;
+    const rawDonor = (activeDonors || []).find(d => String(d.k || '') === String(donorKey));
+    if (!rawDonor) return;
+
+    const agg = filterDonorLookup([rawDonor], '', 'all', 'total_desc')[0];
+    if (!agg) return;
+
+    const nameEl = document.getElementById('modal-donor-name');
+    const metaEl = document.getElementById('modal-donor-meta');
+    const bodyEl = document.getElementById('modal-donor-body');
+    const footerEl = document.getElementById('modal-donor-footer');
+
+    const yearDisplay = activeYear.endsWith('分') ? activeYear : `${activeYear}分`;
+    if (nameEl) nameEl.textContent = agg.donorName;
+    if (metaEl) metaEl.textContent = `${agg.donorType} / ${agg.prefecture} / ${yearDisplay}`;
+
+    const partyRowsHtml = agg.partyTotals.map(pt => `
+        <tr>
+            <td>${escapeHtml(pt.party)}</td>
+            <td class="num-cell">${escapeHtml(formatYen(pt.amount))}</td>
+        </tr>
+    `).join('');
+
+    const memberRowsHtml = agg.memberTotals.map(mt => `
+        <tr>
+            <td><button type="button" class="donor-member-link-btn" data-member-id="${escapeHtml(mt.mid)}" data-modal-year="${escapeHtml(activeYear)}" title="議員詳細を開く">${escapeHtml(mt.name)}</button></td>
+            <td>${escapeHtml(mt.party || '-')}</td>
+            <td>${escapeHtml((mt.orgs || []).join(' / ') || '-')}</td>
+            <td class="num-cell">${escapeHtml(formatYen(mt.amount))}</td>
+        </tr>
+    `).join('');
+
+    if (bodyEl) {
+        bodyEl.innerHTML = `
+            <dl class="modal-detail-grid">
+                <div class="modal-detail-item">
+                    <dt>区分</dt>
+                    <dd>${escapeHtml(agg.donorType)}</dd>
+                </div>
+                <div class="modal-detail-item">
+                    <dt>都道府県</dt>
+                    <dd>${escapeHtml(agg.prefecture)}</dd>
+                </div>
+                <div class="modal-detail-item">
+                    <dt>職業・種別</dt>
+                    <dd>${escapeHtml(agg.occupation)}</dd>
+                </div>
+                <div class="modal-detail-item">
+                    <dt>対象年度</dt>
+                    <dd>${escapeHtml(yearDisplay)}</dd>
+                </div>
+                <div class="modal-detail-item">
+                    <dt>寄附総額</dt>
+                    <dd>${escapeHtml(formatYen(agg.totalAmount))}</dd>
+                </div>
+                <div class="modal-detail-item">
+                    <dt>寄附先数</dt>
+                    <dd>${escapeHtml(`${agg.partyTotals.length}党 / ${agg.memberTotals.length}名`)}</dd>
+                </div>
+            </dl>
+
+            <section class="modal-finance-section">
+                <div class="modal-finance-header">
+                    <span class="modal-finance-title">政党別寄附額（${escapeHtml(yearDisplay)}）</span>
+                    <span class="modal-finance-sub">詳細住所非表示（市区町村以下非公開）</span>
+                </div>
+                <table class="modal-finance-table">
+                    <thead>
+                        <tr>
+                            <th>政党・会派</th>
+                            <th class="num-col">寄附額</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${partyRowsHtml}
+                    </tbody>
+                </table>
+            </section>
+
+            <section class="modal-finance-section">
+                <div class="modal-finance-header">
+                    <span class="modal-finance-title">政治家別寄附先一覧（${escapeHtml(yearDisplay)}・${escapeHtml(String(agg.memberTotals.length))}名）</span>
+                    <span class="modal-finance-sub">議員名クリックで詳細を表示</span>
+                </div>
+                <table class="modal-finance-table">
+                    <thead>
+                        <tr>
+                            <th>国会議員</th>
+                            <th>会派</th>
+                            <th>受領政治団体</th>
+                            <th class="num-col">寄附額</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${memberRowsHtml}
+                    </tbody>
+                </table>
+            </section>
+        `;
+    }
+
+    if (footerEl) {
+        footerEl.innerHTML = `<span class="modal-source-note">※ 各国会議員関係政治団体の「(その7) 寄附の内訳」集計値です（個人情報保護のため詳細住所非表示）。</span>`;
+    }
+
+    if (modal.removeAttribute) modal.removeAttribute('hidden');
+    modal.hidden = false;
+    if (modal.classList && modal.classList.add) modal.classList.add('is-open');
+}
+
+function closeDonorModal() {
+    if (typeof document === 'undefined') return;
+    const modal = document.getElementById('donor-detail-modal');
+    if (!modal) return;
+    if (modal.setAttribute) modal.setAttribute('hidden', '');
+    modal.hidden = true;
+    if (modal.classList && modal.classList.remove) modal.classList.remove('is-open');
 }
 
 /**

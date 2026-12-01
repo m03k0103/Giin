@@ -76,6 +76,20 @@ def detect_donor_type(text: str, fallback: str = '個人') -> str:
     return fallback
 
 
+def is_garbled_scanner_text(text: str) -> bool:
+    """
+    スキャナ埋め込み OCR テキスト層が表罫線を 'I'/'l'/'＇' 等のノイズとして誤認識し、
+    金額・氏名の桁区切りが破壊されているかを判定する。
+    """
+    if not text:
+        return False
+    norm = unicodedata.normalize('NFKC', text)
+    grid_hits = len(re.findall(r'(?:^|\s)[Iil｜|](?:\s+[Iil｜|]){2,}', norm))
+    quote_hits = len(re.findall(r"['＇’`]{2,}|(?:^|\s)['＇’](?:\s+['＇’]){2,}", text))
+    digit_grid_hits = len(re.findall(r'\d\s*[Iil]\s*\d', norm))
+    return grid_hits >= 2 or quote_hits >= 2 or digit_grid_hits >= 3
+
+
 def is_son7_page_text(text: str) -> bool:
     """ページテキストが「(その7) 寄附の内訳」かどうかを判定する。"""
     comp = re.sub(r'\s+', '', unicodedata.normalize('NFKC', text or ''))
@@ -96,7 +110,11 @@ def is_post_son7_page_text(text: str) -> bool:
 
 def _parse_amount(token: str, donor_type: str = '個人') -> Optional[int]:
     s = unicodedata.normalize('NFKC', token or '')
-    s = re.sub(r'[¥￥\\＼,，\s]', '', s)
+    # 金額桁マス目の破線・縦線誤認識（'ー', '-', '|', '｜' 等）を数字混在セルに限り除去する
+    if re.search(r'\d', s) and re.fullmatch(r'[¥￥\\＼,，.\sー−‐―\-|｜│┃_lI\d]+', s):
+        s = re.sub(r'[¥￥\\＼,，.\sー−‐―\-|｜│┃_]', '', s)
+    else:
+        s = re.sub(r'[¥￥\\＼,，\s]', '', s)
     # 先頭の 'l' / 'I' が '1' と誤認識された場合の補正（例: l00000 -> 100000）
     if re.fullmatch(r'[lI]\d{3,8}', s):
         s = '1' + s[1:]
@@ -207,23 +225,49 @@ def _calibrate_son7_columns(words: List[Dict[str, Any]], img_w: float, img_h: fl
     # テーブル見出し行は y <= 0.203 に収まるため、1行目(y~0.210)の折り返し住所を切らないよう上限を抑える
     header_words = [w for w in words if (w['y'] / img_h) <= 0.203]
 
+    # 行番号列が左寄り (x <= 0.065) に配置された標準・ドット枠様式に対応
+    row_hdr_xs = [
+        (w['x'] + w['w']) / img_w
+        for w in header_words
+        if any(k in unicodedata.normalize('NFKC', w.get('t') or '') for k in ('行番', '番号', '号'))
+        and (w['x'] / img_w) <= 0.085
+    ]
+    if row_hdr_xs:
+        bounds['name'] = min(bounds['name'], max(0.062, max(row_hdr_xs) + 0.005))
+
+    # 「氏名」見出しが x < 0.145 にある場合は氏名開始境界を左へ調整
+    name_hdr_xs = [
+        w['x'] / img_w
+        for w in header_words
+        if '寄附者の氏名' in unicodedata.normalize('NFKC', w.get('t') or '') or '氏名' in unicodedata.normalize('NFKC', w.get('t') or '')
+    ]
+    if name_hdr_xs and min(name_hdr_xs) <= 0.145 and any((w['x'] / img_w) <= 0.065 for w in words if (w['y'] / img_h) > 0.20):
+        bounds['name'] = min(bounds['name'], 0.065)
+
     for w in header_words:
         txt = unicodedata.normalize('NFKC', w.get('t') or '')
         xr = w['x'] / img_w
         yb = (w['y'] + w['h']) / img_h
-        if '氏名' in txt and 0.12 <= xr <= 0.28:
+        if '氏名' in txt and 0.08 <= xr <= 0.28:
             header_bottom = max(header_bottom, yb + 0.002)
         elif ('金額' in txt or txt == '額') and 0.34 <= xr <= 0.46:
             bounds['amount'] = min(bounds['amount'], max(0.30, xr - 0.055))
             header_bottom = max(header_bottom, yb + 0.002)
+        elif (txt == '年' or '年月日' in txt) and 0.46 <= xr <= 0.57:
+            bounds['date'] = max(0.46, xr - 0.015)
+            header_bottom = max(header_bottom, yb + 0.002)
         elif ('住所' in txt or '所在地' in txt) and 0.52 <= xr <= 0.68:
-            bounds['address'] = min(max(0.52, xr - 0.02), 0.58)
+            bounds['address'] = min(max(0.52, xr - 0.02), 0.60)
             header_bottom = max(header_bottom, yb + 0.002)
         elif ('職業' in txt or '代表者' in txt) and 0.72 <= xr <= 0.86:
-            bounds['occupation'] = min(max(0.73, xr - 0.025), 0.80)
+            bounds['occupation'] = min(max(0.73, xr - 0.025), 0.81)
             header_bottom = max(header_bottom, yb + 0.002)
         elif '備考' in txt and xr >= 0.87:
             bounds['note'] = max(0.87, xr - 0.02)
+
+    # date 列が右寄り（例: 0.528）になった場合、住所列開始境界が date 列より左に来ないよう整合を取る
+    if bounds['address'] < bounds['date'] + 0.04:
+        bounds['address'] = min(0.60, bounds['date'] + 0.045)
 
     return bounds, min(header_bottom, 0.204)
 
@@ -354,6 +398,33 @@ def parse_son7_ocr_page(ocr_entry: Dict[str, Any], current_donor_type: str = '�
     return items, donor_type
 
 
+def deduplicate_amended_son7_pages(pages_items: List[List[Dict[str, Any]]]) -> List[Dict[str, Any]]:
+    """
+    訂正差替（斜線抹消済みの旧ページ＋差替後の新ページが連続掲載されたケース等）を検出し、
+    (amount, transaction_date) の重複率が 60% 以上の直前ページを除外して合算する。
+    """
+    from collections import Counter
+
+    if not pages_items:
+        return []
+    kept_pages: List[List[Dict[str, Any]]] = []
+    for curr in pages_items:
+        if kept_pages and len(kept_pages[-1]) >= 2 and len(curr) >= 2:
+            prev = kept_pages[-1]
+            c_prev = Counter((it.get('amount'), it.get('transaction_date')) for it in prev)
+            c_curr = Counter((it.get('amount'), it.get('transaction_date')) for it in curr)
+            overlap = sum((c_prev & c_curr).values())
+            if overlap >= 2 and (overlap / min(len(prev), len(curr))) >= 0.60:
+                kept_pages[-1] = curr
+                continue
+        kept_pages.append(curr)
+
+    merged: List[Dict[str, Any]] = []
+    for pg_items in kept_pages:
+        merged.extend(pg_items)
+    return merged
+
+
 def _render_pages_winrt(manifest: List[Dict[str, Any]], work_dir: str):
     if not manifest:
         return
@@ -416,11 +487,17 @@ def extract_donors_from_linked_pdfs(
             continue
 
         cached = cache.get(pdf_fn)
-        if cached and cached.get('page_count') == num_pages and cached.get('complete'):
+        has_garbled_cached_text = bool(
+            cached and any(
+                (pg or {}).get('mode') == 'text' and is_garbled_scanner_text((pg or {}).get('text') or '')
+                for pg in ((cached.get('son7_pages') or {}).values())
+            )
+        )
+        if cached and cached.get('page_count') == num_pages and cached.get('complete') and not has_garbled_cached_text:
             pdf_states[pdf_fn] = {'rec': rec, 'abs_pdf': abs_pdf, 'num_pages': num_pages, 'complete': True}
             continue
 
-        # テキスト層のあるページは即検査
+        # テキスト層のあるページは即検査（スキャナ罫線ノイズ埋め込みテキストは画像 OCR へ回す）
         son7_pages: Dict[str, Any] = {}
         scan_pages: List[int] = []
         stopped_at: Optional[int] = None
@@ -432,7 +509,7 @@ def extract_donors_from_linked_pdfs(
             except Exception:
                 txt = ''
             cleaned = re.sub(r'\s+', '', txt)
-            if len(cleaned) >= 35 and re.search(r'[ぁ-んァ-ヶ一-龠]', cleaned):
+            if len(cleaned) >= 35 and re.search(r'[ぁ-んァ-ヶ一-龠]', cleaned) and not is_garbled_scanner_text(txt):
                 if is_son7_page_text(txt):
                     son7_pages[str(pi)] = {'mode': 'text', 'text': txt}
                 elif is_post_son7_page_text(txt):
@@ -535,7 +612,7 @@ def extract_donors_from_linked_pdfs(
         c_entry = cache.get(pdf_fn) or {}
         pages_dict = c_entry.get('son7_pages') or {}
         cur_type = '個人'
-        org_items: List[Dict[str, Any]] = []
+        page_item_lists: List[List[Dict[str, Any]]] = []
         for pi_str in sorted(pages_dict.keys(), key=lambda x: int(x)):
             son7_page_total += 1
             pg = pages_dict[pi_str]
@@ -543,7 +620,28 @@ def extract_donors_from_linked_pdfs(
                 pg_items, cur_type = parse_son7_text_page(pg.get('text') or '', cur_type)
             else:
                 pg_items, cur_type = parse_son7_ocr_page(pg, cur_type)
-            org_items.extend(pg_items)
+            page_item_lists.append(pg_items)
+
+        org_items = deduplicate_amended_son7_pages(page_item_lists)
+
+        # 検算確定済みの本年収入額がある場合のみ、単一明細で本年収入総額を超える OCR 誤読異常値を除外
+        fin = rec.get('finance') or {}
+        inc_curr = fin.get('income_current_year')
+        fin_verified = fin.get('verified') in (
+            'exact', 'exact_zero_inferred', 'exact_cross_variant', 'manual_verified', 'computed_from_verified_4'
+        )
+        if fin_verified and inc_curr is not None and isinstance(inc_curr, (int, float)) and inc_curr > 0:
+            filtered_items = []
+            for it in org_items:
+                if int(it.get('amount') or 0) > int(inc_curr):
+                    print(
+                        f"[WARN 異常金額除外] org={rec.get('org_name')} pdf={pdf_fn} "
+                        f"donor={it.get('payer_name')} amt={it.get('amount')} > income_current_year={inc_curr}"
+                    )
+                    continue
+                filtered_items.append(it)
+            org_items = filtered_items
+
         parsed_by_org[rec['org_name']] = org_items
         total_rows += len(org_items)
 
