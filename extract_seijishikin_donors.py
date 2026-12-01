@@ -562,6 +562,7 @@ def apply_extracted_donors_to_dbs(
     public_db_path: str = pfdb.DEFAULT_PUBLIC_DB_PATH,
     donors_js_path: str = pfdb.DEFAULT_DONORS_JS_PATH,
     fiscal_year: str = 'R6',
+    map_json_path: str = DEFAULT_OUT_JSON,
 ) -> Dict[str, Any]:
     """抽出した寄附明細を非公開DBへ登録し、公開DBと Web配信用 seijishikin_donors.js を生成する。"""
     conn = pfdb.init_db(private_db_path, is_private=True)
@@ -570,7 +571,7 @@ def apply_extracted_donors_to_dbs(
     try:
         pfdb.seed_prefectures(conn)
         pfdb.sync_politicians_from_data_js(conn, pfdb.DEFAULT_DATA_JS)
-        pfdb.import_seijishikin_member_map(conn, pfdb.DEFAULT_MAP_JSON, fiscal_year=fiscal_year)
+        pfdb.import_seijishikin_member_map(conn, map_json_path, fiscal_year=fiscal_year)
 
         parsed_by_org = extract_result['parsed_by_org']
         with conn:
@@ -595,7 +596,7 @@ def apply_extracted_donors_to_dbs(
         conn.close()
 
     pub_counts = pfdb.export_public_db(private_db_path, public_db_path)
-    js_res = pfdb.export_donors_js(public_db_path, donors_js_path, fiscal_year=fiscal_year)
+    js_res = pfdb.export_donors_js(public_db_path, donors_js_path)
     return {
         'orgs_with_donations': orgs_with_donations,
         'inserted_income_details': inserted_total,
@@ -606,9 +607,10 @@ def apply_extracted_donors_to_dbs(
 
 
 def main():
-    parser = argparse.ArgumentParser(description='総務省 R6 紐づけ済み PDF から「(その7) 寄附の内訳」を抽出して二層DBへ反映')
-    parser.add_argument('--map-json', default=DEFAULT_OUT_JSON, help='seijishikin_member_map.json パス')
+    parser = argparse.ArgumentParser(description='総務省 紐づけ済み PDF から「(その7) 寄附の内訳」を抽出して二層DBへ反映')
+    parser.add_argument('--map-json', default=DEFAULT_OUT_JSON, help='member_map.json パス')
     parser.add_argument('--cache', default=DEFAULT_DONORS_OCR_CACHE, help='寄附ページOCRキャッシュパス')
+    parser.add_argument('--fiscal-year', default='R6', help='対象年度 (例: R6, R7)')
     parser.add_argument('--private-db', default=pfdb.DEFAULT_PRIVATE_DB_PATH, help='非公開用 DB パス')
     parser.add_argument('--public-db', default=pfdb.DEFAULT_PUBLIC_DB_PATH, help='公開用 DB パス')
     parser.add_argument('--donors-js', default=pfdb.DEFAULT_DONORS_JS_PATH, help='配信用 JS パス')
@@ -639,11 +641,14 @@ def main():
                     break
         return
 
+    norm_fy = pfdb._normalize_fiscal_year(args.fiscal_year, default=args.fiscal_year)
     db_res = apply_extracted_donors_to_dbs(
         res,
         private_db_path=args.private_db,
         public_db_path=args.public_db,
         donors_js_path=args.donors_js,
+        fiscal_year=norm_fy,
+        map_json_path=args.map_json,
     )
     print(f"[DB・JS反映完了] {json.dumps(db_res, ensure_ascii=False)}")
 

@@ -1,0 +1,1226 @@
+{
+  "005560_0034.pdf": {
+    "income_total": 15155659,
+    "carried_over_prev": 0,
+    "income_current_year": 15155659,
+    "expenditure_total": 15155659,
+    "carried_over_next": 0,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "100030_0007.pdf": {
+    "income_total": 0,
+    "carried_over_prev": 0,
+    "income_current_year": 0,
+    "expenditure_total": 0,
+    "carried_over_next": 0,
+    "page_used": 2,
+    "note": "P2全0確認"
+  },
+  "100770_0010.pdf": {
+    "income_total": 7000000,
+    "carried_over_prev": 5000000,
+    "income_current_year": 2000000,
+    "expenditure_total": 3989150,
+    "carried_over_next": 3010850,
+    "page_used": 2,
+    "note": "P2二重線手書訂正"
+  },
+  "003530_0038.pdf": {
+    "income_total": 55134053,
+    "carried_over_prev": 14345101,
+    "income_current_year": 40788952,
+    "expenditure_total": 37148272,
+    "carried_over_next": 17985781,
+    "page_used": 2,
+    "note": "P2マス目確定"
+  },
+  "100070_0012.pdf": {
+    "income_total": 731160,
+    "carried_over_prev": 68930,
+    "income_current_year": 662230,
+    "expenditure_total": 299013,
+    "carried_over_next": 432147,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "100060_0011.pdf": {
+    "income_total": 56240997,
+    "carried_over_prev": 16240997,
+    "income_current_year": 40000000,
+    "expenditure_total": 23750598,
+    "carried_over_next": 32490399,
+    "page_used": 2,
+    "note": "P2二段訂正下段確定"
+  },
+  "003670_0019.pdf": {
+    "income_total": 26793493,
+    "carried_over_prev": 6653158,
+    "income_current_year": 20140335,
+    "expenditure_total": 20409751,
+    "carried_over_next": 6383742,
+    "page_used": 2,
+    "note": "P2二段訂正下段確定"
+  },
+  "105970_0008.pdf": {
+    "income_total": 365287,
+    "carried_over_prev": 354808,
+    "income_current_year": 10479,
+    "expenditure_total": 110165,
+    "carried_over_next": 255122,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "003720_0028.pdf": {
+    "income_total": 50227063,
+    "carried_over_prev": 16273142,
+    "income_current_year": 33953921,
+    "expenditure_total": 23492221,
+    "carried_over_next": 26734842,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "100250_0013.pdf": {
+    "income_total": 2313578,
+    "carried_over_prev": 1418737,
+    "income_current_year": 894841,
+    "expenditure_total": 1593022,
+    "carried_over_next": 720556,
+    "page_used": 2,
+    "note": "P2手書訂正確定"
+  },
+  "100260_0041.pdf": {
+    "income_total": 41818588,
+    "carried_over_prev": 4303989,
+    "income_current_year": 37514599,
+    "expenditure_total": 35709016,
+    "carried_over_next": 6109572,
+    "page_used": 2,
+    "note": "P2二段訂正下段確定"
+  },
+  "103790_0032.pdf": {
+    "income_total": 44654546,
+    "carried_over_prev": 10836671,
+    "income_current_year": 33817875,
+    "expenditure_total": 29380969,
+    "carried_over_next": 15273577,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "003560_0056.pdf": {
+    "income_total": 66577178,
+    "carried_over_prev": 17555465,
+    "income_current_year": 49021713,
+    "expenditure_total": 61529828,
+    "carried_over_next": 5047350,
+    "page_used": 3,
+    "note": "P2斜線・P3差替確定"
+  },
+  "104560_0023.pdf": {
+    "income_total": 13510646,
+    "carried_over_prev": 7375923,
+    "income_current_year": 6134723,
+    "expenditure_total": 8905749,
+    "carried_over_next": 4604897,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "105030_0009.pdf": {
+    "income_total": 158719,
+    "carried_over_prev": 158553,
+    "income_current_year": 166,
+    "expenditure_total": 2021,
+    "carried_over_next": 156698,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "102370_0026.pdf": {
+    "income_total": 36528255,
+    "carried_over_prev": 20020008,
+    "income_current_year": 16508247,
+    "expenditure_total": 15661939,
+    "carried_over_next": 20866316,
+    "page_used": 3,
+    "note": "P2斜線・P3差替確定"
+  },
+  "003450_0037.pdf": {
+    "income_total": 33311414,
+    "carried_over_prev": 9116254,
+    "income_current_year": 24195160,
+    "expenditure_total": 28181468,
+    "carried_over_next": 5129946,
+    "page_used": 2,
+    "note": "P2マス目確定"
+  },
+  "102650_0031.pdf": {
+    "income_total": 114839098,
+    "carried_over_prev": 81902443,
+    "income_current_year": 32936655,
+    "expenditure_total": 23314925,
+    "carried_over_next": 91524173,
+    "page_used": 2,
+    "note": "P2マス目確定"
+  },
+  "100390_0023.pdf": {
+    "income_total": 42035964,
+    "carried_over_prev": 31081385,
+    "income_current_year": 10954579,
+    "expenditure_total": 4692235,
+    "carried_over_next": 37343729,
+    "page_used": 2,
+    "note": "P2マス目確定"
+  },
+  "003415_0049.pdf": {
+    "income_total": 47815655,
+    "carried_over_prev": 25281253,
+    "income_current_year": 22534402,
+    "expenditure_total": 31868067,
+    "carried_over_next": 15947588,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "006150_0007.pdf": {
+    "income_total": 2150000,
+    "carried_over_prev": 0,
+    "income_current_year": 2150000,
+    "expenditure_total": 0,
+    "carried_over_next": 2150000,
+    "page_used": 2,
+    "note": "P2二重線手書訂正"
+  },
+  "100510_0025.pdf": {
+    "income_total": 15788073,
+    "carried_over_prev": 5447665,
+    "income_current_year": 10340408,
+    "expenditure_total": 11403832,
+    "carried_over_next": 4384241,
+    "page_used": 2,
+    "note": "P2手書訂正確定"
+  },
+  "103670_0021.pdf": {
+    "income_total": 18050650,
+    "carried_over_prev": 10690346,
+    "income_current_year": 7360304,
+    "expenditure_total": 6265131,
+    "carried_over_next": 11785519,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "104860_0062.pdf": {
+    "income_total": 84575302,
+    "carried_over_prev": 51554567,
+    "income_current_year": 33020735,
+    "expenditure_total": 36624090,
+    "carried_over_next": 47951212,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "100440_0016.pdf": {
+    "income_total": 29513227,
+    "carried_over_prev": 25513227,
+    "income_current_year": 4000000,
+    "expenditure_total": 4166341,
+    "carried_over_next": 25346886,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "100580_0029.pdf": {
+    "income_total": 47479564,
+    "carried_over_prev": 8548278,
+    "income_current_year": 38931286,
+    "expenditure_total": 40569583,
+    "carried_over_next": 6909981,
+    "page_used": 2,
+    "note": "P2手書訂正確定"
+  },
+  "001210_0022.pdf": {
+    "income_total": 33867508,
+    "carried_over_prev": 26791508,
+    "income_current_year": 7076000,
+    "expenditure_total": 12895200,
+    "carried_over_next": 20972308,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "100610_0011.pdf": {
+    "income_total": 7068436,
+    "carried_over_prev": 1468436,
+    "income_current_year": 5600000,
+    "expenditure_total": 3637097,
+    "carried_over_next": 3431339,
+    "page_used": 2,
+    "note": "P2手書訂正確定"
+  },
+  "100620_0042.pdf": {
+    "income_total": 64727511,
+    "carried_over_prev": 26660090,
+    "income_current_year": 38067421,
+    "expenditure_total": 41559243,
+    "carried_over_next": 23168268,
+    "page_used": 2,
+    "note": "P2手書訂正確定"
+  },
+  "100630_0010.pdf": {
+    "income_total": 5109410,
+    "carried_over_prev": 5109410,
+    "income_current_year": 0,
+    "expenditure_total": 761056,
+    "carried_over_next": 4348354,
+    "page_used": 2,
+    "note": "P2手書訂正確定"
+  },
+  "101710_0043.pdf": {
+    "income_total": 49598032,
+    "carried_over_prev": 28354325,
+    "income_current_year": 21243707,
+    "expenditure_total": 21076690,
+    "carried_over_next": 28521342,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "100780_0058.pdf": {
+    "income_total": 265597940,
+    "carried_over_prev": 188619327,
+    "income_current_year": 76978613,
+    "expenditure_total": 100805012,
+    "carried_over_next": 164792928,
+    "page_used": 2,
+    "note": "P2マス目確定"
+  },
+  "100790_0033.pdf": {
+    "income_total": 120960202,
+    "carried_over_prev": 83729074,
+    "income_current_year": 37231128,
+    "expenditure_total": 36743749,
+    "carried_over_next": 84216453,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "105150_0022.pdf": {
+    "income_total": 38700926,
+    "carried_over_prev": 26880173,
+    "income_current_year": 11820753,
+    "expenditure_total": 6868115,
+    "carried_over_next": 31832811,
+    "page_used": 2,
+    "note": "P2手書訂正確定"
+  },
+  "001010_0014.pdf": {
+    "income_total": 7351831,
+    "carried_over_prev": 1184900,
+    "income_current_year": 6166931,
+    "expenditure_total": 3956818,
+    "carried_over_next": 3395013,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "100840_0019.pdf": {
+    "income_total": 2562185,
+    "carried_over_prev": 0,
+    "income_current_year": 2562185,
+    "expenditure_total": 2347469,
+    "carried_over_next": 214716,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "100880_0017.pdf": {
+    "income_total": 16685471,
+    "carried_over_prev": 13221234,
+    "income_current_year": 3464237,
+    "expenditure_total": 3689434,
+    "carried_over_next": 12996037,
+    "page_used": 2,
+    "note": "P2手書訂正確定"
+  },
+  "105910_0025.pdf": {
+    "income_total": 17734651,
+    "carried_over_prev": 2150631,
+    "income_current_year": 15584020,
+    "expenditure_total": 14384638,
+    "carried_over_next": 3350013,
+    "page_used": 2,
+    "note": "P2手書訂正確定"
+  },
+  "103130_0019.pdf": {
+    "income_total": 52510906,
+    "carried_over_prev": 34480906,
+    "income_current_year": 18030000,
+    "expenditure_total": 2601124,
+    "carried_over_next": 49909782,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "105330_0039.pdf": {
+    "income_total": 129810118,
+    "carried_over_prev": 59930379,
+    "income_current_year": 69879739,
+    "expenditure_total": 50374726,
+    "carried_over_next": 79435392,
+    "page_used": 2,
+    "note": "P2マス目確定"
+  },
+  "101470_0009.pdf": {
+    "income_total": 202210,
+    "carried_over_prev": 102210,
+    "income_current_year": 100000,
+    "expenditure_total": 153550,
+    "carried_over_next": 48660,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "100990_0022.pdf": {
+    "income_total": 5868891,
+    "carried_over_prev": 1218685,
+    "income_current_year": 4650206,
+    "expenditure_total": 5116500,
+    "carried_over_next": 752391,
+    "page_used": 2,
+    "note": "P2二段訂正下段確定"
+  },
+  "100710_0038.pdf": {
+    "income_total": 71189202,
+    "carried_over_prev": 36602748,
+    "income_current_year": 34586454,
+    "expenditure_total": 24962598,
+    "carried_over_next": 46226604,
+    "page_used": 2,
+    "note": "P2二段訂正上段確定"
+  },
+  "103160_0044.pdf": {
+    "income_total": 10334740,
+    "carried_over_prev": 24740,
+    "income_current_year": 10310000,
+    "expenditure_total": 9925351,
+    "carried_over_next": 409389,
+    "page_used": 2,
+    "note": "P2マス目確定"
+  },
+  "004480_0026.pdf": {
+    "income_total": 14789519,
+    "carried_over_prev": 5282910,
+    "income_current_year": 9506609,
+    "expenditure_total": 10367211,
+    "carried_over_next": 4422308,
+    "page_used": 2,
+    "note": "P2手書訂正確定"
+  },
+  "101050_0018.pdf": {
+    "income_total": 5325107,
+    "carried_over_prev": 984156,
+    "income_current_year": 4340951,
+    "expenditure_total": 3144291,
+    "carried_over_next": 2180816,
+    "page_used": 2,
+    "note": "P2手書訂正確定"
+  },
+  "100220_0010.pdf": {
+    "income_total": 12634166,
+    "carried_over_prev": 5628983,
+    "income_current_year": 7005183,
+    "expenditure_total": 7525662,
+    "carried_over_next": 5108504,
+    "page_used": 2,
+    "note": "P2マス目確定"
+  },
+  "001820_0020.pdf": {
+    "income_total": 32092300,
+    "carried_over_prev": 10776348,
+    "income_current_year": 21315952,
+    "expenditure_total": 11880117,
+    "carried_over_next": 20212183,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "105940_0023.pdf": {
+    "income_total": 37416175,
+    "carried_over_prev": 30990229,
+    "income_current_year": 6425946,
+    "expenditure_total": 9590275,
+    "carried_over_next": 27825900,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "101110_0006.pdf": {
+    "income_total": 0,
+    "carried_over_prev": 0,
+    "income_current_year": 0,
+    "expenditure_total": 0,
+    "carried_over_next": 0,
+    "page_used": 2,
+    "note": "P2全0確認"
+  },
+  "001280_0030.pdf": {
+    "income_total": 12558120,
+    "carried_over_prev": 5977072,
+    "income_current_year": 6581048,
+    "expenditure_total": 8712112,
+    "carried_over_next": 3846008,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "102720_0065.pdf": {
+    "income_total": 333831318,
+    "carried_over_prev": 167089061,
+    "income_current_year": 166742257,
+    "expenditure_total": 116131196,
+    "carried_over_next": 217700122,
+    "page_used": 2,
+    "note": "P2マス目確定"
+  },
+  "101340_0021.pdf": {
+    "income_total": 8813918,
+    "carried_over_prev": 309078,
+    "income_current_year": 8504840,
+    "expenditure_total": 5584860,
+    "carried_over_next": 3229058,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "101350_0015.pdf": {
+    "income_total": 5861207,
+    "carried_over_prev": 0,
+    "income_current_year": 5861207,
+    "expenditure_total": 5836711,
+    "carried_over_next": 24496,
+    "page_used": 2,
+    "note": "P2手書訂正確定"
+  },
+  "103370_0066.pdf": {
+    "income_total": 142419190,
+    "carried_over_prev": 104601961,
+    "income_current_year": 37817229,
+    "expenditure_total": 45877692,
+    "carried_over_next": 96541498,
+    "page_used": 2,
+    "note": "P2マス目確定"
+  },
+  "005620_0023.pdf": {
+    "income_total": 26095962,
+    "carried_over_prev": 15537316,
+    "income_current_year": 10558646,
+    "expenditure_total": 5383250,
+    "carried_over_next": 20712712,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "101760_0013.pdf": {
+    "income_total": 829606,
+    "carried_over_prev": 502796,
+    "income_current_year": 326810,
+    "expenditure_total": 686872,
+    "carried_over_next": 142734,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "101815_0017.pdf": {
+    "income_total": 3872252,
+    "carried_over_prev": 0,
+    "income_current_year": 3872252,
+    "expenditure_total": 2754018,
+    "carried_over_next": 1118234,
+    "page_used": 2,
+    "note": "P2手書訂正確定"
+  },
+  "101870_0010.pdf": {
+    "income_total": 4500397,
+    "carried_over_prev": 0,
+    "income_current_year": 4500397,
+    "expenditure_total": 3005280,
+    "carried_over_next": 1495117,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "103430_0040.pdf": {
+    "income_total": 174717225,
+    "carried_over_prev": 120099191,
+    "income_current_year": 54618034,
+    "expenditure_total": 37874623,
+    "carried_over_next": 136842602,
+    "page_used": 2,
+    "note": "P2二段訂正上段確定"
+  },
+  "101940_0039.pdf": {
+    "income_total": 254370209,
+    "carried_over_prev": 185133941,
+    "income_current_year": 69236268,
+    "expenditure_total": 23512663,
+    "carried_over_next": 230857546,
+    "page_used": 2,
+    "note": "P2マス目確定"
+  },
+  "102360_0014.pdf": {
+    "income_total": 541999,
+    "carried_over_prev": 0,
+    "income_current_year": 541999,
+    "expenditure_total": 462007,
+    "carried_over_next": 79992,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "102080_0006.pdf": {
+    "income_total": 0,
+    "carried_over_prev": 0,
+    "income_current_year": 0,
+    "expenditure_total": 0,
+    "carried_over_next": 0,
+    "page_used": 2,
+    "note": "P2全0確認"
+  },
+  "102590_0045.pdf": {
+    "income_total": 133498306,
+    "carried_over_prev": 58749787,
+    "income_current_year": 74748519,
+    "expenditure_total": 52519184,
+    "carried_over_next": 80979122,
+    "page_used": 2,
+    "note": "P2マス目確定"
+  },
+  "105160_0033.pdf": {
+    "income_total": 38120860,
+    "carried_over_prev": 19649362,
+    "income_current_year": 18471498,
+    "expenditure_total": 9507367,
+    "carried_over_next": 28613493,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "005640_0018.pdf": {
+    "income_total": 19170395,
+    "carried_over_prev": 8651595,
+    "income_current_year": 10518800,
+    "expenditure_total": 4526370,
+    "carried_over_next": 14644025,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "102270_0018.pdf": {
+    "income_total": 14932343,
+    "carried_over_prev": 14917677,
+    "income_current_year": 14666,
+    "expenditure_total": 5284725,
+    "carried_over_next": 9647618,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "004450_0030.pdf": {
+    "income_total": 14608934,
+    "carried_over_prev": 148000,
+    "income_current_year": 14460934,
+    "expenditure_total": 13853453,
+    "carried_over_next": 755481,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "101730_0031.pdf": {
+    "income_total": 38175914,
+    "carried_over_prev": 8365270,
+    "income_current_year": 29810644,
+    "expenditure_total": 36375682,
+    "carried_over_next": 1800232,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "001030_0029.pdf": {
+    "income_total": 9060475,
+    "carried_over_prev": 1053668,
+    "income_current_year": 8006807,
+    "expenditure_total": 8379058,
+    "carried_over_next": 681417,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "102480_0021.pdf": {
+    "income_total": 13468803,
+    "carried_over_prev": 146342,
+    "income_current_year": 13322461,
+    "expenditure_total": 11435057,
+    "carried_over_next": 2033746,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "003660_0027.pdf": {
+    "income_total": 33475687,
+    "carried_over_prev": 19322687,
+    "income_current_year": 14153000,
+    "expenditure_total": 20393256,
+    "carried_over_next": 13082431,
+    "page_used": 2,
+    "note": "P2マス目確定"
+  },
+  "102750_0020.pdf": {
+    "income_total": 15288141,
+    "carried_over_prev": 15031657,
+    "income_current_year": 256484,
+    "expenditure_total": 5117207,
+    "carried_over_next": 10170934,
+    "page_used": 2,
+    "note": "P2マス目確定"
+  },
+  "103090_0065.pdf": {
+    "income_total": 94168449,
+    "carried_over_prev": 38485780,
+    "income_current_year": 55682669,
+    "expenditure_total": 40715404,
+    "carried_over_next": 53453045,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "102070_0017.pdf": {
+    "income_total": 2719200,
+    "carried_over_prev": 2455706,
+    "income_current_year": 263494,
+    "expenditure_total": 911190,
+    "carried_over_next": 1808010,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "101240_0081.pdf": {
+    "income_total": 185542997,
+    "carried_over_prev": 5338817,
+    "income_current_year": 180204180,
+    "expenditure_total": 174486025,
+    "carried_over_next": 11056972,
+    "page_used": 2,
+    "note": "P2二段訂正上段確定"
+  },
+  "102600_0161.pdf": {
+    "income_total": 209080926,
+    "carried_over_prev": 87269536,
+    "income_current_year": 121811390,
+    "expenditure_total": 54443215,
+    "carried_over_next": 154637711,
+    "page_used": 2,
+    "note": "P2マス目確定"
+  },
+  "101390_0023.pdf": {
+    "income_total": 37908152,
+    "carried_over_prev": 24797425,
+    "income_current_year": 13110727,
+    "expenditure_total": 27717359,
+    "carried_over_next": 10190793,
+    "page_used": 2,
+    "note": "P2マス目確定"
+  },
+  "103520_0065.pdf": {
+    "income_total": 504504911,
+    "carried_over_prev": 327036406,
+    "income_current_year": 177468505,
+    "expenditure_total": 153934257,
+    "carried_over_next": 350570654,
+    "page_used": 2,
+    "note": "P2二段訂正上段確定"
+  },
+  "102990_0021.pdf": {
+    "income_total": 23999053,
+    "carried_over_prev": 5761671,
+    "income_current_year": 18237382,
+    "expenditure_total": 19462163,
+    "carried_over_next": 4536890,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "103550_0014.pdf": {
+    "income_total": 2184604,
+    "carried_over_prev": 684347,
+    "income_current_year": 1500257,
+    "expenditure_total": 1540132,
+    "carried_over_next": 644472,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "001240_0024.pdf": {
+    "income_total": 7187636,
+    "carried_over_prev": 303052,
+    "income_current_year": 6884584,
+    "expenditure_total": 6825425,
+    "carried_over_next": 362211,
+    "page_used": 2,
+    "note": "P2二段訂正上段確定"
+  },
+  "105200_0046.pdf": {
+    "income_total": 91756202,
+    "carried_over_prev": 13054003,
+    "income_current_year": 78702199,
+    "expenditure_total": 56115960,
+    "carried_over_next": 35640242,
+    "page_used": 2,
+    "note": "P2マス目確定"
+  },
+  "102350_0023.pdf": {
+    "income_total": 200624013,
+    "carried_over_prev": 152663557,
+    "income_current_year": 47960456,
+    "expenditure_total": 17011659,
+    "carried_over_next": 183612354,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "105920_0013.pdf": {
+    "income_total": 104861800,
+    "carried_over_prev": 79801800,
+    "income_current_year": 25060000,
+    "expenditure_total": 4563221,
+    "carried_over_next": 100298579,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "101550_0023.pdf": {
+    "income_total": 119797040,
+    "carried_over_prev": 92355781,
+    "income_current_year": 27441259,
+    "expenditure_total": 13165268,
+    "carried_over_next": 106631772,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "103310_0014.pdf": {
+    "income_total": 31919735,
+    "carried_over_prev": 14369798,
+    "income_current_year": 17549937,
+    "expenditure_total": 4328471,
+    "carried_over_next": 27591264,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "003430_0035.pdf": {
+    "income_total": 50078174,
+    "carried_over_prev": 28014174,
+    "income_current_year": 22064000,
+    "expenditure_total": 24687566,
+    "carried_over_next": 25390608,
+    "page_used": 3,
+    "note": "P2斜線・P3追加差替確定"
+  },
+  "103780_0021.pdf": {
+    "income_total": 20751776,
+    "carried_over_prev": 0,
+    "income_current_year": 20751776,
+    "expenditure_total": 20365192,
+    "carried_over_next": 386584,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "105250_0021.pdf": {
+    "income_total": 18668524,
+    "carried_over_prev": 5515623,
+    "income_current_year": 13152901,
+    "expenditure_total": 14309869,
+    "carried_over_next": 4358655,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "103920_0013.pdf": {
+    "income_total": 12346437,
+    "carried_over_prev": 12330770,
+    "income_current_year": 15667,
+    "expenditure_total": 3658825,
+    "carried_over_next": 8687612,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "101230_0020.pdf": {
+    "income_total": 6616923,
+    "carried_over_prev": 2364194,
+    "income_current_year": 4252729,
+    "expenditure_total": 4127605,
+    "carried_over_next": 2489318,
+    "page_used": 2,
+    "note": "P2マス目確定"
+  },
+  "103950_0026.pdf": {
+    "income_total": 29427626,
+    "carried_over_prev": 19227626,
+    "income_current_year": 10200000,
+    "expenditure_total": 26719698,
+    "carried_over_next": 2707928,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "001120_0026.pdf": {
+    "income_total": 11476368,
+    "carried_over_prev": 5131995,
+    "income_current_year": 6344373,
+    "expenditure_total": 8372247,
+    "carried_over_next": 3104121,
+    "page_used": 2,
+    "note": "P2マス目確定"
+  },
+  "101670_0024.pdf": {
+    "income_total": 109695728,
+    "carried_over_prev": 88334600,
+    "income_current_year": 21361128,
+    "expenditure_total": 10121470,
+    "carried_over_next": 99574258,
+    "page_used": 2,
+    "note": "P2マス目確定"
+  },
+  "105840_0005.pdf": {
+    "income_total": 0,
+    "carried_over_prev": 0,
+    "income_current_year": 0,
+    "expenditure_total": 0,
+    "carried_over_next": 0,
+    "page_used": 2,
+    "note": "P2全0確認"
+  },
+  "003550_0027.pdf": {
+    "income_total": 42789313,
+    "carried_over_prev": 27695367,
+    "income_current_year": 15093946,
+    "expenditure_total": 38432880,
+    "carried_over_next": 4356433,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "104080_0041.pdf": {
+    "income_total": 111349788,
+    "carried_over_prev": 79553890,
+    "income_current_year": 31795898,
+    "expenditure_total": 73080706,
+    "carried_over_next": 38269082,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "105640_0012.pdf": {
+    "income_total": 71623088,
+    "carried_over_prev": 0,
+    "income_current_year": 71623088,
+    "expenditure_total": 2344563,
+    "carried_over_next": 69278525,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "100670_0013.pdf": {
+    "income_total": 4788364,
+    "carried_over_prev": 749679,
+    "income_current_year": 4038685,
+    "expenditure_total": 4045775,
+    "carried_over_next": 742589,
+    "page_used": 2,
+    "note": "P2二段訂正上段確定"
+  },
+  "101130_0007.pdf": {
+    "income_total": 0,
+    "carried_over_prev": 0,
+    "income_current_year": 0,
+    "expenditure_total": 0,
+    "carried_over_next": 0,
+    "page_used": 2,
+    "note": "P2全0確認"
+  },
+  "001110_0027.pdf": {
+    "income_total": 7168493,
+    "carried_over_prev": 1010837,
+    "income_current_year": 6157656,
+    "expenditure_total": 6804978,
+    "carried_over_next": 363515,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "103180_0087.pdf": {
+    "income_total": 261699107,
+    "carried_over_prev": 128042312,
+    "income_current_year": 133656795,
+    "expenditure_total": 125394129,
+    "carried_over_next": 136304978,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "104870_0044.pdf": {
+    "income_total": 139181886,
+    "carried_over_prev": 86926850,
+    "income_current_year": 52255036,
+    "expenditure_total": 32206115,
+    "carried_over_next": 106975771,
+    "page_used": 2,
+    "note": "P2マス目確定"
+  },
+  "104240_0049.pdf": {
+    "income_total": 112469264,
+    "carried_over_prev": 71740456,
+    "income_current_year": 40728808,
+    "expenditure_total": 54933695,
+    "carried_over_next": 57535569,
+    "page_used": 3,
+    "note": "P2斜線・P3訂正確定"
+  },
+  "101580_0028.pdf": {
+    "income_total": 12925291,
+    "carried_over_prev": 1696912,
+    "income_current_year": 11228379,
+    "expenditure_total": 12170369,
+    "carried_over_next": 754922,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "103200_0017.pdf": {
+    "income_total": 4981701,
+    "carried_over_prev": 271940,
+    "income_current_year": 4709761,
+    "expenditure_total": 1342631,
+    "carried_over_next": 3639070,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "102510_0027.pdf": {
+    "income_total": 60838465,
+    "carried_over_prev": 43235072,
+    "income_current_year": 17603393,
+    "expenditure_total": 19409686,
+    "carried_over_next": 41428779,
+    "page_used": 2,
+    "note": "P2マス目確定"
+  },
+  "103630_0033.pdf": {
+    "income_total": 58290798,
+    "carried_over_prev": 24452091,
+    "income_current_year": 33838707,
+    "expenditure_total": 24560492,
+    "carried_over_next": 33730306,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "003690_0024.pdf": {
+    "income_total": 17136636,
+    "carried_over_prev": 3124784,
+    "income_current_year": 14011852,
+    "expenditure_total": 11001813,
+    "carried_over_next": 6134823,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "104570_0022.pdf": {
+    "income_total": 28167896,
+    "carried_over_prev": 19449613,
+    "income_current_year": 8718283,
+    "expenditure_total": 6582103,
+    "carried_over_next": 21585793,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "102860_0027.pdf": {
+    "income_total": 72868547,
+    "carried_over_prev": 43918554,
+    "income_current_year": 28949993,
+    "expenditure_total": 19758281,
+    "carried_over_next": 53110266,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "104370_0038.pdf": {
+    "income_total": 42472934,
+    "carried_over_prev": 1270082,
+    "income_current_year": 41202852,
+    "expenditure_total": 28598650,
+    "carried_over_next": 13874284,
+    "page_used": 2,
+    "note": "P2手書訂正確定"
+  },
+  "104840_0033.pdf": {
+    "income_total": 5632940,
+    "carried_over_prev": 1785875,
+    "income_current_year": 3847065,
+    "expenditure_total": 3771501,
+    "carried_over_next": 1861439,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "101590_0028.pdf": {
+    "income_total": 9841325,
+    "carried_over_prev": 647639,
+    "income_current_year": 9193686,
+    "expenditure_total": 9770287,
+    "carried_over_next": 71038,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "103830_0022.pdf": {
+    "income_total": 10245586,
+    "carried_over_prev": 2950097,
+    "income_current_year": 7295489,
+    "expenditure_total": 6851598,
+    "carried_over_next": 3393988,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "101980_0033.pdf": {
+    "income_total": 312651280,
+    "carried_over_prev": 252386001,
+    "income_current_year": 60265279,
+    "expenditure_total": 57389336,
+    "carried_over_next": 255261944,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "104950_0062.pdf": {
+    "income_total": 229262680,
+    "carried_over_prev": 159011512,
+    "income_current_year": 70251168,
+    "expenditure_total": 71501933,
+    "carried_over_next": 157760747,
+    "page_used": 2,
+    "note": "P2マス目確定"
+  },
+  "102940_0029.pdf": {
+    "income_total": 39627725,
+    "carried_over_prev": 287725,
+    "income_current_year": 39340000,
+    "expenditure_total": 34953980,
+    "carried_over_next": 4673745,
+    "page_used": 2,
+    "note": "P2マス目確定"
+  },
+  "105040_0008.pdf": {
+    "income_total": 2546444,
+    "carried_over_prev": 0,
+    "income_current_year": 2546444,
+    "expenditure_total": 2346444,
+    "carried_over_next": 200000,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "105060_0063.pdf": {
+    "income_total": 61469484,
+    "carried_over_prev": 12984143,
+    "income_current_year": 48485341,
+    "expenditure_total": 45121194,
+    "carried_over_next": 16348290,
+    "page_used": 2,
+    "note": "P2手書訂正確定"
+  },
+  "105110_0032.pdf": {
+    "income_total": 42679729,
+    "carried_over_prev": 1140917,
+    "income_current_year": 41538812,
+    "expenditure_total": 38677772,
+    "carried_over_next": 4001957,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "100140_0025.pdf": {
+    "income_total": 21063320,
+    "carried_over_prev": 10704338,
+    "income_current_year": 10358982,
+    "expenditure_total": 11789855,
+    "carried_over_next": 9273465,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "102790_0017.pdf": {
+    "income_total": 80479689,
+    "carried_over_prev": 73323689,
+    "income_current_year": 7156000,
+    "expenditure_total": 35285640,
+    "carried_over_next": 45194049,
+    "page_used": 2,
+    "note": "P2手書訂正確定"
+  },
+  "105260_0029.pdf": {
+    "income_total": 33893257,
+    "carried_over_prev": 6211680,
+    "income_current_year": 27681577,
+    "expenditure_total": 23240981,
+    "carried_over_next": 10652276,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "001290_0021.pdf": {
+    "income_total": 12641203,
+    "carried_over_prev": 6476572,
+    "income_current_year": 6164631,
+    "expenditure_total": 5944926,
+    "carried_over_next": 6696277,
+    "page_used": 2,
+    "note": "P2マス目確定"
+  },
+  "103440_0037.pdf": {
+    "income_total": 124284716,
+    "carried_over_prev": 100391602,
+    "income_current_year": 23893114,
+    "expenditure_total": 23115848,
+    "carried_over_next": 101168868,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "105370_0016.pdf": {
+    "income_total": 23105369,
+    "carried_over_prev": 6364161,
+    "income_current_year": 16741208,
+    "expenditure_total": 21782012,
+    "carried_over_next": 1323357,
+    "page_used": 2,
+    "note": "P2二段訂正上段確定"
+  },
+  "005660_0023.pdf": {
+    "income_total": 15708734,
+    "carried_over_prev": 5371265,
+    "income_current_year": 10337469,
+    "expenditure_total": 6462621,
+    "carried_over_next": 9246113,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "105400_0012.pdf": {
+    "income_total": 66364266,
+    "carried_over_prev": 54527427,
+    "income_current_year": 11836839,
+    "expenditure_total": 8047529,
+    "carried_over_next": 58316737,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "104260_0044.pdf": {
+    "income_total": 59726964,
+    "carried_over_prev": 26489403,
+    "income_current_year": 33237561,
+    "expenditure_total": 42817122,
+    "carried_over_next": 16909842,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "105550_0014.pdf": {
+    "income_total": 2347166,
+    "carried_over_prev": 1567166,
+    "income_current_year": 780000,
+    "expenditure_total": 318604,
+    "carried_over_next": 2028562,
+    "page_used": 2,
+    "note": "P2マス目確定"
+  },
+  "103330_0019.pdf": {
+    "income_total": 4260004,
+    "carried_over_prev": 0,
+    "income_current_year": 4260004,
+    "expenditure_total": 4227807,
+    "carried_over_next": 32197,
+    "page_used": 2,
+    "note": "P2マス目確定"
+  },
+  "005570_0022.pdf": {
+    "income_total": 65631257,
+    "carried_over_prev": 44927688,
+    "income_current_year": 20703569,
+    "expenditure_total": 22812460,
+    "carried_over_next": 42818797,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "105720_0011.pdf": {
+    "income_total": 46454425,
+    "carried_over_prev": 45456950,
+    "income_current_year": 997475,
+    "expenditure_total": 2251131,
+    "carried_over_next": 44203294,
+    "page_used": 2,
+    "note": "P2目視確定"
+  },
+  "105880_0022.pdf": {
+    "income_total": 59000491,
+    "carried_over_prev": 9837720,
+    "income_current_year": 49162771,
+    "expenditure_total": 26157487,
+    "carried_over_next": 32843004,
+    "page_used": 3,
+    "note": "P2斜線・P3訂正確定"
+  }
+}

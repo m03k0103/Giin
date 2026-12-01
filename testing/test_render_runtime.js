@@ -191,8 +191,8 @@ if (!firstRow.innerHTML.includes('class="member-name-btn"') || !firstRow.innerHT
 if (!firstRow.innerHTML.includes('class="org-name-list"') || !firstRow.innerHTML.includes('自由主義研究会') || !firstRow.innerHTML.includes('東京逢友会')) {
     throw new Error('First row (ID 001) should render stacked multi-org names in org-name-list');
 }
-if (!firstRow.innerHTML.includes('5,936,824円') || !firstRow.innerHTML.includes('10,313,572円')) {
-    throw new Error('First row (ID 001) should render summed R6 income and expenditure amounts');
+if (!firstRow.innerHTML.includes('1,830,000円') || !firstRow.innerHTML.includes('11,632,145円')) {
+    throw new Error('First row (ID 001) should render summed R7 income and expenditure amounts on latest-year load');
 }
 
 // 6. Member Detail Popup Modal (Drop 25 & Drop 27)
@@ -211,7 +211,7 @@ if (!modalName.includes('逢沢') || !modalFuri.includes('あいさわ')) {
 if (!modalBody.includes('工学部') || !modalBody.includes('慶應義塾大学')) {
     throw new Error('Modal body must display faculty (工学部) and school');
 }
-if (!modalBody.includes('関係政治団体') || !modalBody.includes('合計 (2団体)') || !modalBody.includes('102260_0026.pdf')) {
+if (!modalBody.includes('関係政治団体') || !modalBody.includes('合計 (2団体)') || !modalBody.includes('102430_0022.pdf')) {
     throw new Error('Modal body must display per-org finance table, total row, and PDF link for multi-org member 001');
 }
 if (!modalFooter.includes('001.html') || !modalFooter.includes('🔗')) {
@@ -254,11 +254,25 @@ console.log('7. R6 income & expenditure sort checks passed!');
 
 // 8. Multi-Year Switching & Modal Year Tabs (Drop 28)
 const fySelect = getElement('filter-fiscal-year');
-if (fySelect.value !== '令和6年') {
-    throw new Error(`Expected initial filter-fiscal-year value '令和6年', got '${fySelect.value}'`);
+if (fySelect.value !== '令和7年') {
+    throw new Error(`Expected initial filter-fiscal-year value '令和7年', got '${fySelect.value}'`);
 }
-if (!getElement('members-source-note').textContent.includes('R6収入額')) {
-    throw new Error('Source note must mention R6収入額 for 令和6年');
+if (!getElement('members-source-note').textContent.includes('R7収入額')) {
+    throw new Error('Source note must mention R7収入額 for 令和7年');
+}
+
+vm.runInContext(`
+    handleTableSort('id');
+    if (currentSort.direction !== 1) handleTableSort('id');
+`, context);
+vm.runInContext("handleFiscalYearChange('令和6年')", context);
+if (!getElement('sort-income').textContent.includes('R6収入額') || !tbody.children[0].innerHTML.includes('5,936,824円')) {
+    throw new Error('Switching filter-fiscal-year to 令和6年 must display R6 header and values');
+}
+vm.runInContext("openMemberModal('001', '令和6年')", context);
+const modalBodyRealY6Tab = getElement('modal-member-body').innerHTML;
+if (!modalBodyRealY6Tab.includes('102260_0026.pdf') || !modalBodyRealY6Tab.includes('5,936,824円')) {
+    throw new Error('Modal year tab switch to 令和6年 must display 令和6年 breakdown');
 }
 
 vm.runInContext(`
@@ -327,36 +341,57 @@ if (!getElement('sort-income').textContent.includes('R6収入額') || !tbody.chi
 }
 console.log('8. Multi-year selector, dynamic headers & modal year tab checks passed!');
 
-// 9. Donor Analytics, Reverse Lookup & Modal Donor Breakdown (Drop 30)
+// 9. Donor Analytics, Reverse Lookup & Modal Donor Breakdown (Drop 30 & R7 Multi-Year)
 vm.runInContext(`
-    seijishikinDonors = [
-        {
-            k: 'd_test_1',
-            t: '個人',
-            n: '支援花子',
-            p: '東京都',
-            o: '医師・医療',
-            total: 300000,
-            gifts: [
-                { mid: '001', party: '自民', org: '自由主義研究会', amt: 100000, cnt: 1 },
-                { mid: '002', party: '立憲', org: '立憲テスト会', amt: 200000, cnt: 1 }
-            ]
-        },
-        {
-            k: 'd_test_2',
-            t: '法人その他の団体',
-            n: '株式会社テスト',
-            p: '大阪府',
-            o: '法人・団体',
-            total: 500000,
-            gifts: [
-                { mid: '001', party: '自民', org: '自由主義研究会', amt: 500000, cnt: 1 }
-            ]
+    window.SEIJISHIKIN_DONORS = {
+        default_year: '令和7年',
+        available_years: ['令和7年', '令和6年'],
+        years: {
+            '令和7年': {
+                fiscal_year: '令和7年',
+                donors: [
+                    {
+                        k: 'd_r7_1',
+                        t: '個人',
+                        n: '令和七太郎',
+                        p: '神奈川県',
+                        o: '会社員',
+                        total: 700000,
+                        gifts: [{ mid: '001', party: '自民', org: 'テスト令和7政治団体', amt: 700000, cnt: 1 }]
+                    }
+                ]
+            },
+            '令和6年': {
+                fiscal_year: '令和6年',
+                donors: [
+                    {
+                        k: 'd_test_1',
+                        t: '個人',
+                        n: '支援花子',
+                        p: '東京都',
+                        o: '医師・医療',
+                        total: 300000,
+                        gifts: [
+                            { mid: '001', party: '自民', org: '自由主義研究会', amt: 100000, cnt: 1 },
+                            { mid: '002', party: '立憲', org: '立憲テスト会', amt: 200000, cnt: 1 }
+                        ]
+                    },
+                    {
+                        k: 'd_test_2',
+                        t: '法人その他の団体',
+                        n: '株式会社テスト',
+                        p: '大阪府',
+                        o: '法人・団体',
+                        total: 500000,
+                        gifts: [
+                            { mid: '001', party: '自民', org: '自由主義研究会', amt: 500000, cnt: 1 }
+                        ]
+                    }
+                ]
+            }
         }
-    ];
-    populateDonorScopeValues();
-    renderDonorAnalytics();
-    renderDonorLookup();
+    };
+    handleFiscalYearChange('令和6年');
 `, context);
 
 if (getElement('donor-kpi-unique').textContent !== '2者') {
@@ -386,6 +421,15 @@ const modalDonorHtml = getElement('modal-member-body').innerHTML;
 if (!modalDonorHtml.includes('寄附者内訳') || !modalDonorHtml.includes('支援花子') || !modalDonorHtml.includes('詳細住所非表示')) {
     throw new Error('Modal must render donor breakdown without detailed addresses');
 }
-console.log('9. Donor analytics, reverse lookup & modal donor checks passed!');
+
+vm.runInContext("handleFiscalYearChange('令和7年')", context);
+if (getElement('donor-kpi-unique').textContent !== '1者' || getElement('donor-kpi-avg').textContent !== '700,000円') {
+    throw new Error('Switching fiscal year to 令和7年 must switch Donor KPIs to 令和7年 data');
+}
+vm.runInContext("openMemberModal('001', '令和7年')", context);
+if (!getElement('modal-member-body').innerHTML.includes('令和七太郎')) {
+    throw new Error('Modal donor breakdown must display 令和7年 donors for 令和7年 tab');
+}
+console.log('9. Donor analytics, reverse lookup & modal multi-year donor checks passed!');
 
 console.log('\nALL DROP 22, DROP 25, DROP 27, DROP 28 & DROP 30 UNIT CHECKS PASSED SUCCESSFULLY!');

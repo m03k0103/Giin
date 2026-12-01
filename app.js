@@ -115,16 +115,35 @@ function populateFiscalYearFilter() {
     select.value = currentFiscalYear;
 }
 
+function resolveDonorsForYear(year = null) {
+    const raw = (typeof window !== 'undefined' && window.SEIJISHIKIN_DONORS) ? window.SEIJISHIKIN_DONORS : null;
+    if (!raw) return null;
+    const targetYear = year || currentFiscalYear;
+    if (raw.years && raw.years[targetYear] && Array.isArray(raw.years[targetYear].donors)) {
+        return raw.years[targetYear].donors;
+    }
+    if (Array.isArray(raw.donors)) {
+        return raw.donors;
+    }
+    return [];
+}
+
 function updateFiscalYearUI() {
     if (typeof document === 'undefined') return;
-    const noteEl = document.getElementById('members-source-note');
-    if (!noteEl) return;
-
     const yearObj = getActiveFiscalYearData(currentFiscalYear);
     const shortLabel = fiscalYearShortLabel(currentFiscalYear, yearObj);
     const yearDisplay = currentFiscalYear.endsWith('分') ? currentFiscalYear : `${currentFiscalYear}分`;
-    noteEl.textContent =
-        `※ 「政治団体」「${shortLabel}収入額（本年の収入額）」「${shortLabel}支出額（支出総額）」は総務大臣届出の「${yearDisplay} 定期公表 国会議員関係政治団体」収支報告書に基づく表示です（都道府県選挙管理委員会届出分は対象外。複数団体を保有する議員は一覧に合算額を表示し、氏名クリックで団体別内訳を表示します）。`;
+
+    const noteEl = document.getElementById('members-source-note');
+    if (noteEl) {
+        noteEl.textContent =
+            `※ 「政治団体」「${shortLabel}収入額（本年の収入額）」「${shortLabel}支出額（支出総額）」は総務大臣届出の「${yearDisplay} 定期公表 国会議員関係政治団体」収支報告書に基づく表示です（都道府県選挙管理委員会届出分は対象外。複数団体を保有する議員は一覧に合算額を表示し、氏名クリックで団体別内訳を表示します）。`;
+    }
+    const donorNoteEl = document.getElementById('donor-analytics-note');
+    if (donorNoteEl) {
+        donorNoteEl.textContent =
+            `※ 「${yearDisplay} 政治資金収支報告書（その7 寄附の内訳）」より集計（同一氏名・詳細住所の重複は名寄せしてユニーク人数を算出）。個人情報保護のため、詳細住所は非公開用DBのみに保持し、公開データ・Web上では都道府県と職業のみを表示しています。`;
+    }
 }
 
 function handleFiscalYearChange(explicitYear) {
@@ -138,9 +157,17 @@ function handleFiscalYearChange(explicitYear) {
     if (!selected) return;
     currentFiscalYear = selected;
     applyFiscalYearToMembers(currentFiscalYear);
+    const yearDonors = resolveDonorsForYear(currentFiscalYear);
+    if (Array.isArray(yearDonors)) {
+        seijishikinDonors = yearDonors;
+    }
+    donorLookupVisibleLimit = 100;
     updateFiscalYearUI();
     updateSortHeaders();
     renderMembersList();
+    populateDonorScopeValues();
+    renderDonorAnalytics();
+    renderDonorLookup();
 }
 
 
@@ -385,9 +412,7 @@ async function fetchData() {
         const now = new Date();
         const refDate = new Date(now.getFullYear(), now.getMonth(), now.getDate());
         initSeijishikinYears(typeof window !== 'undefined' ? window.SEIJISHIKIN_DATA : null);
-        seijishikinDonors = (typeof window !== 'undefined' && window.SEIJISHIKIN_DONORS && Array.isArray(window.SEIJISHIKIN_DONORS.donors))
-            ? window.SEIJISHIKIN_DONORS.donors
-            : [];
+        seijishikinDonors = resolveDonorsForYear(currentFiscalYear) || [];
 
         // 各議員レコードに対して生年月（日）から動的に年齢を計算・付与
         const enrichedMembers = (data.members || []).map(m => ({
@@ -1215,7 +1240,7 @@ function openMemberModal(memberId, modalYear = null) {
                 </div>
             </dl>
             ${buildModalFinanceSection(m, modalYear)}
-            ${buildModalDonorSection(m)}
+            ${buildModalDonorSection(m, modalYear)}
         `;
     }
 
@@ -1792,15 +1817,18 @@ function renderDonorLookup() {
 /**
  * 議員詳細ポップアップモーダル内の寄附者内訳セクション生成（詳細住所は一切非表示）
  */
-function buildModalDonorSection(member) {
+function buildModalDonorSection(member, requestedYear = null) {
     const memberId = String((member && member.id) || '');
-    const stats = computeDonorAnalytics(seijishikinDonors, 'member', memberId, 'all');
+    const activeYear = (requestedYear && seijishikinYears[requestedYear]) ? requestedYear : currentFiscalYear;
+    const yearDisplay = activeYear.endsWith('分') ? activeYear : `${activeYear}分`;
+    const activeDonors = resolveDonorsForYear(activeYear) || seijishikinDonors;
+    const stats = computeDonorAnalytics(activeDonors, 'member', memberId, 'all');
 
     if (stats.uniqueCount === 0) {
         return `
             <section class="modal-finance-section">
                 <div class="modal-finance-header">
-                    <span class="modal-finance-title">寄附者内訳（令和6年分・その7）</span>
+                    <span class="modal-finance-title">寄附者内訳（${escapeHtml(yearDisplay)}・その7）</span>
                     <span class="modal-finance-sub">都道府県・職業別（詳細住所非表示）</span>
                 </div>
                 <p class="modal-finance-empty">公開収支報告書の「寄附の内訳（その7）」に該当明細はありません。</p>
@@ -1816,7 +1844,7 @@ function buildModalDonorSection(member) {
     ).join('');
 
     const topDonors = [];
-    seijishikinDonors.forEach(d => {
+    activeDonors.forEach(d => {
         let amt = 0;
         (d.gifts || []).forEach(g => {
             if (g && String(g.mid) === memberId) amt += Number(g.amt) || 0;
@@ -1840,7 +1868,7 @@ function buildModalDonorSection(member) {
     return `
         <section class="modal-finance-section">
             <div class="modal-finance-header">
-                <span class="modal-finance-title">寄附者内訳（令和6年分・その7）</span>
+                <span class="modal-finance-title">寄附者内訳（${escapeHtml(yearDisplay)}・その7）</span>
                 <span class="modal-finance-sub">詳細住所非表示（都道府県・職業のみ表示）</span>
             </div>
             <div class="modal-donor-kpi-row">

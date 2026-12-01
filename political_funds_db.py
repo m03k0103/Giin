@@ -1126,10 +1126,12 @@ def save_parsed_report(
 def export_public_db(
     private_db_path: str = DEFAULT_PRIVATE_DB_PATH,
     public_db_path: str = DEFAULT_PUBLIC_DB_PATH,
+    linked_or_parsed_only: bool = True,
 ) -> Dict[str, int]:
     """
     非公開用 DB から詳細住所カラム (`full_address`, `payer_address`, `payee_address`) を
     物理的に除外した公開用 DB (`political_funds_public.db`) を一時ファイル経由でアトミック生成する。
+    linked_or_parsed_only=True の場合、未解析かつ国会議員未紐づけの約5万件は非公開 DB 側のみに保持して軽量化する。
     """
     parent = os.path.dirname(os.path.abspath(public_db_path))
     if parent:
@@ -1154,13 +1156,28 @@ def export_public_db(
         'expense_details': ['expense_id', 'report_id', 'category', 'sub_category', 'purpose', 'payee_name', 'payee_prefecture', 'amount', 'transaction_date'],
     }
 
+    where_clauses: Dict[str, str] = {}
+    if linked_or_parsed_only:
+        linked_org_subq = (
+            "org_id IN (SELECT org_id FROM organization_politician_links) "
+            "OR politician_id IS NOT NULL "
+            "OR org_id IN (SELECT org_id FROM reports WHERE parse_status = 'parsed')"
+        )
+        where_clauses['organizations'] = f"WHERE {linked_org_subq}"
+        where_clauses['reports'] = (
+            "WHERE parse_status = 'parsed' "
+            "OR org_id IN (SELECT org_id FROM organization_politician_links) "
+            "OR org_id IN (SELECT org_id FROM organizations WHERE politician_id IS NOT NULL)"
+        )
+
     counts = {}
     try:
         with dst:
             for tbl, cols in table_cols.items():
                 col_list = ', '.join(cols)
                 placeholders = ', '.join('?' for _ in cols)
-                rows = [tuple(r) for r in src.execute(f'SELECT {col_list} FROM {tbl}')]
+                clause = where_clauses.get(tbl, '')
+                rows = [tuple(r) for r in src.execute(f'SELECT {col_list} FROM {tbl} {clause}')]
                 if rows:
                     dst.executemany(f'INSERT INTO {tbl} ({col_list}) VALUES ({placeholders})', rows)
                 counts[tbl] = len(rows)
@@ -1172,37 +1189,32 @@ def export_public_db(
     return counts
 
 
-def export_donors_js(
-    public_db_path: str = DEFAULT_PUBLIC_DB_PATH,
-    out_js_path: str = DEFAULT_DONORS_JS_PATH,
-    fiscal_year: str = 'R6',
-) -> Dict[str, Any]:
-    """
-    公開用 DB からフロントエンド配信用の `seijishikin_donors.js` (`window.SEIJISHIKIN_DONORS`) を
-    詳細住所を一切含めない形でアトミック生成する。
-    """
-    conn = sqlite3.connect(public_db_path)
-    conn.row_factory = sqlite3.Row
-    try:
-        rows = conn.execute(
-            '''SELECT
-                   donor_key,
-                   donor_type,
-                   donor_name,
-                   prefecture,
-                   occupation_category,
-                   diet_member_id,
-                   party,
-                   org_name,
-                   total_amount,
-                   gift_count
-               FROM v_donor_politician_totals
-               WHERE fiscal_year = ? AND politician_id IS NOT NULL
-               ORDER BY total_amount DESC, donor_name ASC''',
-            (fiscal_year,),
-        ).fetchall()
-    finally:
-        conn.close()
+def _short_fy_to_label(fy: str) -> str:
+    m = re.fullmatch(r'R(\d+)', (fy or '').strip(), re.IGNORECASE)
+    if m:
+        n = int(m.group(1))
+        return '令和元年' if n == 1 else f'令和{n}年'
+    return fy
+
+
+def _build_donors_year_slice(conn: sqlite3.Connection, fy: str) -> Dict[str, Any]:
+    rows = conn.execute(
+        '''SELECT
+               donor_key,
+               donor_type,
+               donor_name,
+               prefecture,
+               occupation_category,
+               diet_member_id,
+               party,
+               org_name,
+               total_amount,
+               gift_count
+           FROM v_donor_politician_totals
+           WHERE fiscal_year = ? AND politician_id IS NOT NULL
+           ORDER BY total_amount DESC, donor_name ASC''',
+        (fy,),
+    ).fetchall()
 
     by_donor: Dict[str, Dict[str, Any]] = {}
     for r in rows:
@@ -1230,12 +1242,70 @@ def export_donors_js(
         })
 
     donors_list = sorted(by_donor.values(), key=lambda x: (-x['total'], x['n']))
-    payload = {
-        'fiscal_year': fiscal_year,
+    return {
+        'fiscal_year': fy,
+        'fiscal_year_label': _short_fy_to_label(fy),
         'donor_count': len(donors_list),
         'gift_row_count': len(rows),
-        'privacy_note': '詳細住所は非公開用DBのみに保持し、公開データでは都道府県のみ掲載しています。',
         'donors': donors_list,
+    }
+
+
+def export_donors_js(
+    public_db_path: str = DEFAULT_PUBLIC_DB_PATH,
+    out_js_path: str = DEFAULT_DONORS_JS_PATH,
+    fiscal_year: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    公開用 DB からフロントエンド配信用の `seijishikin_donors.js` (`window.SEIJISHIKIN_DONORS`) を
+    詳細住所を一切含めない形でアトミック生成する。複数年度が存在する場合は years マップへ格納し、
+    最新年度（または指定年度）をトップレベル互換フィールドへ展開する。
+    """
+    conn = sqlite3.connect(public_db_path)
+    conn.row_factory = sqlite3.Row
+    try:
+        if fiscal_year:
+            fys = [fiscal_year]
+        else:
+            raw_fys = [
+                r[0] for r in conn.execute(
+                    'SELECT DISTINCT fiscal_year FROM v_donor_politician_totals WHERE politician_id IS NOT NULL'
+                )
+            ]
+            fys = sorted(
+                raw_fys,
+                key=lambda y: int(re.sub(r'\D', '', y) or '0'),
+                reverse=True,
+            ) or ['R6']
+        slices = {fy: _build_donors_year_slice(conn, fy) for fy in fys}
+    finally:
+        conn.close()
+
+    default_fy = fys[0]
+    default_slice = slices[default_fy]
+    years_map = {}
+    available_labels = []
+    for fy in fys:
+        sl = slices[fy]
+        lbl = sl['fiscal_year_label']
+        available_labels.append(lbl)
+        years_map[lbl] = {
+            'fiscal_year': fy,
+            'fiscal_year_label': lbl,
+            'donor_count': sl['donor_count'],
+            'gift_row_count': sl['gift_row_count'],
+            'donors': sl['donors'],
+        }
+
+    payload = {
+        'fiscal_year': default_fy,
+        'default_year': _short_fy_to_label(default_fy),
+        'available_years': available_labels,
+        'donor_count': default_slice['donor_count'],
+        'gift_row_count': default_slice['gift_row_count'],
+        'privacy_note': '詳細住所は非公開用DBのみに保持し、公開データでは都道府県のみ掲載しています。',
+        'donors': default_slice['donors'],
+        'years': years_map,
     }
 
     js_body = 'window.SEIJISHIKIN_DONORS = ' + json.dumps(payload, ensure_ascii=False, separators=(',', ':')) + ';\n'
@@ -1245,8 +1315,10 @@ def export_donors_js(
     _safe_replace(tmp_path, out_js_path)
 
     return {
-        'donor_count': len(donors_list),
-        'gift_row_count': len(rows),
+        'fiscal_year': default_fy,
+        'available_years': available_labels,
+        'donor_count': default_slice['donor_count'],
+        'gift_row_count': default_slice['gift_row_count'],
         'out_js_path': out_js_path,
         'bytes': os.path.getsize(out_js_path),
     }
@@ -1291,6 +1363,7 @@ def main():
     parser.add_argument('--r7-list', default=DEFAULT_R7_LIST_CSV, help='2025_download_list.csv パス')
     parser.add_argument('--import-r7-list', action='store_true', help='2025_download_list.csv の全国R7対象団体も非公開DBへ取込む')
     parser.add_argument('--export-only', action='store_true', help='既存非公開DBから公開DBと seijishikin_donors.js のみ再生成する')
+    parser.add_argument('--full-public-db', action='store_true', help='公開DBに未解析レコードも含める')
     args = parser.parse_args()
 
     if not args.export_only:
@@ -1311,11 +1384,11 @@ def main():
             print(f"[R7一覧取込] {r7_res}")
         print(f"[非公開DB集計] {json.dumps(stats, ensure_ascii=False)}")
 
-    pub_counts = export_public_db(args.private_db, args.public_db)
+    pub_counts = export_public_db(args.private_db, args.public_db, linked_or_parsed_only=not args.full_public_db)
     pub_bytes = os.path.getsize(args.public_db) if os.path.exists(args.public_db) else 0
     print(f"[公開DB生成完了] {args.public_db} ({pub_bytes:,} bytes) / counts={pub_counts}")
 
-    js_res = export_donors_js(args.public_db, args.donors_js, fiscal_year='R6')
+    js_res = export_donors_js(args.public_db, args.donors_js)
     print(f"[配信JS生成完了] {js_res}")
 
 

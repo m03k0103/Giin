@@ -91,26 +91,42 @@ class TestPoliticalFundsDb(unittest.TestCase):
                 pfdb.sync_politicians_from_data_js(conn, pfdb.DEFAULT_DATA_JS)
                 self.assertEqual(conn.execute('SELECT COUNT(*) FROM politicians').fetchone()[0], 712)
 
-                res = pfdb.import_seijishikin_member_map(conn, pfdb.DEFAULT_MAP_JSON, fiscal_year='R6')
-                self.assertEqual(res['organizations'], 672)
-                self.assertEqual(res['links'], 441)
-                self.assertEqual(res['reports'], 672)
+                with open(pfdb.DEFAULT_MAP_JSON, 'r', encoding='utf-8') as f:
+                    map_payload = json.load(f)
+                records = map_payload.get('records', [])
+                meta = map_payload.get('metadata', {}) or {}
+                fy_code = 'R7' if '7' in str(meta.get('fiscal_year', '')) else 'R6'
+                expected_orgs = len(records)
+                expected_links = sum(1 for r in records if r.get('diet_member_id'))
+                expected_unique = len({r['diet_member_id'] for r in records if r.get('diet_member_id')})
+                recs_001 = [r for r in records if r.get('diet_member_id') == '001']
+                expected_001_inc = sum(int(((r.get('finance') or {}).get('income_current_year')) or 0) for r in recs_001)
+
+                self.assertGreaterEqual(expected_orgs, 660)
+                self.assertGreaterEqual(expected_links, 440)
+                self.assertGreaterEqual(expected_unique, 290)
+
+                res = pfdb.import_seijishikin_member_map(conn, pfdb.DEFAULT_MAP_JSON, fiscal_year=fy_code)
+                self.assertEqual(res['organizations'], expected_orgs)
+                self.assertEqual(res['links'], expected_links)
+                self.assertEqual(res['reports'], expected_orgs)
 
                 # 再実行しても重複しない
-                pfdb.import_seijishikin_member_map(conn, pfdb.DEFAULT_MAP_JSON, fiscal_year='R6')
+                pfdb.import_seijishikin_member_map(conn, pfdb.DEFAULT_MAP_JSON, fiscal_year=fy_code)
                 stats = pfdb.get_db_stats(conn)
-                self.assertEqual(stats['organizations'], 672)
-                self.assertEqual(stats['organization_politician_links'], 441)
-                self.assertEqual(stats['reports'], 672)
-                self.assertEqual(stats['v_politician_yearly_summary'], 299)
+                self.assertEqual(stats['organizations'], expected_orgs)
+                self.assertEqual(stats['organization_politician_links'], expected_links)
+                self.assertEqual(stats['reports'], expected_orgs)
+                self.assertEqual(stats['v_politician_yearly_summary'], expected_unique)
 
-                # 見坂茂範 (552) の複数団体合算値検証
-                row_552 = conn.execute(
-                    "SELECT org_count, sum_income_current_year, sum_total_expense FROM v_politician_yearly_summary WHERE diet_member_id = '552' AND fiscal_year = 'R6'"
+                # 逢沢一郎 (001) の複数団体合算値検証
+                row_001 = conn.execute(
+                    "SELECT org_count, sum_income_current_year, sum_total_expense FROM v_politician_yearly_summary WHERE diet_member_id = '001' AND fiscal_year = ?",
+                    (fy_code,),
                 ).fetchone()
-                self.assertIsNotNone(row_552)
-                self.assertEqual(row_552['org_count'], 2)
-                self.assertEqual(row_552['sum_income_current_year'], 227596344)
+                self.assertIsNotNone(row_001)
+                self.assertEqual(row_001['org_count'], len(recs_001))
+                self.assertEqual(row_001['sum_income_current_year'], expected_001_inc)
             finally:
                 conn.close()
 
