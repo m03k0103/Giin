@@ -221,9 +221,74 @@ function applyTheme(theme) {
     }
 }
 
+const DATA_TAB_PANELS = [
+    { id: 'members-section', btnId: 'tab-btn-members' },
+    { id: 'donor-analytics-section', btnId: 'tab-btn-donor-analytics' },
+    { id: 'donor-lookup-section', btnId: 'tab-btn-donor-lookup' }
+];
+
+function switchDataTab(targetSectionId) {
+    if (typeof document === 'undefined') return;
+    const valid = DATA_TAB_PANELS.some(t => t.id === targetSectionId);
+    const activeId = valid ? targetSectionId : DATA_TAB_PANELS[0].id;
+
+    DATA_TAB_PANELS.forEach(tab => {
+        const panel = document.getElementById(tab.id);
+        const btn = document.getElementById(tab.btnId);
+        const isActive = tab.id === activeId;
+
+        if (panel) {
+            if (isActive) {
+                if (panel.removeAttribute) panel.removeAttribute('hidden');
+                panel.hidden = false;
+            } else {
+                if (panel.setAttribute) panel.setAttribute('hidden', '');
+                panel.hidden = true;
+            }
+        }
+        if (btn) {
+            if (btn.setAttribute) btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
+            if (btn.classList) {
+                if (isActive && btn.classList.add) btn.classList.add('is-active');
+                else if (!isActive && btn.classList.remove) btn.classList.remove('is-active');
+            }
+        }
+    });
+}
+
+function setupDataTabs() {
+    if (typeof document === 'undefined') return;
+    const tabBar = document.getElementById('data-tabs-bar');
+    if (tabBar && tabBar.addEventListener) {
+        tabBar.addEventListener('click', (e) => {
+            const btn = e.target && e.target.closest ? e.target.closest('.data-tab-btn') : null;
+            if (!btn) return;
+            const targetId = btn.getAttribute('data-tab-target');
+            if (targetId) switchDataTab(targetId);
+        });
+        tabBar.addEventListener('keydown', (e) => {
+            if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+            const currentBtn = e.target && e.target.closest ? e.target.closest('.data-tab-btn') : null;
+            if (!currentBtn) return;
+            const idx = DATA_TAB_PANELS.findIndex(t => t.btnId === currentBtn.id);
+            if (idx < 0) return;
+            e.preventDefault();
+            const nextIdx = e.key === 'ArrowRight'
+                ? (idx + 1) % DATA_TAB_PANELS.length
+                : (idx - 1 + DATA_TAB_PANELS.length) % DATA_TAB_PANELS.length;
+            const nextTab = DATA_TAB_PANELS[nextIdx];
+            switchDataTab(nextTab.id);
+            const nextEl = document.getElementById(nextTab.btnId);
+            if (nextEl && nextEl.focus) nextEl.focus();
+        });
+    }
+    switchDataTab('members-section');
+}
+
 document.addEventListener('DOMContentLoaded', () => {
     initTheme();
     initMemberModal();
+    setupDataTabs();
     fetchData();
 
     document.getElementById('filter-house').addEventListener('change', renderMembersList);

@@ -210,8 +210,16 @@
             </div>
         </section>
 
-        <!-- 個別リストセクション -->
-        <section id="members-section" class="section">
+        <!-- タブ切替セクション（個別リスト / 寄附者分析 / 寄附先参照） -->
+        <div id="data-tabs-container" class="data-tabs-container">
+            <div id="data-tabs-bar" class="data-tabs-bar" role="tablist" aria-label="データ表示切替">
+                <button type="button" id="tab-btn-members" class="data-tab-btn is-active" role="tab" aria-selected="true" aria-controls="members-section" data-tab-target="members-section">議員 個別リスト</button>
+                <button type="button" id="tab-btn-donor-analytics" class="data-tab-btn" role="tab" aria-selected="false" aria-controls="donor-analytics-section" data-tab-target="donor-analytics-section">政治資金 寄附者分析</button>
+                <button type="button" id="tab-btn-donor-lookup" class="data-tab-btn" role="tab" aria-selected="false" aria-controls="donor-lookup-section" data-tab-target="donor-lookup-section">寄附者（個人・団体）別 寄附先参照</button>
+            </div>
+
+            <!-- 個別リストセクション -->
+            <section id="members-section" class="section data-tab-panel" role="tabpanel" aria-labelledby="tab-btn-members">
             <h2>議員 個別リスト</h2>
 
             <div class="controls">
@@ -302,7 +310,7 @@
         </section>
 
         <!-- 政治資金 寄附者分析セクション -->
-        <section id="donor-analytics-section" class="section">
+        <section id="donor-analytics-section" class="section data-tab-panel" role="tabpanel" aria-labelledby="tab-btn-donor-analytics" hidden>
             <h2>政治資金 寄附者分析</h2>
             <div class="controls">
                 <div class="filter-group">
@@ -368,7 +376,7 @@
         </section>
 
         <!-- 寄附者別（個人・団体）寄附先逆引きセクション -->
-        <section id="donor-lookup-section" class="section">
+        <section id="donor-lookup-section" class="section data-tab-panel" role="tabpanel" aria-labelledby="tab-btn-donor-lookup" hidden>
             <h2>寄附者（個人・団体）別 寄附先参照</h2>
             <div class="controls">
                 <div class="filter-group donor-search-group">
@@ -422,6 +430,7 @@
                 <button type="button" id="donor-load-more-btn" class="donor-load-more-btn" hidden>さらに100件表示</button>
             </div>
         </section>
+        </div>
     </main>
 
     <!-- 議員詳細ポップアップモーダル -->

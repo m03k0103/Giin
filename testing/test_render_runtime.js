@@ -457,4 +457,25 @@ if (!getElement('modal-member-body').innerHTML.includes('令和七太郎')) {
 }
 console.log('9. Donor analytics, reverse lookup & modal multi-year donor checks passed!');
 
-console.log('\nALL DROP 22, DROP 25, DROP 27, DROP 28 & DROP 30 UNIT CHECKS PASSED SUCCESSFULLY!');
+// 10. 3-Tab Switching (Members / Donor Analytics / Donor Lookup)
+const membersSec = getElement('members-section');
+const analyticsSec = getElement('donor-analytics-section');
+const lookupSec = getElement('donor-lookup-section');
+if (membersSec.hidden !== false || analyticsSec.hidden !== true || lookupSec.hidden !== true) {
+    throw new Error('Default active tab must be members-section with donor sections hidden');
+}
+vm.runInContext("switchDataTab('donor-analytics-section')", context);
+if (membersSec.hidden !== true || analyticsSec.hidden !== false || lookupSec.hidden !== true || getElement('tab-btn-donor-analytics').getAttribute('aria-selected') !== 'true') {
+    throw new Error('switchDataTab(donor-analytics-section) failed to activate analytics tab');
+}
+vm.runInContext("switchDataTab('donor-lookup-section')", context);
+if (membersSec.hidden !== true || analyticsSec.hidden !== true || lookupSec.hidden !== false || getElement('tab-btn-donor-lookup').getAttribute('aria-selected') !== 'true') {
+    throw new Error('switchDataTab(donor-lookup-section) failed to activate lookup tab');
+}
+vm.runInContext("switchDataTab('members-section')", context);
+if (membersSec.hidden !== false || getElement('tab-btn-members').getAttribute('aria-selected') !== 'true') {
+    throw new Error('switchDataTab(members-section) failed to restore members tab');
+}
+console.log('10. 3-tab switching checks passed!');
+
+console.log('\nALL DROP 22, DROP 25, DROP 27, DROP 28, DROP 30, DROP 32 & TAB UNIT CHECKS PASSED SUCCESSFULLY!');
