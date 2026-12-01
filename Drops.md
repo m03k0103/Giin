@@ -22,6 +22,7 @@
 | **Track [UI-Political-Funds-List]** | **個別リスト 政治団体名・令和6年収支額表示 & ポップアップ内訳** | **総務省公表PDF 2ページ目収支抽出・13列一覧表示・合算/団体別内訳表示**<br>- `extract_seijishikin_finance.py` による紐づけ済 441 団体すべての「本年の収入額」「支出総額」抽出・会計恒等式 100% 検算・`seijishikin_summary.js`（299名）生成<br>- 個別リストへ「政治団体」「R6収入額」「R6支出額」列追加（10列→13列、金額ソート、`null`/`-` 末尾固定）<br>- 複数団体保有議員（112名）の団体名改行並記＋合算金額表示、詳細ポップアップ内での団体別内訳・合計行・総務省PDFリンク表示 | 国会議員の政治資金収支（令和6年分）の透過的可視化と複数団体内訳の透明性確保 | **【完了】 (Drop 27)** |
 | **Track [UI-Wide-And-Annual-Funds]** | **13列見切れ解消（ワイドレイアウト）& 次年度URL連携・複数年度切替対応** | **ワイドテーブル最適化・年度切替UI・次年度URLワンストップ反映パイプライン**<br>- `.container`/`.header-container` 最大幅 `1520px` 化・13列セル余白/改行最適化により PC 表示の見切れ・縦折り返しを解消<br>- `seijishikin_summary.js` 複数年度スキーマ化（`years`・`available_years`・`default_year`）& 一覧/詳細ポップアップ双方の年度切替 UI 配備<br>- `update_seijishikin_year.py`・`seijishikin_overrides/<公開ID>.json` 外出し・未確定レビューシート自動生成・`docs/seijishikin-annual-update.md` 配備 | 13列一覧の完全可視化と、次年度公開時にURL連携だけで即座・安全にデータ反映できる継続運用基盤の確立 | **【完了】 (Drop 28)** |
 | **Track [Nationwide-Political-Funds-R7]** | **全国（総務省＋47都道府県選管）令和7年分 政治資金収支報告書収集・Giin反映** | **全国48ソース収集・年度監査・OCR名寄せ・収支抽出＆ダッシュボード反映**<br>- 全国48ソース（総務省＋47都道府県選管）URL一覧生成（`build_r7_download_list.py`）<br>- 既存 `Reports/2025` 年度精査・過年度フォルダー移動・対象外削除（`audit_existing_reports.py`）<br>- ラウンドロビン PDF 収集（`download_r7_reports.py`・`retry_on_404`/`--source`/ロック耐性）<br>- 全国PDF OCR名寄せ・収支額抽出・`seijishikin_summary.js` マージ＆Giin UI反映（次工程） | 総務大臣届出分に加え都道府県選管届出分を含む全国政治資金収支報告書の網羅収集と、国会議員ダッシュボードへの令和7年分データ透過的可視化 | **一部完了 (Drop 29)**<br>(全国PDF収集完了・抽出/UI反映構想) |
+| **Track [Donor-Analytics-And-Privacy-DB]** | **二層SQLite DB（非公開/公開分離）・寄附者統計分析・個人/団体別 寄附先逆引き UI** | **詳細住所非公開分離 & 全体/政党別/政治家別 寄附者分析 & 逆引き参照**<br>- `data/private/political_funds_private.db`（`.gitignore`除外・詳細住所保持）と `data/political_funds_public.db`（詳細住所カラム物理除外）＋ `seijishikin_donors.js` の二層運用確立<br>- `extract_seijishikin_donors.py` による総務省R6 441団体「(その7)寄附の内訳」抽出＆名寄せ<br>- 政治家全体/政党ごと/政治家ごとのユニーク人数・平均寄附額・職業割合・都道府県割合分析＆個人/団体別逆引き検索＆モーダル内訳表示 | 個人情報保護と政治資金の透明性の両立、寄附構造（職業・地域・大口/分散支援）の多角的可視化 | **【完了】 (Drop 30)** |
 | **Track [Search-Filter-UX]** | **フリーワード検索（漢字・ふりがな）& 出身地フィルタ拡張** | **氏名/ふりがなインクリメンタル検索 & 出身地フィルタ（グラフ連動）**<br>- 氏名・ふりがなによるリアルタイムインクリメンタル検索ボックスの実装<br>- 出身地ドロップダウンフィルタの追加および棒グラフ行クリック時の連動絞り込み | 特定議員の即時検索、出身地軸での議員探索UXの大幅向上 | 構想 |
 | **Track [Analytics-Expansion]** | **属性分析チャートの拡充（学歴・当選回数・年代別）** | **出身校上位ランキング・当選回数分布・年代別ヒストグラム**<br>- 年代別（20代〜80代）の棒グラフ可視化 & 性別色分け切替機能<br>- 出身校別（トップ20等）の棒グラフ可視化<br>- 当選回数別の構成比チャート（新人・中堅・ベテラン比率） | 多角的な議会デモグラフィックス分析ダッシュボードへの進化 | **一部完了(Drop 14)**<br>(年代別グラフ配備済) |
 
@@ -189,6 +190,19 @@ ZAP DAST スキャンにより検出される主要なセキュリティアラ�
 
 ---
 
+### 【Track: Donor-Analytics-And-Privacy-DB】二層SQLite DB（非公開/公開分離）・寄附者統計分析・個人/団体別 寄附先逆引き UI
+
+政治資金収支報告書（その7 寄附の内訳）の寄附者情報を、詳細住所（市区町村以下）を保持する**非公開用 SQLite DB**（`data/private/`・Git除外）と、詳細住所カラムを物理除外した**公開用 SQLite DB**（`data/political_funds_public.db`）および Web 配信用データ（`seijishikin_donors.js`）に厳格分離し、Web 上で政治家全体／政党別／政治家別の寄附者分析（ユニーク人数・平均寄附額・職業割合・都道府県割合）および個人・団体別の寄附先逆引き参照を実現する。
+
+| CR ID | 分類 | 内容 | 対象ファイル | 状態 |
+|:---:|:---:|:---|:---|:---:|
+| **CR-DA-01** | 二層SQLite DB基盤 | **非公開DB・公開DB分離設計 & 詳細住所物理除外エクスポート**<br>`political_funds_db.py` に `donors` / `organization_politician_links` / `income_details` / `expense_details` および集計ビューを整備。詳細住所ベースの匿名名寄せキー（`donor_key`）、都道府県・職業正規化、公開用 DB 作成時における `full_address`/`payer_address`/`payee_address` 物理除外、`data/private/` の `.gitignore` 除外を実装 | `.gitignore`<br>`political_funds_db.py`<br>`data/political_funds_public.db`<br>`seijishikin_donors.js` | **【完了】 (Drop 30)** |
+| **CR-DA-02** | R6 寄附明細抽出 | **総務省 R6 441団体 PDF「(その7) 寄附の内訳」自動抽出 & 名寄せ登録**<br>`extract_seijishikin_donors.py` を新設し、`(その8)` 以降スキップのプログレッシブウィンドウ WinRT 描画・OCR（ワード座標＋2行折り返し結合＋誤認識合計/個人上限異常値除外）で `9,735` 件の寄附明細・`4,934` 名寄せ寄附者を抽出 | `extract_seijishikin_donors.py` | **【完了】 (Drop 30)** |
+| **CR-DA-03** | 寄附者分析 & 逆引きUI | **全体/政党/政治家別分析・個人/団体逆引き検索・モーダル内訳表示**<br>`index.html`/`app.js`/`style.css` に `#donor-analytics-section`（KPI4カード・職業割合/都道府県割合棒グラフ）、`#donor-lookup-section`（逆引き検索＆議員リンク）、`#member-detail-modal` 寄附者内訳を追加（`escapeHtml` 72箇所・Light/Dark両対応・詳細住所非表示） | `index.html`<br>`app.js`<br>`style.css` | **【完了】 (Drop 30)** |
+| **CR-DA-04** | 検証テスト一式 | **DB個人情報除外・抽出パーサー・描画・実ブラウザ検証**<br>`test_political_funds_db.py`（5件）、`test_extract_donors.py`（3件）、`test_render_runtime.js`、Gate 1〜4 および実ブラウザ（Light/Dark/逆引き/モーダル）で検証 | `testing/test_political_funds_db.py`<br>`testing/test_extract_donors.py`<br>`testing/test_render_runtime.js` | **【完了】 (Drop 30)** |
+
+---
+
 ### 【Track: Search-Filter-UX】フリーワード検索（漢字・ふりがな）& 出身地フィルタ拡張
 
 議員一覧テーブルの探索性と利便性を向上させる。
@@ -213,10 +227,11 @@ ZAP DAST スキャンにより検出される主要なセキュリティアラ�
 
 ---
 
-## 3. 実装済 Drop一覧（Drop 1 〜 Drop 29）
+## 3. 実装済 Drop一覧（Drop 1 〜 Drop 30）
 
 | Drop ID | 完了日 | 施策名 | 主な変更対象 | 到達成果・定量数値 | ステータス |
 |:---:|:---:|:---|:---|:---|:---:|
+| **Drop 30** | **2026-12-01** | **Track [Donor-Analytics-And-Privacy-DB]: 二層SQLite DB（非公開/公開分離）・寄附明細抽出・寄附者分析＆個人/団体別逆引きUI** | `.gitignore`<br>`political_funds_db.py`<br>`extract_seijishikin_donors.py`<br>`data/political_funds_public.db`<br>`seijishikin_donors.js`<br>`index.html`<br>`app.js`<br>`style.css`<br>`testing/test_political_funds_db.py`<br>`testing/test_extract_donors.py`<br>`testing/test_render_runtime.js`<br>`Drops.md` | 詳細住所保持の非公開 DB（`data/private/political_funds_private.db`, `3.62 MB`, `.gitignore` 除外）と詳細住所カラム物理除外の公開 DB（`data/political_funds_public.db`, `3.01 MB`）＋ `seijishikin_donors.js`（`1.02 MB`）の二層運用を確立。総務省 R6 441 団体の「(その7) 寄附の内訳」1,469ページから寄附明細 `9,735` 件・ユニーク寄附者 `4,932` 者（`個人: 4,027`, `政治団体: 454`, `法人その他の団体: 451`・総額 `1,472,704,909円`・平均 `298,602円`・対象 `146` 名）を抽出。Web 上に政治家全体/政党別/政治家別分析（ユニーク人数・平均寄附額・職業割合・都道府県割合）・個人/団体別寄附先逆引き検索・モーダル内訳を実装（詳細住所非表示・`escapeHtml` 72箇所・Dark対応）。単体テスト 42件・Gate 1〜4・実ブラウザ検証全合格。 | **【完了】** |
 | **Drop 29** | **2026-12-01** | **Track [Nationwide-Political-Funds-R7]: 全国（総務省＋47都道府県）令和7年分 政治資金収支報告書 PDF 収集パイプライン構築・全件取得完了** | `.gitignore`<br>`build_r7_download_list.py`<br>`audit_existing_reports.py`<br>`download_r7_reports.py`<br>`testing/test_r7_pipeline.py`<br>`DROPS.md` | 総務省（`SS20261127`）＋全47都道府県選管の 48ソースからエラー 0件でユニーク URL `54,283` 件の一覧（`2025_download_list.csv`）を生成。既存ファイル精査で過年度報告書 `383` 件を `Reports/2019`〜`2024` へ移動、対象外・破損 `125` 件を削除し `2025_全国_` 2,799件を `2025_総務省_` へ正規化。ラウンドロビン DL＋東京都 CloudFront 一時 HTTP 404 再試行（232件完全回収）により、一覧 `54,283` 件中 **`54,281` 件（`99.996%`）を取得完了**（未取得 2件は対応不要の神奈川リンク切れ 1・鳥取非報告書 1）、`Reports/2025` 計 `54,885` 件。`test_r7_pipeline.py`（9件）含む `unittest` 全件および `run_test_suite.py`（Gate 1〜4）全合格。 | **【完了】** |
 | **Drop 28** | **2026-11-28** | **Track [UI-Wide-And-Annual-Funds]: 13列見切れ解消（ワイドレイアウト）& 次年度URL連携・複数年度切替対応・性別データ精査是正** | `style.css`<br>`index.html`<br>`app.js`<br>`data.js`<br>`wiki_client.py`<br>`update_seijishikin_year.py`<br>`download_seijishikin.py`<br>`map_seijishikin_members.py`<br>`extract_seijishikin_finance.py`<br>`seijishikin_overrides/SS20251128.json`<br>`seijishikin_summary.js`<br>`docs/seijishikin-annual-update.md`<br>`testing/test_seijishikin.py`<br>`testing/test_render_runtime.js`<br>`AGENTS.md`<br>`README.md`<br>`Drops.md` | `.header-container`/`.container` を `1520px` へ拡張し、`#members-table` の余白・文字サイズ・短い属性列の `white-space: nowrap` 最適化により 13列の見切れ・縦文字折り返しを解消（実ブラウザ `1440px`/`1520px` で横スクロールゼロ検証）。令和6年分 138件オーバーライド外出し、公開ID・年度引数化、複数年度スキーマ対応 `seijishikin_summary.js`、一括更新 CLI `update_seijishikin_year.py`、未確定レビューシート出力、年度切替 UI、手順書を配備。さらに全712名 Wikidata `P21` 横展開監査により、Wikipedia 曖昧さ回避ページ起因の性別誤判定 4名（`215 鈴木 貴子`・`122 金子 恵美`・`466 青木 愛`・`564 小林 さやか`）を `女性` へ是正し、`wiki_client.py` へ `redirects=1` ＋ `(政治家)` 再試行再発防止ガードを実装。`test_seijishikin.py`（26件）・`run_test_suite.py`（Gate 1〜4）全合格。 | **【完了】** |
 | **Drop 27** | **2026-11-28** | **Track [UI-Political-Funds-List]: 政治団体名・令和6年収支額抽出・個別リスト合算表示・ポップアップ内訳表示** | `extract_seijishikin_finance.py`<br>`seijishikin_summary.js`<br>`seijishikin_member_map.json`<br>`seijishikin_member_map.csv`<br>`index.html`<br>`app.js`<br>`style.css`<br>`testing/test_seijishikin.py`<br>`testing/test_render_runtime.js`<br>`README.md`<br>`Drops.md` | 紐づけ済 441 団体（299 名）の収支報告書 PDF 2ページ目（「収支の総括表」）等から令和6年「本年の収入額」「支出総額」を全件抽出・2つの会計恒等式により **441/441 件 100% 検算確定**（`exact`: 261, `manual_verified`: 138, `exact_zero_inferred`: 25, `exact_cross_variant`: 17、`partial`/`unverified` 0 件）。`seijishikin_summary.js`（`matched_member_count: 299`, `matched_org_count: 441`）をアトミック生成し、個別リストを 10列→13列（`政治団体`, `R6収入額`, `R6支出額`）へ拡張。複数団体保有議員（112 名）の団体名改行並記＋合算額表示、金額ソート時の未該当 `-` 末尾固定、詳細ポップアップ内での団体別収支テーブル・`合計` 行・総務省 PDF 直リンク表示（Light/Dark 両対応）を実装。`run_test_suite.py`（Gate 1〜4）・`test_seijishikin.py`（22 件）全件合格。 | **【完了】** |
@@ -250,6 +265,22 @@ ZAP DAST スキャンにより検出される主要なセキュリティアラ�
 ---
 
 ## 4. アーカイブ：実装済み一覧（詳細）
+
+### 【Drop 30】Track [Donor-Analytics-And-Privacy-DB]: 二層SQLite DB（非公開/公開分離）・寄附明細抽出・寄附者分析＆個人/団体別逆引きUI（2026-12-01）
+- **背景・課題**: `political_funds_colab_pipeline.py` のスキーマを発展させ、政治団体×国会議員の紐づけおよび収入・支出管理を行う SQLite DB を整備するとともに、Web ダッシュボード上で「政治家全体・政党ごと・政治家ごとの寄附者人数・平均寄附額・職業割合・都道府県割合」と「個人・団体ごとの政党別/政治家別寄附逆引き」を可視化することが求められた。あわせて個人情報保護のため、詳細住所（市区町村以下）は非公開用 DB のみに保持し、公開用 DB および Web サイトには一切露出させない仕組みが必要であった。
+- **技術的変更内容**:
+  1. **二層 SQLite DB 設計 & プライバシー物理分離（`political_funds_db.py`, `.gitignore`）**:
+     - `.gitignore` へ `data/private/` を追加し、旧単一 `data/political_funds.db` を削除。非公開用 DB（`data/private/political_funds_private.db`）と公開用 DB（`data/political_funds_public.db`）へ分離。
+     - `donors` テーブル・`organization_politician_links`（多対多）・`v_donor_politician_totals`・`v_politician_donor_stats` を追加し、詳細住所ベースの SHA-256 匿名キー `make_donor_key()` により同姓同名×別住所を厳密分離しつつ複数回寄附を名寄せ統合。
+     - `normalize_prefecture_from_address()` および `normalize_occupation()`（会社役員・会社員・医師・医療・弁護士・士業・団体役員・職員・自営業・個人事業・公務員・議員・農林水産業・無職等）を実装。
+     - `export_public_db()` で `full_address`/`payer_address`/`payee_address` カラムを公開用 DB のテーブル定義から物理除外し、`export_donors_js()` で詳細住所非含有の `seijishikin_donors.js` をアトミック生成。
+  2. **総務省 R6 441団体「(その7) 寄附の内訳」抽出パイプライン（`extract_seijishikin_donors.py`）**:
+     - `pypdf` テキスト抽出＋プログレッシブウィンドウ WinRT ページ描画/OCR（`(その8)` 以降到達で後続ページを打ち切る高速スキャン）および増分キャッシュ `donors_ocr_cache.json` を実装。
+     - 列 X 座標自動キャリブレーション＋行アンカーベース結合（上下2行折り返し住所統合・和文不要空白除去・`この頁の小計`/誤認識 `ロ 計`/個人上限異常値除外）により、441団体 1,469ページから `9,735` 件の寄附明細を抽出。
+  3. **寄附者分析・逆引き・モーダル連動 UI（`index.html`, `app.js`, `style.css`）**:
+     - `#donor-analytics-section`（政治家全体/政党ごと/政治家ごと・寄附者区分フィルタ、KPI 4カード、職業割合・都道府県割合横棒グラフ）および `#donor-lookup-section`（検索・区分・ソート・政党別/政治家別寄附チップ＋クリック連動モーダル・100件単位ロードモア）を実装。
+     - `openMemberModal` 内 `buildModalDonorSection()` に当該議員のユニーク寄附者数・平均寄附額・職業/都道府県上位割合・上位寄附者一覧（都道府県・職業のみ、詳細住所非表示）を追加し、`escapeHtml()`（72箇所）と Slate & Blue Dark テーマを完全適用。
+- **定量成果**: 非公開 DB `3,796,992 bytes`（`donors: 4,934`, `income_details: 9,735`）、公開 DB `3,158,016 bytes`（詳細住所カラム 0件）、`seijishikin_donors.js` `1,073,403 bytes`（公開寄附者 `4,932` 者 / 集計対象 `146` 議員 / 総額 `1,472,704,909円` / 平均 `298,602円`）。単体テスト（`test_political_funds_db.py` 5件, `test_extract_donors.py` 3件, `test_r7_pipeline.py` 9件, `test_seijishikin.py` 26件 = 計43件）および `run_test_suite.py`（Gate 1〜4）全合格、実ブラウザ（Light/Dark/逆引き/モーダル）正常確認完了。
 
 ### 【Drop 29】Track [Nationwide-Political-Funds-R7]: 全国（総務省＋47都道府県）令和7年分 政治資金収支報告書 PDF 収集パイプライン構築・全件取得完了（2026-12-01）
 - **背景・課題**: これまで `seijishikin_reports/` で扱っていた総務大臣届出分に加え、全国の都道府県選挙管理委員会が公表する令和7年（2025年）分政治資金収支報告書 PDF を網羅的にローカル（`Reports/2025/`）へ収集し、今後 `Giin` ダッシュボードへデータ反映するための基盤整備が求められた。既存の暫定取得ディレクトリ（`Reports/2025`）には過年度（令和6年分以前）報告書・概要資料・破損ファイル・命名揺れ（`2025_全国_*.pdf`）が混在しており、正確な一覧作成、既存資産の整理・再利用、およびサーバー負荷を抑えたラウンドロビン収集が必要であった。

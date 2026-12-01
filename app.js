@@ -22,6 +22,8 @@ let currentSort = {
 let availableFiscalYears = ['令和6年'];
 let currentFiscalYear = '令和6年';
 let seijishikinYears = {};
+let seijishikinDonors = [];
+let donorLookupVisibleLimit = 100;
 
 function fiscalYearShortLabel(fiscalYear, yearData = null) {
     if (yearData && yearData.short_label) {
@@ -225,6 +227,57 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('generation-house-filter').addEventListener('change', renderGenerationChart);
     document.getElementById('generation-gender-mode').addEventListener('change', renderGenerationChart);
     document.getElementById('generation-sort').addEventListener('change', renderGenerationChart);
+
+    const donorScopeTypeEl = document.getElementById('donor-scope-type');
+    if (donorScopeTypeEl) {
+        donorScopeTypeEl.addEventListener('change', () => {
+            populateDonorScopeValues();
+            renderDonorAnalytics();
+        });
+    }
+    const donorScopeValueEl = document.getElementById('donor-scope-value');
+    if (donorScopeValueEl) donorScopeValueEl.addEventListener('change', renderDonorAnalytics);
+    const donorTypeFilterEl = document.getElementById('donor-type-filter');
+    if (donorTypeFilterEl) donorTypeFilterEl.addEventListener('change', renderDonorAnalytics);
+
+    const donorSearchEl = document.getElementById('donor-search-input');
+    if (donorSearchEl) {
+        donorSearchEl.addEventListener('input', () => {
+            donorLookupVisibleLimit = 100;
+            renderDonorLookup();
+        });
+    }
+    const donorLookupTypeEl = document.getElementById('donor-lookup-type');
+    if (donorLookupTypeEl) {
+        donorLookupTypeEl.addEventListener('change', () => {
+            donorLookupVisibleLimit = 100;
+            renderDonorLookup();
+        });
+    }
+    const donorLookupSortEl = document.getElementById('donor-lookup-sort');
+    if (donorLookupSortEl) {
+        donorLookupSortEl.addEventListener('change', () => {
+            donorLookupVisibleLimit = 100;
+            renderDonorLookup();
+        });
+    }
+    const donorLoadMoreEl = document.getElementById('donor-load-more-btn');
+    if (donorLoadMoreEl) {
+        donorLoadMoreEl.addEventListener('click', () => {
+            donorLookupVisibleLimit += 100;
+            renderDonorLookup();
+        });
+    }
+    const donorTbody = document.querySelector('#donor-lookup-table tbody');
+    if (donorTbody && donorTbody.addEventListener) {
+        donorTbody.addEventListener('click', (e) => {
+            const btn = e.target && e.target.closest ? e.target.closest('.donor-member-link-btn') : null;
+            if (btn) {
+                const memberId = btn.getAttribute('data-member-id');
+                if (memberId) openMemberModal(memberId);
+            }
+        });
+    }
 });
 
 /**
@@ -332,6 +385,9 @@ async function fetchData() {
         const now = new Date();
         const refDate = new Date(now.getFullYear(), now.getMonth(), now.getDate());
         initSeijishikinYears(typeof window !== 'undefined' ? window.SEIJISHIKIN_DATA : null);
+        seijishikinDonors = (typeof window !== 'undefined' && window.SEIJISHIKIN_DONORS && Array.isArray(window.SEIJISHIKIN_DONORS.donors))
+            ? window.SEIJISHIKIN_DONORS.donors
+            : [];
 
         // 各議員レコードに対して生年月（日）から動的に年齢を計算・付与
         const enrichedMembers = (data.members || []).map(m => ({
@@ -386,6 +442,9 @@ async function fetchData() {
         });
         
         renderMembersList();
+        populateDonorScopeValues();
+        renderDonorAnalytics();
+        renderDonorLookup();
 
     } catch (e) {
         console.error("データの読み込みに失敗しました", e);
@@ -1156,6 +1215,7 @@ function openMemberModal(memberId, modalYear = null) {
                 </div>
             </dl>
             ${buildModalFinanceSection(m, modalYear)}
+            ${buildModalDonorSection(m)}
         `;
     }
 
@@ -1314,4 +1374,513 @@ function renderMembersList() {
     if (pagInfo) {
         pagInfo.textContent = `表示: ${filtered.length} 名 / 全 ${globalData.members.length} 名`;
     }
+}
+
+/**
+ * 議員ID -> 議員オブジェクト参照マップを生成
+ */
+function buildMemberLookupMap(membersList = null) {
+    const map = {};
+    const list = Array.isArray(membersList) ? membersList : (globalData.members || []);
+    list.forEach(m => {
+        if (m && m.id !== undefined && m.id !== null) {
+            map[String(m.id)] = m;
+        }
+    });
+    return map;
+}
+
+/**
+ * 政治家全体 / 政党ごと / 政治家ごと × 寄附者区分別の集計（ユニーク人数・平均・職業割合・都道府県割合）
+ */
+function computeDonorAnalytics(donors, scopeType = 'all', scopeValue = 'all', donorType = 'all', membersList = null) {
+    const memberMap = buildMemberLookupMap(membersList);
+    const list = Array.isArray(donors) ? donors : [];
+
+    let uniqueCount = 0;
+    let totalAmount = 0;
+    const memberIdSet = new Set();
+    const occMap = {};
+    const prefMap = {};
+
+    list.forEach(d => {
+        if (!d) return;
+        const dType = d.t || '個人';
+        if (donorType && donorType !== 'all' && dType !== donorType) {
+            return;
+        }
+        const gifts = Array.isArray(d.gifts) ? d.gifts : [];
+        let matchedAmt = 0;
+        gifts.forEach(g => {
+            if (!g) return;
+            const mid = String(g.mid || '');
+            const mem = memberMap[mid];
+            const partyName = (mem && mem.party) ? mem.party : (g.party || '');
+            if (scopeType === 'party' && partyName !== scopeValue) return;
+            if (scopeType === 'member' && mid !== String(scopeValue)) return;
+            const amt = Number(g.amt) || 0;
+            if (amt > 0) {
+                matchedAmt += amt;
+                if (mid) memberIdSet.add(mid);
+            }
+        });
+
+        if (matchedAmt <= 0) return;
+
+        uniqueCount += 1;
+        totalAmount += matchedAmt;
+
+        const occKey = d.o || (dType === '個人' ? 'その他・不明' : dType);
+        if (!occMap[occKey]) occMap[occKey] = { name: occKey, count: 0, amount: 0 };
+        occMap[occKey].count += 1;
+        occMap[occKey].amount += matchedAmt;
+
+        const prefKey = d.p || '不明';
+        if (!prefMap[prefKey]) prefMap[prefKey] = { name: prefKey, count: 0, amount: 0 };
+        prefMap[prefKey].count += 1;
+        prefMap[prefKey].amount += matchedAmt;
+    });
+
+    const avgAmount = uniqueCount > 0 ? Math.round(totalAmount / uniqueCount) : null;
+
+    const toSortedRatioList = (rawMap, usePrefOrder = false) => {
+        return Object.values(rawMap)
+            .sort((a, b) => {
+                if (b.count !== a.count) return b.count - a.count;
+                if (b.amount !== a.amount) return b.amount - a.amount;
+                if (usePrefOrder) {
+                    const ia = PREFECTURE_ORDER.indexOf(a.name);
+                    const ib = PREFECTURE_ORDER.indexOf(b.name);
+                    return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib);
+                }
+                return a.name.localeCompare(b.name, 'ja');
+            })
+            .map(item => ({
+                ...item,
+                ratio: uniqueCount > 0 ? Math.round((item.count / uniqueCount) * 1000) / 10 : 0
+            }));
+    };
+
+    return {
+        uniqueCount,
+        totalAmount,
+        avgAmount,
+        memberCount: memberIdSet.size,
+        occupations: toSortedRatioList(occMap, false),
+        prefectures: toSortedRatioList(prefMap, true)
+    };
+}
+
+/**
+ * 寄附者分析用の横棒グラフ描画（全項目 escapeHtml + DocumentFragment 一括挿入）
+ */
+function renderDonorRatioChart(containerId, summaryId, items, uniqueCount, emptyMessage, maxRows = 15) {
+    if (typeof document === 'undefined') return;
+    const container = document.getElementById(containerId);
+    const summaryEl = document.getElementById(summaryId);
+    if (!container) return;
+
+    if (!items || items.length === 0 || uniqueCount === 0) {
+        container.innerHTML = `<div class="modal-finance-empty">${escapeHtml(emptyMessage)}</div>`;
+        if (summaryEl) summaryEl.textContent = '';
+        return;
+    }
+
+    const displayItems = items.slice(0, maxRows);
+    const maxCount = Math.max(...displayItems.map(i => i.count), 1);
+
+    container.innerHTML = '';
+    const fragment = document.createDocumentFragment();
+    displayItems.forEach(item => {
+        const row = document.createElement('div');
+        row.className = 'bar-row';
+        const pct = item.ratio.toFixed(1);
+        const widthPct = Math.max(2, (item.count / maxCount) * 100).toFixed(1);
+        const safeName = escapeHtml(item.name);
+        row.innerHTML = `
+            <span class="bar-label" title="${safeName}">${safeName}</span>
+            <div class="bar-track">
+                <div class="bar-fill overall-bar" style="width: ${escapeHtml(widthPct)}%"></div>
+            </div>
+            <span class="bar-value">
+                <span class="bar-count">${escapeHtml(String(item.count))}者</span>
+                <span class="bar-percentage">(${escapeHtml(pct)}%)</span>
+            </span>
+        `;
+        fragment.appendChild(row);
+    });
+    if (fragment !== container) container.appendChild(fragment);
+
+    if (summaryEl) {
+        const top = displayItems[0];
+        const omitted = items.length > displayItems.length ? ` / 全${items.length}区分中上位${displayItems.length}件表示` : '';
+        summaryEl.textContent = `最多: ${top.name}（${top.count}者・${top.ratio.toFixed(1)}%）${omitted}`;
+    }
+}
+
+/**
+ * 集計単位（全体 / 政党 / 政治家）に応じた対象ドロップダウン選択肢を生成
+ */
+function populateDonorScopeValues() {
+    if (typeof document === 'undefined') return;
+    const typeEl = document.getElementById('donor-scope-type');
+    const valEl = document.getElementById('donor-scope-value');
+    if (!typeEl || !valEl) return;
+
+    const scopeType = (typeEl.value === 'party' || typeEl.value === 'member') ? typeEl.value : 'all';
+    const prevVal = valEl.value;
+    valEl.innerHTML = '';
+
+    if (scopeType === 'all') {
+        const opt = document.createElement('option');
+        opt.value = 'all';
+        opt.textContent = '全体（全政党・全議員）';
+        valEl.appendChild(opt);
+        valEl.value = 'all';
+        valEl.disabled = true;
+        return;
+    }
+
+    valEl.disabled = false;
+    if (scopeType === 'party') {
+        const partyCounts = {};
+        const memberMap = buildMemberLookupMap();
+        seijishikinDonors.forEach(d => {
+            (d.gifts || []).forEach(g => {
+                const p = (memberMap[String(g.mid)] && memberMap[String(g.mid)].party) || g.party || '';
+                if (p) partyCounts[p] = (partyCounts[p] || 0) + 1;
+            });
+        });
+        const parties = Object.keys(globalData.parties || {}).sort((a, b) => {
+            return (partyCounts[b] || 0) - (partyCounts[a] || 0) || a.localeCompare(b, 'ja');
+        });
+        parties.forEach(p => {
+            const opt = document.createElement('option');
+            opt.value = p;
+            opt.textContent = partyCounts[p] ? `${p} (寄附${partyCounts[p]}件)` : p;
+            valEl.appendChild(opt);
+        });
+        valEl.value = parties.includes(prevVal) ? prevVal : (parties[0] || '');
+        return;
+    }
+
+    const memberDonorSet = new Set();
+    seijishikinDonors.forEach(d => {
+        (d.gifts || []).forEach(g => {
+            if (g && g.mid) memberDonorSet.add(String(g.mid));
+        });
+    });
+    const sortedMembers = [...(globalData.members || [])].sort((a, b) => {
+        const ha = memberDonorSet.has(String(a.id)) ? 0 : 1;
+        const hb = memberDonorSet.has(String(b.id)) ? 0 : 1;
+        if (ha !== hb) return ha - hb;
+        return (parseInt(a.id, 10) || 0) - (parseInt(b.id, 10) || 0);
+    });
+    sortedMembers.forEach(m => {
+        const opt = document.createElement('option');
+        opt.value = String(m.id);
+        const tag = memberDonorSet.has(String(m.id)) ? '' : ' [明細なし]';
+        opt.textContent = `${m.id} ${m.name} (${m.party || '-'})${tag}`;
+        valEl.appendChild(opt);
+    });
+    const validIds = sortedMembers.map(m => String(m.id));
+    valEl.value = validIds.includes(prevVal) ? prevVal : (validIds[0] || '');
+}
+
+/**
+ * 寄附者分析セクション全体（KPI 4カード + 職業・都道府県棒グラフ）を描画
+ */
+function renderDonorAnalytics() {
+    if (typeof document === 'undefined') return;
+    const scopeTypeEl = document.getElementById('donor-scope-type');
+    const scopeValEl = document.getElementById('donor-scope-value');
+    const donorTypeEl = document.getElementById('donor-type-filter');
+    if (!scopeTypeEl || !scopeValEl || !donorTypeEl) return;
+
+    const scopeType = (scopeTypeEl.value === 'party' || scopeTypeEl.value === 'member') ? scopeTypeEl.value : 'all';
+    const scopeValue = scopeValEl.value || 'all';
+    const donorType = donorTypeEl.value || 'all';
+
+    const stats = computeDonorAnalytics(seijishikinDonors, scopeType, scopeValue, donorType);
+
+    const kpiUnique = document.getElementById('donor-kpi-unique');
+    const kpiTotal = document.getElementById('donor-kpi-total');
+    const kpiAvg = document.getElementById('donor-kpi-avg');
+    const kpiMembers = document.getElementById('donor-kpi-members');
+
+    if (kpiUnique) kpiUnique.textContent = `${stats.uniqueCount.toLocaleString('ja-JP')}者`;
+    if (kpiTotal) kpiTotal.textContent = stats.uniqueCount > 0 ? formatYen(stats.totalAmount) : '-';
+    if (kpiAvg) kpiAvg.textContent = stats.avgAmount !== null ? formatYen(stats.avgAmount) : '-';
+    if (kpiMembers) kpiMembers.textContent = `${stats.memberCount.toLocaleString('ja-JP')}名`;
+
+    renderDonorRatioChart(
+        'donor-occupation-chart',
+        'donor-occupation-summary',
+        stats.occupations,
+        stats.uniqueCount,
+        '該当条件の寄附データがありません。',
+        12
+    );
+    renderDonorRatioChart(
+        'donor-prefecture-chart',
+        'donor-prefecture-summary',
+        stats.prefectures,
+        stats.uniqueCount,
+        '該当条件の都道府県データがありません。',
+        20
+    );
+}
+
+/**
+ * 個人・団体別 寄附先逆引き検索のフィルタ・集計・ソート
+ */
+function filterDonorLookup(donors, query = '', donorType = 'all', sortBy = 'total_desc', membersList = null) {
+    const memberMap = buildMemberLookupMap(membersList);
+    const list = Array.isArray(donors) ? donors : [];
+    const q = String(query || '').normalize('NFKC').trim().toLowerCase();
+
+    const matched = [];
+    list.forEach(d => {
+        if (!d) return;
+        const dType = d.t || '個人';
+        if (donorType && donorType !== 'all' && dType !== donorType) return;
+
+        const partyMap = {};
+        const memAgg = {};
+        (d.gifts || []).forEach(g => {
+            if (!g) return;
+            const mid = String(g.mid || '');
+            const mem = memberMap[mid];
+            const memName = (mem && mem.name) ? mem.name : (mid ? `ID:${mid}` : '-');
+            const party = (mem && mem.party) ? mem.party : (g.party || '不明');
+            const amt = Number(g.amt) || 0;
+            if (amt <= 0) return;
+
+            partyMap[party] = (partyMap[party] || 0) + amt;
+            if (!memAgg[mid]) {
+                memAgg[mid] = { mid, name: memName, party, amount: 0, orgs: [] };
+            }
+            memAgg[mid].amount += amt;
+            if (g.org && !memAgg[mid].orgs.includes(g.org)) {
+                memAgg[mid].orgs.push(g.org);
+            }
+        });
+
+        const partyTotals = Object.entries(partyMap)
+            .map(([party, amount]) => ({ party, amount }))
+            .sort((a, b) => b.amount - a.amount);
+        const memberTotals = Object.values(memAgg).sort((a, b) => b.amount - a.amount);
+        if (memberTotals.length === 0) return;
+
+        if (q) {
+            const hay = [
+                d.n || '',
+                d.p || '',
+                d.o || '',
+                ...partyTotals.map(x => x.party),
+                ...memberTotals.map(x => `${x.name} ${x.orgs.join(' ')}`)
+            ].join(' ').normalize('NFKC').toLowerCase();
+            if (!hay.includes(q)) return;
+        }
+
+        matched.push({
+            donorKey: d.k || '',
+            donorType: dType,
+            donorName: d.n || '-',
+            prefecture: d.p || '不明',
+            occupation: d.o || 'その他・不明',
+            totalAmount: Number(d.total) || memberTotals.reduce((acc, m) => acc + m.amount, 0),
+            partyTotals,
+            memberTotals
+        });
+    });
+
+    matched.sort((a, b) => {
+        if (sortBy === 'members_desc') {
+            if (b.memberTotals.length !== a.memberTotals.length) {
+                return b.memberTotals.length - a.memberTotals.length;
+            }
+            return b.totalAmount - a.totalAmount;
+        }
+        if (sortBy === 'name_asc') {
+            return a.donorName.localeCompare(b.donorName, 'ja') || (b.totalAmount - a.totalAmount);
+        }
+        if (b.totalAmount !== a.totalAmount) return b.totalAmount - a.totalAmount;
+        return a.donorName.localeCompare(b.donorName, 'ja');
+    });
+
+    return matched;
+}
+
+function getDonorTypeBadgeClass(donorType) {
+    if (donorType === '個人') return 'donor-badge is-individual';
+    if (donorType === '政治団体') return 'donor-badge is-party-org';
+    return 'donor-badge is-corp';
+}
+
+/**
+ * 個人・団体別 寄附先逆引きテーブルを描画
+ */
+function renderDonorLookup() {
+    if (typeof document === 'undefined') return;
+    const tbody = document.querySelector('#donor-lookup-table tbody');
+    if (!tbody) return;
+
+    const searchEl = document.getElementById('donor-search-input');
+    const typeEl = document.getElementById('donor-lookup-type');
+    const sortEl = document.getElementById('donor-lookup-sort');
+    const infoEl = document.getElementById('donor-lookup-info');
+    const moreBtn = document.getElementById('donor-load-more-btn');
+
+    const query = searchEl ? (searchEl.value === 'all' ? '' : searchEl.value) : '';
+    const donorType = typeEl ? typeEl.value : 'all';
+    const sortBy = (sortEl && sortEl.value && sortEl.value !== 'all') ? sortEl.value : 'total_desc';
+
+    const matched = filterDonorLookup(seijishikinDonors, query, donorType, sortBy);
+    const visible = matched.slice(0, donorLookupVisibleLimit);
+
+    tbody.innerHTML = '';
+    const fragment = document.createDocumentFragment();
+
+    if (visible.length === 0) {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `<td colspan="7">${escapeHtml('該当する寄附者データがありません。')}</td>`;
+        fragment.appendChild(tr);
+    } else {
+        visible.forEach(item => {
+            const tr = document.createElement('tr');
+            const badgeCls = getDonorTypeBadgeClass(item.donorType);
+
+            const partyChips = item.partyTotals.map(pt =>
+                `<span class="donor-chip">${escapeHtml(pt.party)}: ${escapeHtml(formatYen(pt.amount))}</span>`
+            ).join('');
+
+            const memberChips = item.memberTotals.map(mt => {
+                const btnHtml = `<button type="button" class="donor-member-link-btn" data-member-id="${escapeHtml(mt.mid)}" title="議員詳細を表示">${escapeHtml(mt.name)}</button>`;
+                return `<span class="donor-chip">${btnHtml}<span>(${escapeHtml(mt.party || '-')} / ${escapeHtml(formatYen(mt.amount))})</span></span>`;
+            }).join('');
+
+            tr.innerHTML = `
+                <td>${escapeHtml(item.donorName)}</td>
+                <td><span class="${escapeHtml(badgeCls)}">${escapeHtml(item.donorType)}</span></td>
+                <td>${escapeHtml(item.prefecture)}</td>
+                <td>${escapeHtml(item.occupation)}</td>
+                <td class="num-cell">${escapeHtml(formatYen(item.totalAmount))}</td>
+                <td><div class="donor-chip-list">${partyChips}</div></td>
+                <td><div class="donor-chip-list">${memberChips}</div></td>
+            `;
+            fragment.appendChild(tr);
+        });
+    }
+
+    if (fragment !== tbody) tbody.appendChild(fragment);
+    if (infoEl) {
+        infoEl.textContent = `表示: ${visible.length} 件 / 該当 ${matched.length} 件（全 ${seijishikinDonors.length} 件）`;
+    }
+    if (moreBtn) {
+        if (matched.length > visible.length) {
+            moreBtn.hidden = false;
+            if (moreBtn.removeAttribute) moreBtn.removeAttribute('hidden');
+            moreBtn.textContent = `さらに表示（残り ${matched.length - visible.length} 件）`;
+        } else {
+            moreBtn.hidden = true;
+            if (moreBtn.setAttribute) moreBtn.setAttribute('hidden', '');
+        }
+    }
+}
+
+/**
+ * 議員詳細ポップアップモーダル内の寄附者内訳セクション生成（詳細住所は一切非表示）
+ */
+function buildModalDonorSection(member) {
+    const memberId = String((member && member.id) || '');
+    const stats = computeDonorAnalytics(seijishikinDonors, 'member', memberId, 'all');
+
+    if (stats.uniqueCount === 0) {
+        return `
+            <section class="modal-finance-section">
+                <div class="modal-finance-header">
+                    <span class="modal-finance-title">寄附者内訳（令和6年分・その7）</span>
+                    <span class="modal-finance-sub">都道府県・職業別（詳細住所非表示）</span>
+                </div>
+                <p class="modal-finance-empty">公開収支報告書の「寄附の内訳（その7）」に該当明細はありません。</p>
+            </section>
+        `;
+    }
+
+    const occTop = stats.occupations.slice(0, 5).map(o =>
+        `<li>${escapeHtml(o.name)}: ${escapeHtml(String(o.count))}者 (${escapeHtml(o.ratio.toFixed(1))}%)</li>`
+    ).join('');
+    const prefTop = stats.prefectures.slice(0, 5).map(p =>
+        `<li>${escapeHtml(p.name)}: ${escapeHtml(String(p.count))}者 (${escapeHtml(p.ratio.toFixed(1))}%)</li>`
+    ).join('');
+
+    const topDonors = [];
+    seijishikinDonors.forEach(d => {
+        let amt = 0;
+        (d.gifts || []).forEach(g => {
+            if (g && String(g.mid) === memberId) amt += Number(g.amt) || 0;
+        });
+        if (amt > 0) {
+            topDonors.push({ name: d.n || '-', type: d.t || '個人', pref: d.p || '不明', occ: d.o || '-', amt });
+        }
+    });
+    topDonors.sort((a, b) => b.amt - a.amt || a.name.localeCompare(b.name, 'ja'));
+
+    const donorRowsHtml = topDonors.slice(0, 10).map(td => `
+        <tr>
+            <td>${escapeHtml(td.name)}</td>
+            <td>${escapeHtml(td.type)}</td>
+            <td>${escapeHtml(td.pref)}</td>
+            <td>${escapeHtml(td.occ)}</td>
+            <td class="num-cell">${escapeHtml(formatYen(td.amt))}</td>
+        </tr>
+    `).join('');
+
+    return `
+        <section class="modal-finance-section">
+            <div class="modal-finance-header">
+                <span class="modal-finance-title">寄附者内訳（令和6年分・その7）</span>
+                <span class="modal-finance-sub">詳細住所非表示（都道府県・職業のみ表示）</span>
+            </div>
+            <div class="modal-donor-kpi-row">
+                <div class="modal-donor-kpi-box">
+                    <div class="k-label">寄附者数（ユニーク）</div>
+                    <div class="k-val">${escapeHtml(String(stats.uniqueCount))}者</div>
+                </div>
+                <div class="modal-donor-kpi-box">
+                    <div class="k-label">寄附明細合計</div>
+                    <div class="k-val">${escapeHtml(formatYen(stats.totalAmount))}</div>
+                </div>
+                <div class="modal-donor-kpi-box">
+                    <div class="k-label">平均寄附額</div>
+                    <div class="k-val">${escapeHtml(formatYen(stats.avgAmount))}</div>
+                </div>
+            </div>
+            <div class="modal-donor-ratios">
+                <div class="modal-donor-ratio-card">
+                    <h4>職業の割合（上位）</h4>
+                    <ul class="modal-donor-ratio-list">${occTop}</ul>
+                </div>
+                <div class="modal-donor-ratio-card">
+                    <h4>都道府県の割合（上位）</h4>
+                    <ul class="modal-donor-ratio-list">${prefTop}</ul>
+                </div>
+            </div>
+            <table class="modal-finance-table">
+                <thead>
+                    <tr>
+                        <th>寄附者名</th>
+                        <th>区分</th>
+                        <th>都道府県</th>
+                        <th>職業・種別</th>
+                        <th class="num-cell">寄附額</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    ${donorRowsHtml}
+                </tbody>
+            </table>
+        </section>
+    `;
 }

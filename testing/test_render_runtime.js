@@ -327,4 +327,65 @@ if (!getElement('sort-income').textContent.includes('R6収入額') || !tbody.chi
 }
 console.log('8. Multi-year selector, dynamic headers & modal year tab checks passed!');
 
-console.log('\nALL DROP 22, DROP 25, DROP 27 & DROP 28 UNIT CHECKS PASSED SUCCESSFULLY!');
+// 9. Donor Analytics, Reverse Lookup & Modal Donor Breakdown (Drop 30)
+vm.runInContext(`
+    seijishikinDonors = [
+        {
+            k: 'd_test_1',
+            t: '個人',
+            n: '支援花子',
+            p: '東京都',
+            o: '医師・医療',
+            total: 300000,
+            gifts: [
+                { mid: '001', party: '自民', org: '自由主義研究会', amt: 100000, cnt: 1 },
+                { mid: '002', party: '立憲', org: '立憲テスト会', amt: 200000, cnt: 1 }
+            ]
+        },
+        {
+            k: 'd_test_2',
+            t: '法人その他の団体',
+            n: '株式会社テスト',
+            p: '大阪府',
+            o: '法人・団体',
+            total: 500000,
+            gifts: [
+                { mid: '001', party: '自民', org: '自由主義研究会', amt: 500000, cnt: 1 }
+            ]
+        }
+    ];
+    populateDonorScopeValues();
+    renderDonorAnalytics();
+    renderDonorLookup();
+`, context);
+
+if (getElement('donor-kpi-unique').textContent !== '2者') {
+    throw new Error(`Expected donor-kpi-unique '2者', got '${getElement('donor-kpi-unique').textContent}'`);
+}
+if (getElement('donor-kpi-avg').textContent !== '400,000円') {
+    throw new Error(`Expected donor-kpi-avg '400,000円', got '${getElement('donor-kpi-avg').textContent}'`);
+}
+const occChartHtml = getElement('donor-occupation-chart').children.map(c => c.innerHTML).join('');
+const prefChartHtml = getElement('donor-prefecture-chart').children.map(c => c.innerHTML).join('');
+if (!occChartHtml.includes('医師・医療') || !prefChartHtml.includes('東京都')) {
+    throw new Error('Donor occupation/prefecture charts must render ratios');
+}
+
+const partyDonorStats = vm.runInContext("computeDonorAnalytics(seijishikinDonors, 'party', '自民', '個人')", context);
+if (partyDonorStats.uniqueCount !== 1 || partyDonorStats.totalAmount !== 100000 || partyDonorStats.avgAmount !== 100000) {
+    throw new Error('Party+individual donor analytics calculation mismatch');
+}
+
+const lookupFiltered = vm.runInContext("filterDonorLookup(seijishikinDonors, '支援花子', 'all', 'total_desc')", context);
+if (lookupFiltered.length !== 1 || lookupFiltered[0].partyTotals.length !== 2 || lookupFiltered[0].memberTotals.length !== 2) {
+    throw new Error('Donor reverse lookup filtering/aggregation failed');
+}
+
+vm.runInContext("openMemberModal('001', '令和6年')", context);
+const modalDonorHtml = getElement('modal-member-body').innerHTML;
+if (!modalDonorHtml.includes('寄附者内訳') || !modalDonorHtml.includes('支援花子') || !modalDonorHtml.includes('詳細住所非表示')) {
+    throw new Error('Modal must render donor breakdown without detailed addresses');
+}
+console.log('9. Donor analytics, reverse lookup & modal donor checks passed!');
+
+console.log('\nALL DROP 22, DROP 25, DROP 27, DROP 28 & DROP 30 UNIT CHECKS PASSED SUCCESSFULLY!');

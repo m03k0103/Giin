@@ -300,6 +300,128 @@
                 </table>
             </div>
         </section>
+
+        <!-- 政治資金 寄附者分析セクション -->
+        <section id="donor-analytics-section" class="section">
+            <h2>政治資金 寄附者分析</h2>
+            <div class="controls">
+                <div class="filter-group">
+                    <label for="donor-scope-type">集計単位:</label>
+                    <select id="donor-scope-type">
+                        <option value="all" selected>政治家全体</option>
+                        <option value="party">政党（会派）ごと</option>
+                        <option value="member">政治家ごと</option>
+                    </select>
+                </div>
+
+                <div class="filter-group" id="donor-scope-value-group">
+                    <label for="donor-scope-value">対象:</label>
+                    <select id="donor-scope-value" disabled>
+                        <option value="all">全体（全政党・全議員）</option>
+                    </select>
+                </div>
+
+                <div class="filter-group">
+                    <label for="donor-type-filter">寄附者区分:</label>
+                    <select id="donor-type-filter">
+                        <option value="all" selected>すべて</option>
+                        <option value="個人">個人</option>
+                        <option value="法人その他の団体">法人その他の団体</option>
+                        <option value="政治団体">政治団体</option>
+                    </select>
+                </div>
+            </div>
+
+            <p id="donor-analytics-note" class="source-note">※ 総務大臣届出「令和6年分 政治資金収支報告書（その7 寄附の内訳）」より集計（同一氏名・詳細住所の重複は名寄せしてユニーク人数を算出）。個人情報保護のため、詳細住所は非公開用DBのみに保持し、公開データ・Web上では都道府県と職業のみを表示しています。</p>
+
+            <div class="donor-kpi-grid">
+                <div class="card">
+                    <div class="stat-label">寄附者数（ユニーク）</div>
+                    <div class="donor-kpi-value" id="donor-kpi-unique">-</div>
+                </div>
+                <div class="card">
+                    <div class="stat-label">寄附総額</div>
+                    <div class="donor-kpi-value" id="donor-kpi-total">-</div>
+                </div>
+                <div class="card">
+                    <div class="stat-label">平均寄附額（1者あたり）</div>
+                    <div class="donor-kpi-value" id="donor-kpi-avg">-</div>
+                </div>
+                <div class="card">
+                    <div class="stat-label">対象議員数</div>
+                    <div class="donor-kpi-value" id="donor-kpi-members">-</div>
+                </div>
+            </div>
+
+            <div class="donor-charts-grid">
+                <div class="chart-card donor-chart-card">
+                    <h3 class="donor-chart-title">職業の割合</h3>
+                    <div id="donor-occupation-chart" class="bar-chart-container donor-bar-chart"></div>
+                    <div id="donor-occupation-summary" class="chart-summary"></div>
+                </div>
+                <div class="chart-card donor-chart-card">
+                    <h3 class="donor-chart-title">都道府県の割合</h3>
+                    <div id="donor-prefecture-chart" class="bar-chart-container donor-bar-chart"></div>
+                    <div id="donor-prefecture-summary" class="chart-summary"></div>
+                </div>
+            </div>
+        </section>
+
+        <!-- 寄附者別（個人・団体）寄附先逆引きセクション -->
+        <section id="donor-lookup-section" class="section">
+            <h2>寄附者（個人・団体）別 寄附先参照</h2>
+            <div class="controls">
+                <div class="filter-group donor-search-group">
+                    <label for="donor-search-input">検索:</label>
+                    <input type="text" id="donor-search-input" placeholder="寄附者名・都道府県・職業・政党・議員名で検索">
+                </div>
+
+                <div class="filter-group">
+                    <label for="donor-lookup-type">区分:</label>
+                    <select id="donor-lookup-type">
+                        <option value="all" selected>すべて</option>
+                        <option value="個人">個人</option>
+                        <option value="法人その他の団体">法人その他の団体</option>
+                        <option value="政治団体">政治団体</option>
+                    </select>
+                </div>
+
+                <div class="filter-group">
+                    <label for="donor-lookup-sort">並び順:</label>
+                    <select id="donor-lookup-sort">
+                        <option value="total_desc" selected>寄附総額が高い順</option>
+                        <option value="members_desc">寄附先議員数が多い順</option>
+                        <option value="name_asc">氏名・名称順</option>
+                    </select>
+                </div>
+            </div>
+
+            <div id="donor-lookup-status-bar" class="status-bar">
+                <span id="donor-lookup-info" class="pagination-info">表示: - 件 / 全 - 件</span>
+            </div>
+
+            <div class="table-container">
+                <table id="donor-lookup-table">
+                    <thead>
+                        <tr>
+                            <th>寄附者名（個人・団体）</th>
+                            <th>区分</th>
+                            <th>都道府県</th>
+                            <th>職業・種別</th>
+                            <th>寄附総額</th>
+                            <th>政党別寄附額</th>
+                            <th>政治家別寄附先</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <!-- JavaScriptで挿入 -->
+                    </tbody>
+                </table>
+            </div>
+            <div class="donor-load-more-wrap">
+                <button type="button" id="donor-load-more-btn" class="donor-load-more-btn" hidden>さらに100件表示</button>
+            </div>
+        </section>
     </main>
 
     <!-- 議員詳細ポップアップモーダル -->
@@ -319,6 +441,7 @@
 
     <script src="data.js"></script>
     <script src="seijishikin_summary.js"></script>
+    <script src="seijishikin_donors.js"></script>
     <script src="app.js"></script>
 </body>
 </html>

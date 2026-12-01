@@ -1,22 +1,25 @@
 # -*- coding: utf-8 -*-
 """
-political_funds_db.py - 政治資金収支報告書（国会議員紐づけ・収支管理）SQLite DB 構築・同期モジュール
+political_funds_db.py - 二層（非公開・公開）政治資金収支報告書 SQLite DB 構築・同期モジュール
 
-political_funds_colab_pipeline.py の正規化スキーマをベースに、
-Giin の国会議員マスター (data.js / 712名) および既存の総務省収支データ (seijishikin_member_map.json)、
-全国都道府県ソース一覧 (R7_Pages.csv / 2025_download_list.csv) を統合管理する SQLite データベースを構築・更新する。
+個人情報保護のため、詳細住所を保持する「非公開用 DB」と、詳細住所カラムを物理除外して
+都道府県・職業のみを保持する「公開用 DB」および Web 配信用 JS (`seijishikin_donors.js`) を分離管理する。
 """
 
 import argparse
 import csv
+import hashlib
 import json
 import os
 import re
 import sqlite3
 import sys
+import time
+import unicodedata
 from typing import Any, Dict, List, Optional, Tuple
 
 from build_r7_download_list import strip_pdf_noise
+from parsers import CITY_TO_PREF, FOREIGN_COUNTRIES, PREFECTURES as PARSER_PREFECTURES
 
 # Windows環境におけるコンソール文字化け（CP932 / UTF-8）対策
 if sys.platform == 'win32':
@@ -32,7 +35,11 @@ if sys.platform == 'win32':
             pass
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-DEFAULT_DB_PATH = os.path.join(BASE_DIR, 'data', 'political_funds.db')
+DEFAULT_PRIVATE_DB_PATH = os.path.join(BASE_DIR, 'data', 'private', 'political_funds_private.db')
+DEFAULT_PUBLIC_DB_PATH = os.path.join(BASE_DIR, 'data', 'political_funds_public.db')
+DEFAULT_DB_PATH = DEFAULT_PRIVATE_DB_PATH
+DEFAULT_DONORS_JS_PATH = os.path.join(BASE_DIR, 'seijishikin_donors.js')
+
 DEFAULT_DATA_JS = os.path.join(BASE_DIR, 'data.js')
 DEFAULT_MAP_JSON = os.path.join(BASE_DIR, 'seijishikin_member_map.json')
 DEFAULT_PAGES_CSV = os.path.join(BASE_DIR, 'R7_Pages.csv')
@@ -91,7 +98,120 @@ PREFECTURES: List[Tuple[str, str, str]] = [
 
 PREF_NAME_TO_CODE: Dict[str, str] = {name: code for code, name, _ in PREFECTURES}
 
-DDL_SCRIPT = '''
+_TOKYO_WARDS = (
+    '千代田区', '中央区', '港区', '新宿区', '文京区', '台東区', '墨田区', '江東区',
+    '品川区', '目黒区', '大田区', '世田谷区', '渋谷区', '中野区', '杉並区', '豊島区',
+    '北区', '荒川区', '板橋区', '練馬区', '足立区', '葛飾区', '江戸川区',
+)
+
+_SHORT_PREF_PREFIX = [
+    ('北海道', '北海道'), ('東京都', '東京都'), ('大阪府', '大阪府'), ('京都府', '京都府'),
+    ('東京', '東京都'), ('大阪', '大阪府'), ('京都', '京都府'),
+] + [(p[:-1], p) for p in PARSER_PREFECTURES if p.endswith('県')]
+
+OCCUPATION_CATEGORIES = (
+    '会社役員',
+    '会社員',
+    '医師・医療',
+    '弁護士・士業',
+    '自営業・個人事業',
+    '団体役員・職員',
+    '農林水産業',
+    '公務員・議員',
+    '無職',
+    'その他・不明',
+    '法人・団体',
+    '政治団体',
+)
+
+
+def normalize_prefecture_from_address(address: str) -> str:
+    """住所文字列から都道府県名（47都道府県・日本国外・不明）を抽出・正規化する。"""
+    s = re.sub(r'\s+', '', unicodedata.normalize('NFKC', address or ''))
+    if not s or s in ('-', '―', '不明', 'なし'):
+        return '不明'
+    for pref in PARSER_PREFECTURES:
+        if pref in s:
+            return pref
+    for ward in _TOKYO_WARDS:
+        if s.startswith(ward):
+            return '東京都'
+    for city, pref in CITY_TO_PREF.items():
+        if city in s:
+            return pref
+    for short, full in _SHORT_PREF_PREFIX:
+        if s.startswith(short):
+            return full
+    for fc in FOREIGN_COUNTRIES:
+        if fc in s:
+            return '日本国外'
+    if re.search(r'[A-Za-z]{4,}', s):
+        return '日本国外'
+    return '不明'
+
+
+def normalize_occupation(occ_raw: str, donor_type: str = '個人') -> str:
+    """職業文字列を代表カテゴリへ正規化する。法人・政治団体は団体種別を返す。"""
+    dt = (donor_type or '').strip()
+    if dt == '政治団体':
+        return '政治団体'
+    if '法人' in dt:
+        return '法人・団体'
+
+    s = re.sub(r'\s+', '', unicodedata.normalize('NFKC', occ_raw or ''))
+    if not s or s in ('-', '―', '不明', 'なし', '未記載'):
+        return 'その他・不明'
+    if re.search(r'無職|主婦|主夫|年金|退職|無$', s):
+        return '無職'
+    if re.search(r'(?:医師|歯科医|医|看護|薬剤|獣医|病院|クリニック|医療法人)', s):
+        return '医師・医療'
+    if re.search(r'(?:弁護士|税理士|公認会計士|司法書士|行政書士|社会保険労務士|弁理士|不動産鑑定士|士業)', s):
+        return '弁護士・士業'
+    if re.search(r'(?:団体役員|団体職員|組合|労組|協会|NPO|法人役員|学校|宗教|福祉|商工会|医師会|漁協|農協|JA|生協)', s):
+        return '団体役員・職員'
+    if re.search(r'(?:会社役員|役員|代表取締役|取締役|監査役|執行役|社長|会長|専務|常務|企業経営|経営者|実業家|代表者)', s):
+        return '会社役員'
+    if re.search(r'(?:会社員|社員|従業員|サラリーマン|勤務|銀行員|事務員|エンジニア|研究員|記者|パート|アルバイト)', s):
+        return '会社員'
+    if re.search(r'(?:公務員|議員|大臣|知事|市長|区長|町長|村長|教諭|教員|教授|講師|教職|自衛官|警察官)', s):
+        return '公務員・議員'
+    if re.search(r'(?:農業|林業|漁業|水産業|酪農|畜産|農家|漁師|農林)', s):
+        return '農林水産業'
+    if re.search(r'(?:自営業|自営|個人事業|商店|飲食|小売|建設|不動産業|商業|工業|作家|デザイナー|芸術|住職|僧侶|牧師|神職|投資)', s):
+        return '自営業・個人事業'
+    return 'その他・不明'
+
+
+def _clean_key_token(text: str) -> str:
+    s = unicodedata.normalize('NFKC', text or '')
+    s = re.sub(r'[\s　・･,，.。\-ー―‐()（）\[\]]+', '', s)
+    return s.lower()
+
+
+def make_donor_key(
+    donor_type: str,
+    donor_name: str,
+    full_address: str = '',
+    prefecture: str = '',
+) -> str:
+    """名寄せ用の一意匿名キー (`d_<sha256[:16]>`) を生成する。詳細住所がある場合は同姓同名×別住所を厳密分離する。"""
+    t_norm = _clean_key_token(donor_type or '個人')
+    n_norm = _clean_key_token(donor_name)
+    a_norm = _clean_key_token(full_address)
+    if not a_norm:
+        a_norm = _clean_key_token(prefecture or '不明')
+    basis = f'{t_norm}|{n_norm}|{a_norm}'
+    digest = hashlib.sha256(basis.encode('utf-8')).hexdigest()[:16]
+    return f'd_{digest}'
+
+
+def build_ddl_script(include_private_columns: bool = True) -> str:
+    """非公開用（詳細住所あり）または公開用（詳細住所カラム物理除外）の SQLite DDL を生成する。"""
+    donor_addr_col = "    full_address TEXT DEFAULT '',\n" if include_private_columns else ''
+    income_addr_col = "    payer_address TEXT DEFAULT '',\n" if include_private_columns else ''
+    expense_addr_col = "    payee_address TEXT DEFAULT '',\n" if include_private_columns else ''
+
+    return f'''
 PRAGMA foreign_keys = ON;
 
 -- 1. 都道府県・届出先マスタ（00=総務省, 01..47=都道府県）
@@ -101,7 +221,7 @@ CREATE TABLE IF NOT EXISTS prefectures (
     region TEXT NOT NULL
 );
 
--- 2. 公開URLマスタ（R7_Pages.csv / colab_master同期用）
+-- 2. 公開URLマスタ
 CREATE TABLE IF NOT EXISTS source_urls (
     source_url_id INTEGER PRIMARY KEY AUTOINCREMENT,
     pref_code TEXT NOT NULL,
@@ -124,10 +244,10 @@ CREATE TABLE IF NOT EXISTS politicians (
     diet_member_id TEXT UNIQUE,
     name TEXT NOT NULL,
     furigana TEXT,
-    office_type TEXT,          -- 衆議院議員 / 参議院議員 等
-    house TEXT,                -- 衆議院 / 参議院
-    constituency TEXT,         -- 選挙区
-    party TEXT,                -- 会派・所属政党
+    office_type TEXT,
+    house TEXT,
+    constituency TEXT,
+    party TEXT,
     pref_code TEXT,
     elections INTEGER,
     gender TEXT,
@@ -136,22 +256,22 @@ CREATE TABLE IF NOT EXISTS politicians (
     FOREIGN KEY (pref_code) REFERENCES prefectures(pref_code)
 );
 
--- 4. 政治団体マスタ（国会議員関係政治団体・政党支部・資金管理団体・その他）
+-- 4. 政治団体マスタ
 CREATE TABLE IF NOT EXISTS organizations (
     org_id INTEGER PRIMARY KEY AUTOINCREMENT,
     org_name TEXT NOT NULL,
-    org_category TEXT,         -- 政党の支部 / 国会議員関係政治団体 / 資金管理団体 / その他
-    law_clause TEXT,           -- 1号 / 2号 / 1・2号 等
+    org_category TEXT,
+    law_clause TEXT,
     representative_name TEXT,
     treasurer_name TEXT,
     pref_code TEXT NOT NULL DEFAULT '00',
-    politician_id INTEGER,     -- 主たる関連議員（後方互換・代表紐づけ）
+    politician_id INTEGER,
     UNIQUE (org_name, pref_code),
     FOREIGN KEY (pref_code) REFERENCES prefectures(pref_code),
     FOREIGN KEY (politician_id) REFERENCES politicians(politician_id) ON DELETE SET NULL
 );
 
--- 5. 政治団体 × 国会議員 多対多紐づけテーブル（1団体に複数議員・1議員に複数団体対応）
+-- 5. 政治団体 × 国会議員 多対多紐づけテーブル
 CREATE TABLE IF NOT EXISTS organization_politician_links (
     link_id INTEGER PRIMARY KEY AUTOINCREMENT,
     org_id INTEGER NOT NULL,
@@ -171,15 +291,15 @@ CREATE TABLE IF NOT EXISTS organization_politician_links (
 CREATE TABLE IF NOT EXISTS reports (
     report_id INTEGER PRIMARY KEY AUTOINCREMENT,
     org_id INTEGER NOT NULL,
-    fiscal_year TEXT NOT NULL, -- 例: R6, R7
+    fiscal_year TEXT NOT NULL,
     carry_over_prev INTEGER DEFAULT 0,
-    income_current_year INTEGER DEFAULT 0, -- 本年の収入額
-    total_income INTEGER DEFAULT 0,        -- 収入総額（前年繰越 + 本年の収入額）
-    total_expense INTEGER DEFAULT 0,       -- 支出総額
-    carry_over_next INTEGER DEFAULT 0,     -- 翌年への繰越額
+    income_current_year INTEGER DEFAULT 0,
+    total_income INTEGER DEFAULT 0,
+    total_expense INTEGER DEFAULT 0,
+    carry_over_next INTEGER DEFAULT 0,
     pdf_url TEXT NOT NULL,
     local_pdf_path TEXT,
-    parse_status TEXT NOT NULL DEFAULT 'pending', -- pending / parsed / error
+    parse_status TEXT NOT NULL DEFAULT 'pending',
     verified_status TEXT,
     page_used INTEGER,
     parsed_at TEXT,
@@ -187,30 +307,46 @@ CREATE TABLE IF NOT EXISTS reports (
     FOREIGN KEY (org_id) REFERENCES organizations(org_id) ON DELETE CASCADE
 );
 
--- 7. 収入・寄附明細
+-- 7. 名寄せ済み寄附者マスタ（公開用DBでは詳細住所カラムを物理除外）
+CREATE TABLE IF NOT EXISTS donors (
+    donor_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    donor_key TEXT NOT NULL UNIQUE,
+    donor_type TEXT NOT NULL,
+    donor_name TEXT NOT NULL,
+{donor_addr_col}    prefecture TEXT NOT NULL DEFAULT '不明',
+    occupation_raw TEXT DEFAULT '',
+    occupation_category TEXT NOT NULL DEFAULT 'その他・不明',
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+-- 8. 収入・寄附明細（公開用DBでは詳細住所カラムを物理除外）
 CREATE TABLE IF NOT EXISTS income_details (
     income_id INTEGER PRIMARY KEY AUTOINCREMENT,
     report_id INTEGER NOT NULL,
-    category TEXT NOT NULL,    -- 個人寄附 / 法人等寄附 / 政治団体寄附 / パーティー収入 / 党費・会費 等
-    payer_name TEXT NOT NULL,  -- 寄附者・支払者名
-    payer_address TEXT,
-    payer_occupation TEXT,
+    donor_id INTEGER,
+    donor_type TEXT NOT NULL DEFAULT '個人',
+    category TEXT NOT NULL,
+    payer_name TEXT NOT NULL,
+{income_addr_col}    payer_prefecture TEXT NOT NULL DEFAULT '不明',
+    payer_occupation TEXT DEFAULT '',
+    occupation_category TEXT NOT NULL DEFAULT 'その他・不明',
     amount INTEGER NOT NULL,
-    transaction_date TEXT,
-    FOREIGN KEY (report_id) REFERENCES reports(report_id) ON DELETE CASCADE
+    transaction_date TEXT DEFAULT '',
+    FOREIGN KEY (report_id) REFERENCES reports(report_id) ON DELETE CASCADE,
+    FOREIGN KEY (donor_id) REFERENCES donors(donor_id) ON DELETE SET NULL
 );
 
--- 8. 支出明細
+-- 9. 支出明細（公開用DBでは詳細住所カラムを物理除外）
 CREATE TABLE IF NOT EXISTS expense_details (
     expense_id INTEGER PRIMARY KEY AUTOINCREMENT,
     report_id INTEGER NOT NULL,
-    category TEXT NOT NULL,    -- 経常経費 / 政治活動費 等
-    sub_category TEXT,
-    purpose TEXT,              -- 支出の目的
-    payee_name TEXT NOT NULL,  -- 支出を受けた者（相手方）
-    payee_address TEXT,
+    category TEXT NOT NULL,
+    sub_category TEXT DEFAULT '',
+    purpose TEXT DEFAULT '',
+    payee_name TEXT NOT NULL,
+{expense_addr_col}    payee_prefecture TEXT NOT NULL DEFAULT '不明',
     amount INTEGER NOT NULL,
-    transaction_date TEXT,
+    transaction_date TEXT DEFAULT '',
     FOREIGN KEY (report_id) REFERENCES reports(report_id) ON DELETE CASCADE
 );
 
@@ -220,7 +356,12 @@ CREATE INDEX IF NOT EXISTS idx_organizations_politician_id ON organizations(poli
 CREATE INDEX IF NOT EXISTS idx_org_pol_links_pol_year ON organization_politician_links(politician_id, fiscal_year);
 CREATE INDEX IF NOT EXISTS idx_reports_year ON reports(fiscal_year);
 CREATE INDEX IF NOT EXISTS idx_reports_parse_status ON reports(parse_status);
+CREATE INDEX IF NOT EXISTS idx_donors_type ON donors(donor_type);
+CREATE INDEX IF NOT EXISTS idx_donors_name ON donors(donor_name);
+CREATE INDEX IF NOT EXISTS idx_donors_pref ON donors(prefecture);
+CREATE INDEX IF NOT EXISTS idx_donors_occ ON donors(occupation_category);
 CREATE INDEX IF NOT EXISTS idx_income_report_id ON income_details(report_id);
+CREATE INDEX IF NOT EXISTS idx_income_donor_id ON income_details(donor_id);
 CREATE INDEX IF NOT EXISTS idx_income_payer ON income_details(payer_name);
 CREATE INDEX IF NOT EXISTS idx_expense_report_id ON expense_details(report_id);
 CREATE INDEX IF NOT EXISTS idx_expense_payee ON expense_details(payee_name);
@@ -277,7 +418,60 @@ LEFT JOIN reports r ON o.org_id = r.org_id
 LEFT JOIN organization_politician_links l
     ON o.org_id = l.org_id AND (r.report_id IS NULL OR l.fiscal_year = r.fiscal_year OR l.fiscal_year = '')
 LEFT JOIN politicians p ON COALESCE(l.politician_id, o.politician_id) = p.politician_id;
+
+-- 寄附者 × 政治家 × 政党 × 年度 集計ビュー（公開可能項目のみ）
+CREATE VIEW IF NOT EXISTS v_donor_politician_totals AS
+SELECT
+    d.donor_id,
+    d.donor_key,
+    d.donor_type,
+    d.donor_name,
+    d.prefecture,
+    d.occupation_category,
+    r.fiscal_year,
+    p.politician_id,
+    p.diet_member_id,
+    p.name AS politician_name,
+    p.party,
+    o.org_id,
+    o.org_name,
+    SUM(i.amount) AS total_amount,
+    COUNT(*) AS gift_count
+FROM income_details i
+JOIN donors d ON i.donor_id = d.donor_id
+JOIN reports r ON i.report_id = r.report_id
+JOIN organizations o ON r.org_id = o.org_id
+LEFT JOIN politicians p ON p.politician_id = COALESCE(
+    (SELECT l2.politician_id
+     FROM organization_politician_links l2
+     WHERE l2.org_id = o.org_id AND (l2.fiscal_year = r.fiscal_year OR l2.fiscal_year = '')
+     ORDER BY l2.is_primary DESC, l2.link_id ASC
+     LIMIT 1),
+    o.politician_id
+)
+GROUP BY
+    d.donor_id, d.donor_key, d.donor_type, d.donor_name, d.prefecture, d.occupation_category,
+    r.fiscal_year, p.politician_id, p.diet_member_id, p.name, p.party, o.org_id, o.org_name;
+
+-- 政治家 × 年度 × 寄附者区分別 統計ビュー
+CREATE VIEW IF NOT EXISTS v_politician_donor_stats AS
+SELECT
+    politician_id,
+    diet_member_id,
+    politician_name,
+    party,
+    fiscal_year,
+    donor_type,
+    COUNT(DISTINCT donor_id) AS unique_donors,
+    SUM(total_amount) AS total_amount,
+    ROUND(CAST(SUM(total_amount) AS REAL) / NULLIF(COUNT(DISTINCT donor_id), 0), 1) AS avg_amount_per_donor
+FROM v_donor_politician_totals
+WHERE politician_id IS NOT NULL
+GROUP BY politician_id, diet_member_id, politician_name, party, fiscal_year, donor_type;
 '''
+
+
+DDL_SCRIPT = build_ddl_script(include_private_columns=True)
 
 
 def _normalize_fiscal_year(label: Optional[str], default: str = 'R7') -> str:
@@ -311,7 +505,17 @@ def _resolve_pref_code(name: Optional[str], default: Optional[str] = None) -> Op
     return default
 
 
-def init_db(db_path: str = DEFAULT_DB_PATH) -> sqlite3.Connection:
+def _safe_replace(tmp_path: str, dst_path: str):
+    for attempt in range(5):
+        try:
+            os.replace(tmp_path, dst_path)
+            return
+        except (PermissionError, OSError):
+            time.sleep(0.1 * (attempt + 1))
+    os.replace(tmp_path, dst_path)
+
+
+def init_db(db_path: str = DEFAULT_PRIVATE_DB_PATH, is_private: bool = True) -> sqlite3.Connection:
     """SQLite DB ファイルを初期化（DDL 適用・外部キー有効化）して接続を返す。"""
     parent = os.path.dirname(os.path.abspath(db_path))
     if parent:
@@ -319,7 +523,7 @@ def init_db(db_path: str = DEFAULT_DB_PATH) -> sqlite3.Connection:
     conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
     conn.execute('PRAGMA foreign_keys = ON;')
-    conn.executescript(DDL_SCRIPT)
+    conn.executescript(build_ddl_script(include_private_columns=is_private))
     return conn
 
 
@@ -598,7 +802,6 @@ def import_seijishikin_member_map(
 
 
 def _clean_org_name_from_list_row(row: Dict[str, str]) -> str:
-    """2025_download_list.csv の行から団体名を抽出・正規化する。"""
     raw = strip_pdf_noise((row.get('政治団体名/リンク名') or '').strip())
     if raw:
         return raw
@@ -655,6 +858,99 @@ def import_r7_download_list(
     return {'organizations_processed': orgs_processed, 'reports_processed': reports_processed}
 
 
+def _has_column(conn: sqlite3.Connection, table_name: str, col_name: str) -> bool:
+    cols = [r[1] for r in conn.execute(f"PRAGMA table_info({table_name})")]
+    return col_name in cols
+
+
+def upsert_donor_and_income_details(
+    conn: sqlite3.Connection,
+    report_id: int,
+    items: List[Dict[str, Any]],
+) -> int:
+    """
+    非公開 DB（または公開 DB）に対し、寄附者マスタの名寄せ登録と income_details の置換登録を行う。
+    詳細住所がある場合は non-public テーブルの full_address / payer_address へ格納し、
+    都道府県・職業カテゴリを正規化して保存する。
+    """
+    has_donor_full_addr = _has_column(conn, 'donors', 'full_address')
+    has_inc_payer_addr = _has_column(conn, 'income_details', 'payer_address')
+
+    conn.execute('DELETE FROM income_details WHERE report_id = ?', (report_id,))
+
+    inserted = 0
+    for d in items:
+        donor_type = str(d.get('donor_type') or d.get('category') or '個人').strip()
+        if donor_type not in ('個人', '法人その他の団体', '政治団体'):
+            if '政治団体' in donor_type:
+                donor_type = '政治団体'
+            elif '法人' in donor_type or '団体' in donor_type:
+                donor_type = '法人その他の団体'
+            else:
+                donor_type = '個人'
+
+        donor_name = re.sub(r'\s+', ' ', str(d.get('payer_name') or d.get('donor_name') or '不明').strip())
+        if not donor_name:
+            continue
+        amount = int(d.get('amount') or 0)
+        if amount <= 0:
+            continue
+
+        raw_addr = str(d.get('payer_address') or d.get('full_address') or '').strip()
+        pref = str(d.get('prefecture') or '').strip() or normalize_prefecture_from_address(raw_addr)
+        occ_raw = str(d.get('payer_occupation') or d.get('occupation_raw') or '').strip()
+        occ_cat = str(d.get('occupation_category') or '').strip() or normalize_occupation(occ_raw, donor_type)
+        dkey = make_donor_key(donor_type, donor_name, full_address=raw_addr, prefecture=pref)
+
+        if has_donor_full_addr:
+            conn.execute(
+                '''INSERT INTO donors
+                       (donor_key, donor_type, donor_name, full_address, prefecture, occupation_raw, occupation_category)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(donor_key) DO UPDATE SET
+                       prefecture = CASE WHEN donors.prefecture = '不明' THEN excluded.prefecture ELSE donors.prefecture END,
+                       occupation_raw = CASE WHEN donors.occupation_raw = '' THEN excluded.occupation_raw ELSE donors.occupation_raw END,
+                       occupation_category = CASE WHEN donors.occupation_category = 'その他・不明' THEN excluded.occupation_category ELSE donors.occupation_category END''',
+                (dkey, donor_type, donor_name, raw_addr, pref, occ_raw, occ_cat),
+            )
+        else:
+            conn.execute(
+                '''INSERT INTO donors
+                       (donor_key, donor_type, donor_name, prefecture, occupation_raw, occupation_category)
+                   VALUES (?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(donor_key) DO UPDATE SET
+                       prefecture = CASE WHEN donors.prefecture = '不明' THEN excluded.prefecture ELSE donors.prefecture END,
+                       occupation_raw = CASE WHEN donors.occupation_raw = '' THEN excluded.occupation_raw ELSE donors.occupation_raw END,
+                       occupation_category = CASE WHEN donors.occupation_category = 'その他・不明' THEN excluded.occupation_category ELSE donors.occupation_category END''',
+                (dkey, donor_type, donor_name, pref, occ_raw, occ_cat),
+            )
+
+        donor_id = int(conn.execute('SELECT donor_id FROM donors WHERE donor_key = ?', (dkey,)).fetchone()[0])
+
+        category = str(d.get('category') or donor_type)
+        tx_date = str(d.get('transaction_date') or '').strip()
+
+        if has_inc_payer_addr:
+            conn.execute(
+                '''INSERT INTO income_details
+                       (report_id, donor_id, donor_type, category, payer_name, payer_address,
+                        payer_prefecture, payer_occupation, occupation_category, amount, transaction_date)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+                (report_id, donor_id, donor_type, category, donor_name, raw_addr, pref, occ_raw, occ_cat, amount, tx_date),
+            )
+        else:
+            conn.execute(
+                '''INSERT INTO income_details
+                       (report_id, donor_id, donor_type, category, payer_name,
+                        payer_prefecture, payer_occupation, occupation_category, amount, transaction_date)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+                (report_id, donor_id, donor_type, category, donor_name, pref, occ_raw, occ_cat, amount, tx_date),
+            )
+        inserted += 1
+
+    return inserted
+
+
 def save_parsed_report(
     conn: sqlite3.Connection,
     pref_code: str,
@@ -666,7 +962,6 @@ def save_parsed_report(
 ) -> int:
     """
     構造化された収支報告書データ（サマリー + 収入/支出明細）を SQLite へ冪等登録し、report_id を返す。
-    political_funds_colab_pipeline.py の save_parsed_report_to_sqlite と互換のインターフェースを提供する。
     """
     org_name = (data.get('org_name') or '').strip()
     if not org_name:
@@ -674,6 +969,7 @@ def save_parsed_report(
 
     norm_fy = _normalize_fiscal_year(fiscal_year, default=fiscal_year)
     norm_pref = _resolve_pref_code(pref_code, default=pref_code) or '00'
+    has_exp_addr = _has_column(conn, 'expense_details', 'payee_address')
 
     with conn:
         pol_id: Optional[int] = None
@@ -701,7 +997,7 @@ def save_parsed_report(
                         (pol_name, data.get('office_type') or '', norm_pref),
                     )
                     row2 = conn.execute(
-                        'SELECT politician_id FROM politicians WHERE name = ? AND COALESCE(office_type, \'\') = ?',
+                        "SELECT politician_id FROM politicians WHERE name = ? AND COALESCE(office_type, '') = ?",
                         (pol_name, data.get('office_type') or ''),
                     ).fetchone()
                     if row2:
@@ -776,52 +1072,184 @@ def save_parsed_report(
             ).fetchone()[0]
         )
 
-        # 収入・支出明細を置換登録
-        conn.execute('DELETE FROM income_details WHERE report_id = ?', (report_id,))
+        upsert_donor_and_income_details(conn, report_id, data.get('income_details') or [])
+
         conn.execute('DELETE FROM expense_details WHERE report_id = ?', (report_id,))
-
-        income_rows = [
-            (
-                report_id,
-                str(d.get('category') or 'その他収入'),
-                str(d.get('payer_name') or '不明'),
-                d.get('payer_address') or '',
-                d.get('payer_occupation') or '',
-                int(d.get('amount') or 0),
-                d.get('transaction_date') or '',
-            )
-            for d in (data.get('income_details') or [])
-        ]
-        if income_rows:
-            conn.executemany(
-                '''INSERT INTO income_details
-                       (report_id, category, payer_name, payer_address, payer_occupation, amount, transaction_date)
-                   VALUES (?, ?, ?, ?, ?, ?, ?)''',
-                income_rows,
-            )
-
-        expense_rows = [
-            (
-                report_id,
-                str(d.get('category') or 'その他支出'),
-                d.get('sub_category') or '',
-                d.get('purpose') or '',
-                str(d.get('payee_name') or '不明'),
-                d.get('payee_address') or '',
-                int(d.get('amount') or 0),
-                d.get('transaction_date') or '',
-            )
-            for d in (data.get('expense_details') or [])
-        ]
-        if expense_rows:
-            conn.executemany(
-                '''INSERT INTO expense_details
-                       (report_id, category, sub_category, purpose, payee_name, payee_address, amount, transaction_date)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)''',
-                expense_rows,
-            )
+        exp_items = data.get('expense_details') or []
+        if has_exp_addr:
+            expense_rows = [
+                (
+                    report_id,
+                    str(d.get('category') or 'その他支出'),
+                    d.get('sub_category') or '',
+                    d.get('purpose') or '',
+                    str(d.get('payee_name') or '不明'),
+                    d.get('payee_address') or '',
+                    d.get('payee_prefecture') or normalize_prefecture_from_address(d.get('payee_address') or ''),
+                    int(d.get('amount') or 0),
+                    d.get('transaction_date') or '',
+                )
+                for d in exp_items
+            ]
+            if expense_rows:
+                conn.executemany(
+                    '''INSERT INTO expense_details
+                           (report_id, category, sub_category, purpose, payee_name, payee_address, payee_prefecture, amount, transaction_date)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+                    expense_rows,
+                )
+        else:
+            expense_rows = [
+                (
+                    report_id,
+                    str(d.get('category') or 'その他支出'),
+                    d.get('sub_category') or '',
+                    d.get('purpose') or '',
+                    str(d.get('payee_name') or '不明'),
+                    d.get('payee_prefecture') or normalize_prefecture_from_address(d.get('payee_address') or ''),
+                    int(d.get('amount') or 0),
+                    d.get('transaction_date') or '',
+                )
+                for d in exp_items
+            ]
+            if expense_rows:
+                conn.executemany(
+                    '''INSERT INTO expense_details
+                           (report_id, category, sub_category, purpose, payee_name, payee_prefecture, amount, transaction_date)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?)''',
+                    expense_rows,
+                )
 
     return report_id
+
+
+def export_public_db(
+    private_db_path: str = DEFAULT_PRIVATE_DB_PATH,
+    public_db_path: str = DEFAULT_PUBLIC_DB_PATH,
+) -> Dict[str, int]:
+    """
+    非公開用 DB から詳細住所カラム (`full_address`, `payer_address`, `payee_address`) を
+    物理的に除外した公開用 DB (`political_funds_public.db`) を一時ファイル経由でアトミック生成する。
+    """
+    parent = os.path.dirname(os.path.abspath(public_db_path))
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    tmp_path = public_db_path + '.tmp'
+    if os.path.exists(tmp_path):
+        os.remove(tmp_path)
+
+    src = sqlite3.connect(private_db_path)
+    src.row_factory = sqlite3.Row
+    dst = init_db(tmp_path, is_private=False)
+
+    table_cols = {
+        'prefectures': ['pref_code', 'pref_name', 'region'],
+        'source_urls': ['source_url_id', 'pref_code', 'fiscal_year', 'category', 'status', 'published_date', 'page_type', 'target_url', 'sub_url', 'notes', 'updated_at'],
+        'politicians': ['politician_id', 'diet_member_id', 'name', 'furigana', 'office_type', 'house', 'constituency', 'party', 'pref_code', 'elections', 'gender', 'profile_url'],
+        'organizations': ['org_id', 'org_name', 'org_category', 'law_clause', 'representative_name', 'treasurer_name', 'pref_code', 'politician_id'],
+        'organization_politician_links': ['link_id', 'org_id', 'politician_id', 'fiscal_year', 'is_primary', 'match_status', 'ocr_verified', 'source_candidate_name', 'created_at'],
+        'reports': ['report_id', 'org_id', 'fiscal_year', 'carry_over_prev', 'income_current_year', 'total_income', 'total_expense', 'carry_over_next', 'pdf_url', 'local_pdf_path', 'parse_status', 'verified_status', 'page_used', 'parsed_at'],
+        'donors': ['donor_id', 'donor_key', 'donor_type', 'donor_name', 'prefecture', 'occupation_raw', 'occupation_category', 'created_at'],
+        'income_details': ['income_id', 'report_id', 'donor_id', 'donor_type', 'category', 'payer_name', 'payer_prefecture', 'payer_occupation', 'occupation_category', 'amount', 'transaction_date'],
+        'expense_details': ['expense_id', 'report_id', 'category', 'sub_category', 'purpose', 'payee_name', 'payee_prefecture', 'amount', 'transaction_date'],
+    }
+
+    counts = {}
+    try:
+        with dst:
+            for tbl, cols in table_cols.items():
+                col_list = ', '.join(cols)
+                placeholders = ', '.join('?' for _ in cols)
+                rows = [tuple(r) for r in src.execute(f'SELECT {col_list} FROM {tbl}')]
+                if rows:
+                    dst.executemany(f'INSERT INTO {tbl} ({col_list}) VALUES ({placeholders})', rows)
+                counts[tbl] = len(rows)
+    finally:
+        src.close()
+        dst.close()
+
+    _safe_replace(tmp_path, public_db_path)
+    return counts
+
+
+def export_donors_js(
+    public_db_path: str = DEFAULT_PUBLIC_DB_PATH,
+    out_js_path: str = DEFAULT_DONORS_JS_PATH,
+    fiscal_year: str = 'R6',
+) -> Dict[str, Any]:
+    """
+    公開用 DB からフロントエンド配信用の `seijishikin_donors.js` (`window.SEIJISHIKIN_DONORS`) を
+    詳細住所を一切含めない形でアトミック生成する。
+    """
+    conn = sqlite3.connect(public_db_path)
+    conn.row_factory = sqlite3.Row
+    try:
+        rows = conn.execute(
+            '''SELECT
+                   donor_key,
+                   donor_type,
+                   donor_name,
+                   prefecture,
+                   occupation_category,
+                   diet_member_id,
+                   party,
+                   org_name,
+                   total_amount,
+                   gift_count
+               FROM v_donor_politician_totals
+               WHERE fiscal_year = ? AND politician_id IS NOT NULL
+               ORDER BY total_amount DESC, donor_name ASC''',
+            (fiscal_year,),
+        ).fetchall()
+    finally:
+        conn.close()
+
+    by_donor: Dict[str, Dict[str, Any]] = {}
+    for r in rows:
+        dkey = r['donor_key']
+        entry = by_donor.get(dkey)
+        if entry is None:
+            entry = {
+                'k': dkey,
+                't': r['donor_type'],
+                'n': r['donor_name'],
+                'p': r['prefecture'],
+                'o': r['occupation_category'],
+                'total': 0,
+                'gifts': [],
+            }
+            by_donor[dkey] = entry
+        amt = int(r['total_amount'] or 0)
+        entry['total'] += amt
+        entry['gifts'].append({
+            'mid': str(r['diet_member_id']),
+            'party': r['party'] or '',
+            'org': r['org_name'] or '',
+            'amt': amt,
+            'cnt': int(r['gift_count'] or 1),
+        })
+
+    donors_list = sorted(by_donor.values(), key=lambda x: (-x['total'], x['n']))
+    payload = {
+        'fiscal_year': fiscal_year,
+        'donor_count': len(donors_list),
+        'gift_row_count': len(rows),
+        'privacy_note': '詳細住所は非公開用DBのみに保持し、公開データでは都道府県のみ掲載しています。',
+        'donors': donors_list,
+    }
+
+    js_body = 'window.SEIJISHIKIN_DONORS = ' + json.dumps(payload, ensure_ascii=False, separators=(',', ':')) + ';\n'
+    tmp_path = out_js_path + '.tmp'
+    with open(tmp_path, 'w', encoding='utf-8') as f:
+        f.write(js_body)
+    _safe_replace(tmp_path, out_js_path)
+
+    return {
+        'donor_count': len(donors_list),
+        'gift_row_count': len(rows),
+        'out_js_path': out_js_path,
+        'bytes': os.path.getsize(out_js_path),
+    }
 
 
 def get_db_stats(conn: sqlite3.Connection) -> Dict[str, Any]:
@@ -833,10 +1261,13 @@ def get_db_stats(conn: sqlite3.Connection) -> Dict[str, Any]:
         'organizations',
         'organization_politician_links',
         'reports',
+        'donors',
         'income_details',
         'expense_details',
     ]
-    counts = {t: int(conn.execute(f'SELECT COUNT(*) FROM {t}').fetchone()[0]) for t in tables}
+    counts: Dict[str, Any] = {
+        t: int(conn.execute(f'SELECT COUNT(*) FROM {t}').fetchone()[0]) for t in tables
+    }
     counts['v_politician_yearly_summary'] = int(
         conn.execute('SELECT COUNT(*) FROM v_politician_yearly_summary').fetchone()[0]
     )
@@ -850,32 +1281,42 @@ def get_db_stats(conn: sqlite3.Connection) -> Dict[str, Any]:
 
 
 def main():
-    parser = argparse.ArgumentParser(description='政治資金収支報告書 SQLite DB 構築・同期ツール')
-    parser.add_argument('--db', default=DEFAULT_DB_PATH, help='出力先 SQLite DB パス')
+    parser = argparse.ArgumentParser(description='二層（非公開・公開）政治資金収支報告書 SQLite DB 構築・同期ツール')
+    parser.add_argument('--db', '--private-db', dest='private_db', default=DEFAULT_PRIVATE_DB_PATH, help='非公開用 SQLite DB パス')
+    parser.add_argument('--public-db', default=DEFAULT_PUBLIC_DB_PATH, help='公開用 SQLite DB パス')
+    parser.add_argument('--donors-js', default=DEFAULT_DONORS_JS_PATH, help='Web配信用 seijishikin_donors.js パス')
     parser.add_argument('--data-js', default=DEFAULT_DATA_JS, help='data.js パス')
     parser.add_argument('--map-json', default=DEFAULT_MAP_JSON, help='seijishikin_member_map.json パス')
     parser.add_argument('--pages-csv', default=DEFAULT_PAGES_CSV, help='R7_Pages.csv パス')
     parser.add_argument('--r7-list', default=DEFAULT_R7_LIST_CSV, help='2025_download_list.csv パス')
-    parser.add_argument('--import-r7-list', action='store_true', help='2025_download_list.csv の全国R7対象団体もDBへ取込む')
+    parser.add_argument('--import-r7-list', action='store_true', help='2025_download_list.csv の全国R7対象団体も非公開DBへ取込む')
+    parser.add_argument('--export-only', action='store_true', help='既存非公開DBから公開DBと seijishikin_donors.js のみ再生成する')
     args = parser.parse_args()
 
-    conn = init_db(args.db)
-    try:
-        pref_cnt = seed_prefectures(conn)
-        pol_cnt = sync_politicians_from_data_js(conn, args.data_js)
-        src_cnt = sync_source_urls_from_csv(conn, args.pages_csv)
-        map_res = import_seijishikin_member_map(conn, args.map_json, fiscal_year='R6') if os.path.exists(args.map_json) else {}
-        r7_res = import_r7_download_list(conn, args.r7_list, fiscal_year='R7') if args.import_r7_list else None
-        stats = get_db_stats(conn)
-    finally:
-        conn.close()
+    if not args.export_only:
+        conn = init_db(args.private_db, is_private=True)
+        try:
+            pref_cnt = seed_prefectures(conn)
+            pol_cnt = sync_politicians_from_data_js(conn, args.data_js)
+            src_cnt = sync_source_urls_from_csv(conn, args.pages_csv)
+            map_res = import_seijishikin_member_map(conn, args.map_json, fiscal_year='R6') if os.path.exists(args.map_json) else {}
+            r7_res = import_r7_download_list(conn, args.r7_list, fiscal_year='R7') if args.import_r7_list else None
+            stats = get_db_stats(conn)
+        finally:
+            conn.close()
+        priv_bytes = os.path.getsize(args.private_db) if os.path.exists(args.private_db) else 0
+        print(f"[非公開DB更新完了] {args.private_db} ({priv_bytes:,} bytes)")
+        print(f"[同期件数] prefectures={pref_cnt}, politicians={pol_cnt}, source_urls={src_cnt}, r6_map={map_res}")
+        if r7_res is not None:
+            print(f"[R7一覧取込] {r7_res}")
+        print(f"[非公開DB集計] {json.dumps(stats, ensure_ascii=False)}")
 
-    size_bytes = os.path.getsize(args.db) if os.path.exists(args.db) else 0
-    print(f"[DB初期化完了] {args.db} ({size_bytes:,} bytes)")
-    print(f"[同期件数] prefectures={pref_cnt}, politicians={pol_cnt}, source_urls={src_cnt}, r6_map={map_res}")
-    if r7_res is not None:
-        print(f"[R7一覧取込] {r7_res}")
-    print(f"[DB集計] {json.dumps(stats, ensure_ascii=False)}")
+    pub_counts = export_public_db(args.private_db, args.public_db)
+    pub_bytes = os.path.getsize(args.public_db) if os.path.exists(args.public_db) else 0
+    print(f"[公開DB生成完了] {args.public_db} ({pub_bytes:,} bytes) / counts={pub_counts}")
+
+    js_res = export_donors_js(args.public_db, args.donors_js, fiscal_year='R6')
+    print(f"[配信JS生成完了] {js_res}")
 
 
 if __name__ == '__main__':

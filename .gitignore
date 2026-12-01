@@ -25,4 +25,6 @@ scratch/
 # 政治資金収支報告書ダウンロード資料（GitHub アップロード禁止）
 seijishikin_reports/
 Reports/
+data/private/
+
 

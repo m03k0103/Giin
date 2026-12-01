@@ -4,7 +4,9 @@ test_political_funds_db.py - 政治資金収支報告書 SQLite DB スキーマ�
 """
 
 import csv
+import json
 import os
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -198,6 +200,73 @@ class TestPoliticalFundsDb(unittest.TestCase):
                 ])
             finally:
                 conn.close()
+
+    def test_private_to_public_db_excludes_detailed_addresses_and_separates_homonyms(self):
+        with tempfile.TemporaryDirectory() as tmpd:
+            priv_db = os.path.join(tmpd, 'private.db')
+            pub_db = os.path.join(tmpd, 'public.db')
+            js_path = os.path.join(tmpd, 'donors.js')
+
+            conn = pfdb.init_db(priv_db, is_private=True)
+            try:
+                pfdb.seed_prefectures(conn)
+                conn.execute(
+                    "INSERT INTO politicians (diet_member_id, name, office_type, house, party, pref_code) VALUES ('001', '逢沢 一郎', '衆議院議員', '衆議院', '自民', '33')"
+                )
+                # 同姓同名・異なる詳細住所の2名の「田中 太郎」を登録（1名は2回寄附）
+                pfdb.save_parsed_report(
+                    conn,
+                    pref_code='00',
+                    fiscal_year='R6',
+                    pdf_url='https://example.com/r6.pdf',
+                    diet_member_id='001',
+                    data={
+                        'org_name': 'テスト政経会',
+                        'carry_over_prev': 0,
+                        'income_current_year': 400000,
+                        'total_income': 400000,
+                        'total_expense': 100000,
+                        'carry_over_next': 300000,
+                        'income_details': [
+                            {'donor_type': '個人', 'payer_name': '田中太郎', 'payer_address': '東京都港区赤坂1-2-3マンションA', 'payer_occupation': '代表取締役', 'amount': 100000},
+                            {'donor_type': '個人', 'payer_name': '田中太郎', 'payer_address': '東京都港区赤坂1-2-3マンションA', 'payer_occupation': '代表取締役', 'amount': 100000},
+                            {'donor_type': '個人', 'payer_name': '田中太郎', 'payer_address': '大阪府大阪市北区梅田4-5-6', 'payer_occupation': '医師', 'amount': 200000},
+                        ],
+                        'expense_details': [
+                            {'category': '政治活動費', 'payee_name': '業者X', 'payee_address': '東京都千代田区永田町9-9-9', 'amount': 100000},
+                        ],
+                    },
+                )
+            finally:
+                conn.close()
+
+            # 1) 非公開 DB には詳細住所が保持され、同姓同名は別 donor_key に分離されること
+            c_priv = sqlite3.connect(priv_db)
+            self.assertEqual(c_priv.execute('SELECT COUNT(*) FROM donors').fetchone()[0], 2)
+            addrs = [r[0] for r in c_priv.execute('SELECT full_address FROM donors ORDER BY full_address')]
+            self.assertEqual(addrs, ['大阪府大阪市北区梅田4-5-6', '東京都港区赤坂1-2-3マンションA'])
+            c_priv.close()
+
+            # 2) 公開 DB には詳細住所カラムが物理的に存在しないこと
+            pfdb.export_public_db(priv_db, pub_db)
+            c_pub = sqlite3.connect(pub_db)
+            for tbl, forbidden in [('donors', 'full_address'), ('income_details', 'payer_address'), ('expense_details', 'payee_address')]:
+                cols = [r[1] for r in c_pub.execute(f'PRAGMA table_info({tbl})')]
+                self.assertNotIn(forbidden, cols)
+            stats_row = c_pub.execute("SELECT unique_donors, total_amount, avg_amount_per_donor FROM v_politician_donor_stats WHERE diet_member_id='001'").fetchone()
+            self.assertEqual(tuple(stats_row), (2, 400000, 200000.0))
+            c_pub.close()
+
+            # 3) seijishikin_donors.js に詳細住所が含まれないこと
+            pfdb.export_donors_js(pub_db, js_path, fiscal_year='R6')
+            with open(js_path, 'r', encoding='utf-8') as f:
+                js_raw = f.read()
+            self.assertNotIn('赤坂1-2-3', js_raw)
+            self.assertNotIn('梅田4-5-6', js_raw)
+            payload = json.loads(js_raw.split('=', 1)[1].rstrip(';\n '))
+            self.assertEqual(payload['donor_count'], 2)
+            self.assertEqual({d['p'] for d in payload['donors']}, {'東京都', '大阪府'})
+            self.assertEqual({d['o'] for d in payload['donors']}, {'会社役員', '医師・医療'})
 
 
 if __name__ == '__main__':

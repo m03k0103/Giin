@@ -1103,3 +1103,268 @@ select:focus {
     border: 1px solid var(--border-color);
     border-radius: var(--radius-sm);
 }
+
+/* ==========================================================================
+   Donor Analytics & Reverse Lookup Section
+   ========================================================================== */
+
+.donor-kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 16px;
+    margin-bottom: 20px;
+}
+
+.donor-kpi-grid .card {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 16px 18px;
+}
+
+.donor-kpi-value {
+    font-size: 1.45rem;
+    font-weight: 700;
+    color: var(--text-primary);
+    font-variant-numeric: tabular-nums;
+}
+
+.donor-charts-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 20px;
+}
+
+.donor-chart-card {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.donor-chart-title {
+    margin: 0;
+    font-size: 1rem;
+    font-weight: 700;
+    color: var(--text-primary);
+}
+
+.donor-bar-chart .bar-row {
+    grid-template-columns: 120px 1fr 135px;
+    min-width: 360px;
+}
+
+.donor-bar-chart .bar-value {
+    justify-content: flex-end;
+}
+
+.donor-search-group {
+    flex: 1 1 280px;
+    min-width: 220px;
+}
+
+.donor-search-group label {
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.donor-search-group input[type="text"] {
+    width: 100%;
+    padding: 8px 12px;
+    font-size: 0.9rem;
+    font-family: inherit;
+    color: var(--text-primary);
+    background-color: var(--bg-input);
+    border: 1px solid var(--border-color-strong);
+    border-radius: var(--radius-sm);
+}
+
+.donor-search-group input[type="text"]:focus {
+    outline: none;
+    border-color: var(--accent-primary);
+    box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+#donor-lookup-table th,
+#donor-lookup-table td {
+    padding: 10px 8px;
+    vertical-align: top;
+    font-size: 0.85rem;
+}
+
+#donor-lookup-table td:nth-child(2),
+#donor-lookup-table td:nth-child(3),
+#donor-lookup-table td:nth-child(4),
+#donor-lookup-table td:nth-child(5) {
+    white-space: nowrap;
+}
+
+.donor-badge {
+    display: inline-block;
+    padding: 2px 7px;
+    border-radius: var(--radius-xs);
+    font-size: 0.75rem;
+    font-weight: 600;
+    background-color: var(--bg-secondary);
+    border: 1px solid var(--border-color-strong);
+    color: var(--text-secondary);
+}
+
+.donor-badge.is-individual {
+    background-color: rgba(37, 99, 235, 0.1);
+    border-color: rgba(37, 99, 235, 0.25);
+    color: var(--accent-primary);
+}
+
+.donor-badge.is-corp {
+    background-color: rgba(16, 185, 129, 0.12);
+    border-color: rgba(16, 185, 129, 0.3);
+    color: #047857;
+}
+
+.donor-badge.is-party-org {
+    background-color: rgba(234, 88, 12, 0.12);
+    border-color: rgba(234, 88, 12, 0.3);
+    color: var(--color-wiki);
+}
+
+[data-theme="dark"] .donor-badge.is-individual {
+    color: #93c5fd;
+}
+
+[data-theme="dark"] .donor-badge.is-corp {
+    color: #6ee7b7;
+}
+
+.donor-chip-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    max-width: 360px;
+}
+
+.donor-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 7px;
+    font-size: 0.76rem;
+    border-radius: var(--radius-xs);
+    background-color: var(--bg-secondary);
+    border: 1px solid var(--border-color);
+    color: var(--text-primary);
+}
+
+.donor-member-link-btn {
+    appearance: none;
+    background: transparent;
+    border: none;
+    padding: 0;
+    margin: 0;
+    color: var(--accent-primary);
+    font-family: inherit;
+    font-size: inherit;
+    font-weight: 600;
+    cursor: pointer;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+}
+
+.donor-member-link-btn:hover {
+    color: var(--accent-primary-hover);
+}
+
+[data-theme="dark"] .donor-member-link-btn {
+    color: #60a5fa;
+}
+
+.donor-load-more-wrap {
+    display: flex;
+    justify-content: center;
+    margin-top: 14px;
+}
+
+.donor-load-more-btn {
+    padding: 8px 20px;
+    font-size: 0.88rem;
+    font-weight: 600;
+    font-family: inherit;
+    color: #ffffff;
+    background-color: var(--accent-primary);
+    border: none;
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+    transition: background-color var(--transition-fast);
+}
+
+.donor-load-more-btn:hover {
+    background-color: var(--accent-primary-hover);
+}
+
+.modal-donor-kpi-row {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+    margin-bottom: 10px;
+}
+
+.modal-donor-kpi-box {
+    padding: 8px 10px;
+    background-color: var(--bg-secondary);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+}
+
+.modal-donor-kpi-box .k-label {
+    font-size: 0.72rem;
+    color: var(--text-secondary);
+}
+
+.modal-donor-kpi-box .k-val {
+    font-size: 0.92rem;
+    font-weight: 700;
+    color: var(--text-primary);
+    font-variant-numeric: tabular-nums;
+}
+
+.modal-donor-ratios {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    margin-bottom: 10px;
+}
+
+.modal-donor-ratio-card {
+    padding: 8px 10px;
+    background-color: var(--bg-secondary);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    font-size: 0.8rem;
+}
+
+.modal-donor-ratio-card h4 {
+    margin: 0 0 6px 0;
+    font-size: 0.78rem;
+    color: var(--text-secondary);
+}
+
+.modal-donor-ratio-list {
+    margin: 0;
+    padding-left: 16px;
+    line-height: 1.5;
+}
+
+@media (max-width: 960px) {
+    .donor-kpi-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .donor-charts-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .modal-donor-kpi-row,
+    .modal-donor-ratios {
+        grid-template-columns: 1fr;
+    }
+}
+
