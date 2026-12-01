@@ -222,6 +222,7 @@ function applyTheme(theme) {
 }
 
 const DATA_TAB_PANELS = [
+    { id: 'summary-tab-panel', btnId: 'tab-btn-summary' },
     { id: 'members-section', btnId: 'tab-btn-members' },
     { id: 'donor-analytics-section', btnId: 'tab-btn-donor-analytics' },
     { id: 'donor-lookup-section', btnId: 'tab-btn-donor-lookup' }
@@ -282,7 +283,7 @@ function setupDataTabs() {
             if (nextEl && nextEl.focus) nextEl.focus();
         });
     }
-    switchDataTab('members-section');
+    switchDataTab('summary-tab-panel');
 }
 
 document.addEventListener('DOMContentLoaded', () => {

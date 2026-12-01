@@ -18,6 +18,16 @@
     </header>
 
     <main class="container">
+        <!-- メイン4タブ切替（サマリー・統計 / 個別リスト / 寄附者分析 / 寄附先参照） -->
+        <div id="data-tabs-container" class="data-tabs-container">
+            <div id="data-tabs-bar" class="data-tabs-bar" role="tablist" aria-label="データ表示切替">
+                <button type="button" id="tab-btn-summary" class="data-tab-btn is-active" role="tab" aria-selected="true" aria-controls="summary-tab-panel" data-tab-target="summary-tab-panel">サマリー・統計</button>
+                <button type="button" id="tab-btn-members" class="data-tab-btn" role="tab" aria-selected="false" aria-controls="members-section" data-tab-target="members-section">議員 個別リスト</button>
+                <button type="button" id="tab-btn-donor-analytics" class="data-tab-btn" role="tab" aria-selected="false" aria-controls="donor-analytics-section" data-tab-target="donor-analytics-section">政治資金 寄附者分析</button>
+                <button type="button" id="tab-btn-donor-lookup" class="data-tab-btn" role="tab" aria-selected="false" aria-controls="donor-lookup-section" data-tab-target="donor-lookup-section">寄附者（個人・団体）別 寄附先参照</button>
+            </div>
+
+            <div id="summary-tab-panel" class="data-tab-panel" role="tabpanel" aria-labelledby="tab-btn-summary">
         <!-- サマリーセクション -->
         <section id="summary-section" class="section">
             <h2>年齢サマリー</h2>
@@ -209,17 +219,10 @@
                 <div id="generation-chart-summary" class="chart-summary"></div>
             </div>
         </section>
-
-        <!-- タブ切替セクション（個別リスト / 寄附者分析 / 寄附先参照） -->
-        <div id="data-tabs-container" class="data-tabs-container">
-            <div id="data-tabs-bar" class="data-tabs-bar" role="tablist" aria-label="データ表示切替">
-                <button type="button" id="tab-btn-members" class="data-tab-btn is-active" role="tab" aria-selected="true" aria-controls="members-section" data-tab-target="members-section">議員 個別リスト</button>
-                <button type="button" id="tab-btn-donor-analytics" class="data-tab-btn" role="tab" aria-selected="false" aria-controls="donor-analytics-section" data-tab-target="donor-analytics-section">政治資金 寄附者分析</button>
-                <button type="button" id="tab-btn-donor-lookup" class="data-tab-btn" role="tab" aria-selected="false" aria-controls="donor-lookup-section" data-tab-target="donor-lookup-section">寄附者（個人・団体）別 寄附先参照</button>
             </div>
 
             <!-- 個別リストセクション -->
-            <section id="members-section" class="section data-tab-panel" role="tabpanel" aria-labelledby="tab-btn-members">
+            <section id="members-section" class="section data-tab-panel" role="tabpanel" aria-labelledby="tab-btn-members" hidden>
             <h2>議員 個別リスト</h2>
 
             <div class="controls">
