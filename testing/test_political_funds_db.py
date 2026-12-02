@@ -416,6 +416,13 @@ class TestPoliticalFundsDb(unittest.TestCase):
                     if not pfdb.STRICT_DATE_RE.fullmatch(r[1])
                 ]
                 self.assertEqual(bad_dates, [], f'{tbl}.transaction_date に不正日付が含まれています: {bad_dates[:10]}')
+
+            # 3) source_pdf_name カラム存在 & 充填チェック
+            for tbl in ('organizations', 'organization_politician_links', 'reports', 'donors', 'income_details', 'expense_details'):
+                cols = [r[1] for r in conn.execute(f'PRAGMA table_info({tbl})')]
+                self.assertIn('source_pdf_name', cols)
+                filled = conn.execute(f"SELECT COUNT(*) FROM {tbl} WHERE source_pdf_name IS NOT NULL AND source_pdf_name != ''").fetchone()[0]
+                self.assertGreater(filled, 0, f'{tbl}.source_pdf_name が空です')
         finally:
             conn.close()
 
