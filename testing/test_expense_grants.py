@@ -101,6 +101,52 @@ class TestExpenseGrants(unittest.TestCase):
         self.assertEqual(grant_summary['grant_expense_other_total'], 16400000)
         self.assertEqual(sum(r['amount'] for r in final_items), 556769720)
 
+    def test_parse_son13_stacked_strikethrough_takes_top_corrected_line(self):
+        ocr_text = "(その13)\n3 支出項目別金額の内訳\n(5) 寄附・交付金"
+        words = [
+            {'t': '(5)', 'x': 300, 'y': 1800, 'w': 60, 'h': 35},
+            {'t': '寄附・交付金', 'x': 400, 'y': 1800, 'w': 400, 'h': 35},
+            # 上段: 訂正後 (438,410)
+            {'t': '438,410', 'x': 2100, 'y': 1785, 'w': 200, 'h': 25},
+            # 下段: 取り消し線 (189,910)
+            {'t': '189,910', 'x': 2100, 'y': 1815, 'w': 200, 'h': 25},
+        ]
+        res = eeg.parse_son13_grant_summary(ocr_text, words=words, img_w=3510, img_h=2482)
+        self.assertIsNotNone(res)
+        self.assertEqual(res['grant_expense_total'], 438410)
+
+    def test_prefecture_son15_column_calibration_and_western_date(self):
+        self.assertEqual(eeg._normalize_date_text('2025/02/25'), 'R7.2.25')
+        ocr_entry = {
+            'img_w': 2400,
+            'img_h': 1700,
+            'text': '(その15)\n(3)政治活動費の内訳\n項目別区分 寄附・交付金',
+            'words': [
+                {'t': '(その15)', 'x': 300, 'y': 110, 'w': 120, 'h': 25},
+                {'t': '寄附・交付金', 'x': 1100, 'y': 195, 'w': 200, 'h': 25},
+                # 神奈川県様式ヘッダ (yr ~ 0.15)
+                {'t': '目的', 'x': 300, 'y': 260, 'w': 80, 'h': 22},
+                {'t': '金額', 'x': 600, 'y': 260, 'w': 80, 'h': 22},
+                {'t': '年', 'x': 800, 'y': 260, 'w': 20, 'h': 22},
+                {'t': '日', 'x': 900, 'y': 260, 'w': 20, 'h': 22},
+                {'t': '支', 'x': 995, 'y': 258, 'w': 20, 'h': 22},
+                {'t': '支', 'x': 1500, 'y': 255, 'w': 20, 'h': 22},
+                {'t': '備考', 'x': 2020, 'y': 250, 'w': 50, 'h': 22},
+                # データ行
+                {'t': '寄附金', 'x': 280, 'y': 340, 'w': 90, 'h': 24},
+                {'t': '198,000', 'x': 620, 'y': 340, 'w': 110, 'h': 24},
+                {'t': '2025/02/25', 'x': 775, 'y': 340, 'w': 150, 'h': 24},
+                {'t': '佐々木さやかを励ます会', 'x': 970, 'y': 340, 'w': 260, 'h': 24},
+                {'t': '関内カサハラビル3階', 'x': 1485, 'y': 340, 'w': 220, 'h': 24},
+            ],
+        }
+        items, _, _, _, _ = eeg.parse_son15_grant_ocr_page(ocr_entry)
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]['amount'], 198000)
+        self.assertEqual(items[0]['transaction_date'], 'R7.2.25')
+        self.assertEqual(items[0]['payee_name'], '佐々木さやかを励ます会')
+        self.assertEqual(items[0]['payee_address'], '関内カサハラビル3階')
+
 
 if __name__ == '__main__':
     unittest.main()

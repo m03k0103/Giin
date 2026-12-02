@@ -34,6 +34,7 @@ from extract_seijishikin_donors import (
     _render_pages_winrt,
     is_garbled_scanner_text,
 )
+from extract_seijishikin_finance import PS_RENDER_PAGE_SCRIPT
 from map_seijishikin_members import DEFAULT_REPORTS_DIR, run_winrt_ocr_batch
 from member_name_db import atomic_write_json
 import political_funds_db as pfdb
@@ -151,17 +152,19 @@ def parse_son13_grant_summary(
                     [w for w in line_wds if (w['x'] / float(img_w)) >= 0.44],
                     key=lambda w: w['x'],
                 )
-                right_text = ''.join(w.get('t', '') for w in right_wds)
-                paren_m = re.search(r'[（(]\s*([\d,，]+)\s*[）)]', right_text)
-                itemized_val = _parse_summary_amount(paren_m.group(1)) if paren_m else None
-                main_part = right_text[:paren_m.start()] if paren_m else right_text
-                main_val = _parse_summary_amount(main_part)
-
-                if main_val is not None:
-                    return {
-                        'grant_expense_total': main_val,
-                        'grant_expense_itemized_total': itemized_val,
-                    }
+                # 取り消し線訂正等で上下2段の数値が重なる場合、Y サブ行ごとに分離して最上段（訂正後）を優先する
+                sublines = _group_words_into_lines(right_wds, float(img_h), y_tol=0.008)
+                for sub_wds in sublines:
+                    right_text = ''.join(w.get('t', '') for w in sub_wds)
+                    paren_m = re.search(r'[（(]\s*([\d,，]+)\s*[）)]', right_text)
+                    itemized_val = _parse_summary_amount(paren_m.group(1)) if paren_m else None
+                    main_part = right_text[:paren_m.start()] if paren_m else right_text
+                    main_val = _parse_summary_amount(main_part)
+                    if main_val is not None:
+                        return {
+                            'grant_expense_total': main_val,
+                            'grant_expense_itemized_total': itemized_val,
+                        }
 
     # 2) テキストフォールバック (pypdf テキスト層 / OCR text)
     for raw_line in (text or '').splitlines():
@@ -258,11 +261,53 @@ def is_post_son15_section(text: str) -> bool:
     return bool(POST_SON15_SECTION_RE.search(comp))
 
 
+def has_son13_with_other_amounts(
+    text: str,
+    words: Optional[List[Dict[str, Any]]] = None,
+    img_w: Optional[float] = None,
+    img_h: Optional[float] = None,
+) -> bool:
+    """(その13) ページに他項目の金額が記載されており、(5) 寄附・交付金の単独 '0' のみ OCR 落ちした可能性が高いか判定する。"""
+    comp = _norm_compact(text)
+    if not ('その13' in comp or '支出項目別金額の内訳' in comp or ('支出の総括表' in comp and '資産等の総括表' not in comp)):
+        return False
+    if not ('寄附' in comp or '交付' in comp):
+        return False
+    if words and img_w and img_h:
+        amt_hits = sum(1 for w in words if (w['x'] / float(img_w)) >= 0.44 and re.search(r'\d', w.get('t', '')))
+        return amt_hits >= 5
+    return bool(re.search(r'小計\s*\d[\d,，]+', comp) or re.search(r'合計\s*\d[\d,，]+', comp))
+
+
+def _render_pages_winrt_highres(manifest: List[Dict[str, Any]], work_dir: str):
+    """(その13) 桁マス目・取り消し線訂正向けの高解像度 (3510px) WinRT レンダリング。"""
+    if not manifest:
+        return
+    import subprocess
+    os.makedirs(work_dir, exist_ok=True)
+    mpath = os.path.join(work_dir, '_render_manifest_hr.json')
+    pspath = os.path.join(work_dir, '_render_pages_hr.ps1')
+    with open(mpath, 'w', encoding='utf-8') as f:
+        json.dump(manifest, f, ensure_ascii=False)
+    with open(pspath, 'w', encoding='utf-8') as f:
+        f.write(PS_RENDER_PAGE_SCRIPT)
+    subprocess.run(
+        ['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', pspath, '-ManifestJson', mpath],
+        check=True,
+    )
+
+
 def _normalize_date_text(date_str: str) -> str:
     s = unicodedata.normalize('NFKC', date_str or '').strip()
     s = re.sub(r'[令和R]', '', s)
     s = re.sub(r'\s+', ' ', s).strip()
-    m = re.match(r'^(\d{1,2})\s*[./\s年]\s*(\d{1,2})\s*[./\s月]\s*(\d{1,2})日?$', s)
+    m_west = re.match(r'^(20\d{2})\s*[./\s年-]\s*(\d{1,2})\s*[./\s月-]\s*(\d{1,2})日?$', s)
+    if m_west:
+        r_yr = int(m_west.group(1)) - 2018
+        if r_yr >= 1:
+            return f"R{r_yr}.{int(m_west.group(2))}.{int(m_west.group(3))}"
+        return f"{int(m_west.group(1))}.{int(m_west.group(2))}.{int(m_west.group(3))}"
+    m = re.match(r'^(\d{1,2})\s*[./\s年-]\s*(\d{1,2})\s*[./\s月-]\s*(\d{1,2})日?$', s)
     if m:
         return f"R{int(m.group(1))}.{int(m.group(2))}.{int(m.group(3))}"
     return _clean_field(date_str)
@@ -292,7 +337,7 @@ def _is_noise_payee(name: str) -> bool:
 def _calibrate_son15_columns(
     words: List[Dict[str, Any]], img_w: float, img_h: float
 ) -> Tuple[Dict[str, float], float]:
-    """(その15) の表ヘッダから列境界 (0.0-1.0) とボディ開始 Y を動的キャリブレーションする。"""
+    """(その15) の表ヘッダから列境界 (0.0-1.0) とボディ開始 Y を総務省・47都道府県双方に対応して動的キャリブレーションする。"""
     defaults = {
         'purpose_end': 0.21,
         'amount_end': 0.455,
@@ -301,42 +346,84 @@ def _calibrate_son15_columns(
         'addr_end': 0.892,
     }
     body_top = 0.22
-    header_words = [w for w in words if 0.16 <= (w['y'] / img_h) <= 0.24]
+    top_words = [w for w in words if 0.10 <= (w['y'] / img_h) <= 0.25]
+    if not top_words:
+        return defaults, body_top
 
-    header_ys: List[float] = []
-    date_end_candidates: List[float] = []
-    name_start_candidates: List[float] = []
-    addr_start_candidates: List[float] = []
-    note_start_candidates: List[float] = []
+    # ヘッダ行（「支出の目的」「金額」「年月日」「氏名」「住所」「備考」が集中する Y 行）を特定
+    best_line: List[Dict[str, Any]] = []
+    best_score = 0
+    for line_wds in _group_words_into_lines(top_words, img_h, y_tol=0.015):
+        comp = _norm_compact(''.join(w.get('t', '') for w in line_wds))
+        score = sum(1 for k in ('目的', '金額', '年', '月', '日', '氏名', '住所', '備考') if k in comp)
+        if score > best_score:
+            best_score = score
+            best_line = line_wds
 
-    for w in header_words:
+    if best_score < 2:
+        return defaults, body_top
+
+    header_ys = [(w['y'] + w['h']) / img_h for w in best_line]
+    body_top = max(0.15, min(0.26, max(header_ys) + 0.008))
+
+    bounds = dict(defaults)
+    amt_x = None
+    year_x = None
+    day_end_x = None
+    name_start_x = None
+    addr_start_x = None
+    note_start_x = None
+
+    for w in best_line:
         t = _norm_compact(w.get('t') or '')
         xr = w['x'] / img_w
         xr_end = (w['x'] + w['w']) / img_w
-        yr = (w['y'] + w['h']) / img_h
-        if any(k in t for k in ('目的', '金額', '年', '月', '日', '氏名', '住所', '備考')):
-            header_ys.append(yr)
-        if '日' in t and 0.49 <= xr <= 0.535:
-            date_end_candidates.append(xr_end + 0.006)
-        if t == '支' and 0.515 <= xr <= 0.555:
-            name_start_candidates.append(xr - 0.005)
-        if t == '支' and 0.685 <= xr <= 0.735:
-            addr_start_candidates.append(xr - 0.008)
-        if ('備' in t or '考' in t) and xr >= 0.87:
-            note_start_candidates.append(xr - 0.008)
+        if t in ('金', '金額') and 0.18 <= xr <= 0.40 and amt_x is None:
+            amt_x = xr
+        elif '年' in t and 0.26 <= xr <= 0.52 and year_x is None:
+            year_x = xr
+        elif '日' in t and 0.32 <= xr <= 0.55:
+            day_end_x = xr_end
 
-    if header_ys:
-        body_top = max(0.18, min(0.24, max(header_ys) + 0.008))
+    # 「支出を受けた者の氏名」開始位置（day_end_x の右にある最初の '支' または '氏'）
+    date_anchor = day_end_x or (year_x + 0.04 if year_x else 0.45)
+    for w in best_line:
+        t = _norm_compact(w.get('t') or '')
+        xr = w['x'] / img_w
+        if xr >= date_anchor + 0.01 and t in ('支', '氏名', '氏') and name_start_x is None:
+            name_start_x = xr
+            break
 
-    bounds = dict(defaults)
-    if name_start_candidates:
-        bounds['date_end'] = max(0.505, min(0.545, min(name_start_candidates)))
-    elif date_end_candidates:
-        bounds['date_end'] = max(0.505, min(0.545, max(date_end_candidates)))
-    if addr_start_candidates:
-        bounds['name_end'] = max(bounds['date_end'] + 0.14, min(0.735, min(addr_start_candidates)))
-    if note_start_candidates:
-        bounds['addr_end'] = max(bounds['name_end'] + 0.14, min(0.925, min(note_start_candidates)))
+    # 「支出を受けた者の住所」開始位置（name_start_x + 0.12 以降の '支' または '住'）
+    name_anchor = name_start_x if name_start_x is not None else 0.45
+    for w in best_line:
+        t = _norm_compact(w.get('t') or '')
+        xr = w['x'] / img_w
+        if xr >= name_anchor + 0.12 and t in ('支', '住所', '住') and addr_start_x is None:
+            addr_start_x = xr
+            break
+
+    # 「備考」開始位置
+    addr_anchor = addr_start_x if addr_start_x is not None else 0.70
+    for w in best_line:
+        t = _norm_compact(w.get('t') or '')
+        xr = w['x'] / img_w
+        if xr >= addr_anchor + 0.12 and ('備' in t or '考' in t):
+            note_start_x = xr
+            break
+
+    if amt_x is not None:
+        bounds['purpose_end'] = max(0.15, min(0.25, amt_x - 0.015))
+    if year_x is not None:
+        bounds['amount_end'] = max(bounds['purpose_end'] + 0.08, min(0.49, year_x - 0.014))
+    if name_start_x is not None:
+        bounds['date_end'] = max(bounds['amount_end'] + 0.05, min(0.56, name_start_x - 0.015))
+    elif day_end_x is not None:
+        bounds['date_end'] = max(bounds['amount_end'] + 0.05, min(0.56, day_end_x + 0.012))
+    if addr_start_x is not None:
+        bounds['name_end'] = max(bounds['date_end'] + 0.12, min(0.75, addr_start_x - 0.016))
+    if note_start_x is not None:
+        bounds['addr_end'] = max(bounds['name_end'] + 0.12, min(0.93, note_start_x - 0.008))
 
     return bounds, body_top
 
@@ -547,10 +634,26 @@ def parse_son15_grant_ocr_page(
         for wd in wds:
             cols[_assign_son15_col(wd['x'] / img_w, bounds)].append(wd)
 
-        amt = _parse_amount(_join_cell(cols['amount']), donor_type='政治団体')
+        amt_raw = _join_cell(cols['amount'])
+        date_raw = _join_cell(cols['date'])
+        # 都道府県様式で西暦「2025/02/25」の年部分が金額列末に隣接混入した場合を分離
+        date_comp = re.sub(r'\s+', '', unicodedata.normalize('NFKC', date_raw))
+        amt_comp = re.sub(r'\s+', '', unicodedata.normalize('NFKC', amt_raw))
+        if date_comp.startswith('/') or re.match(r'^\d{1,2}/\d{1,2}$', date_comp):
+            m_yr = re.match(r'^(.*?)(20\d{2})$', amt_comp)
+            if m_yr and m_yr.group(1):
+                amt_raw = m_yr.group(1)
+                date_raw = m_yr.group(2) + ('/' if not date_comp.startswith('/') else '') + date_comp
+
+        amt = _parse_amount(amt_raw, donor_type='政治団体')
         if amt is None:
             continue
         payee_name = _clean_field(_join_cell(cols['name']))
+        # 日付列末に支払先名の先頭1文字がはみ出した場合を復元
+        m_date_tail = re.match(r'^([令和R\d\s./-]+?\d)\s+([^\d\s./-]+)$', unicodedata.normalize('NFKC', date_raw).strip())
+        if m_date_tail:
+            date_raw = m_date_tail.group(1)
+            payee_name = m_date_tail.group(2) + payee_name
         if _is_noise_payee(payee_name):
             continue
         payee_addr = _clean_field(_join_cell(cols['address']))
@@ -561,7 +664,7 @@ def parse_son15_grant_ocr_page(
             purpose = raw_purpose
             last_purpose = purpose
 
-        tx_date = _normalize_date_text(_join_cell(cols['date']))
+        tx_date = _normalize_date_text(date_raw)
         items.append({
             'amount': amt,
             'is_other_aggregate': False,
@@ -772,12 +875,12 @@ def extract_grants_from_reports(
                         pdf_meta[rid]['summary'] = s
                         break
             else:
-                # Scan likely (その13) pages (index 2..7)
+                # Scan likely (その13) pages (index 2..7) — 桁マス目・取り消し線対策のため 3510px 高解像度
                 rid_cache = cache.setdefault(str(rid), {})
                 for p_idx in range(2, min(num_pages, 8)):
                     p_key = str(p_idx)
-                    if p_key in rid_cache:
-                        entry = rid_cache[p_key]
+                    entry = rid_cache.get(p_key)
+                    if entry and int(entry.get('img_w') or 0) >= 3000:
                         s = parse_son13_grant_summary(
                             entry.get('text', ''),
                             words=entry.get('words'),
@@ -787,13 +890,33 @@ def extract_grants_from_reports(
                         if s is not None:
                             pdf_meta[rid]['summary'] = s
                             break
+                    elif entry and not has_son13_with_other_amounts(
+                        entry.get('text', ''),
+                        words=entry.get('words'),
+                        img_w=entry.get('img_w'),
+                        img_h=entry.get('img_h'),
+                    ):
+                        # 2400px で既に (その13) かつ数値が読めている場合はそのまま判定
+                        s = parse_son13_grant_summary(
+                            entry.get('text', ''),
+                            words=entry.get('words'),
+                            img_w=entry.get('img_w'),
+                            img_h=entry.get('img_h'),
+                        )
+                        if s is not None:
+                            pdf_meta[rid]['summary'] = s
+                            break
+                        if 'その13' not in _norm_compact(entry.get('text', '')) and '支出項目別' not in _norm_compact(entry.get('text', '')):
+                            continue
+                        png_path = os.path.join(son13_img_dir, f'r{rid}_p{p_idx:03d}.png')
+                        son13_ocr_manifest.append({'rid': rid, 'p_idx': p_idx, 'pdf': pdf_path, 'page_index': p_idx, 'png': png_path})
                     else:
                         png_path = os.path.join(son13_img_dir, f'r{rid}_p{p_idx:03d}.png')
                         son13_ocr_manifest.append({'rid': rid, 'p_idx': p_idx, 'pdf': pdf_path, 'page_index': p_idx, 'png': png_path})
 
         if son13_ocr_manifest:
-            print(f'[Stage A] (その13) スキャンページ OCR 実行: {len(son13_ocr_manifest)} ページ', flush=True)
-            _render_pages_winrt(son13_ocr_manifest, work_dir)
+            print(f'[Stage A] (その13) スキャンページ高解像度 (3510px) OCR 実行: {len(son13_ocr_manifest)} ページ', flush=True)
+            _render_pages_winrt_highres(son13_ocr_manifest, work_dir)
             ocr_out = os.path.join(work_dir, 'son13_ocr.json')
             ocr_res = run_winrt_ocr_batch(son13_img_dir, ocr_out, work_dir)
             for m in son13_ocr_manifest:
@@ -889,11 +1012,29 @@ def extract_grants_from_reports(
                                 explicit_total = tot
                 else:
                     rid_cache = cache.get(str(rid), {})
-                    for p_idx in range(4, num_pages):
+                    saw_son13_with_other_amounts = False
+                    for p_idx in range(0, num_pages):
                         entry = rid_cache.get(str(p_idx))
                         if not entry:
                             continue
-                        if is_son15_grant_page(
+                        if summary is None:
+                            s = parse_son13_grant_summary(
+                                entry.get('text', ''),
+                                words=entry.get('words'),
+                                img_w=entry.get('img_w'),
+                                img_h=entry.get('img_h'),
+                            )
+                            if s is not None:
+                                summary = s
+                                meta['summary'] = s
+                            elif has_son13_with_other_amounts(
+                                entry.get('text', ''),
+                                words=entry.get('words'),
+                                img_w=entry.get('img_w'),
+                                img_h=entry.get('img_h'),
+                            ):
+                                saw_son13_with_other_amounts = True
+                        if p_idx >= 4 and is_son15_grant_page(
                             entry.get('text', ''),
                             words=entry.get('words'),
                             img_w=entry.get('img_w'),
@@ -907,6 +1048,8 @@ def extract_grants_from_reports(
                                 explicit_other = oth
                             if tot is not None:
                                 explicit_total = tot
+                    if summary is None and saw_son13_with_other_amounts and not itemized_rows and explicit_other is None:
+                        summary = {'grant_expense_total': 0, 'grant_expense_itemized_total': 0}
 
             grant_summary, final_items = reconcile_grant_expenses(
                 summary, itemized_rows, explicit_other, explicit_total
