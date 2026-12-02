@@ -244,6 +244,7 @@ def _calibrate_son7_columns(words: List[Dict[str, Any]], img_w: float, img_h: fl
     if name_hdr_xs and min(name_hdr_xs) <= 0.145 and any((w['x'] / img_w) <= 0.065 for w in words if (w['y'] / img_h) > 0.20):
         bounds['name'] = min(bounds['name'], 0.065)
 
+    found_todofuken_subheader = False
     for w in header_words:
         txt = unicodedata.normalize('NFKC', w.get('t') or '')
         xr = w['x'] / img_w
@@ -253,17 +254,25 @@ def _calibrate_son7_columns(words: List[Dict[str, Any]], img_w: float, img_h: fl
         elif ('金額' in txt or txt == '額') and 0.34 <= xr <= 0.46:
             bounds['amount'] = min(bounds['amount'], max(0.30, xr - 0.055))
             header_bottom = max(header_bottom, yb + 0.002)
-        elif (txt == '年' or '年月日' in txt) and 0.46 <= xr <= 0.57:
-            bounds['date'] = max(0.46, xr - 0.015)
+        elif (txt == '年' or '年月日' in txt) and 0.37 <= xr <= 0.57:
+            bounds['date'] = max(0.385, xr - 0.015)
             header_bottom = max(header_bottom, yb + 0.002)
-        elif ('住所' in txt or '所在地' in txt) and 0.52 <= xr <= 0.68:
-            bounds['address'] = min(max(0.52, xr - 0.02), 0.60)
+        elif ('住所' in txt or '所在地' in txt) and 0.50 <= xr <= 0.68:
+            bounds['address'] = min(max(0.445, xr - 0.085), 0.60)
+            header_bottom = max(header_bottom, yb + 0.002)
+        elif txt == '都' and 0.44 <= xr <= 0.54 and (w['y'] / img_h) <= 0.215:
+            # 「都道府県、郡及び市区町村」サブヘッダがある様式では住所列が左寄り (xr - 0.038)
+            bounds['address'] = min(bounds['address'], max(0.440, xr - 0.038))
+            found_todofuken_subheader = True
             header_bottom = max(header_bottom, yb + 0.002)
         elif ('職業' in txt or '代表者' in txt) and 0.72 <= xr <= 0.86:
             bounds['occupation'] = min(max(0.73, xr - 0.025), 0.81)
             header_bottom = max(header_bottom, yb + 0.002)
         elif '備考' in txt and xr >= 0.87:
             bounds['note'] = max(0.87, xr - 0.02)
+
+    if found_todofuken_subheader and bounds['date'] > bounds['address'] - 0.045:
+        bounds['date'] = max(0.385, bounds['address'] - 0.048)
 
     # date 列が右寄り（例: 0.528）になった場合、住所列開始境界が date 列より左に来ないよう整合を取る
     if bounds['address'] < bounds['date'] + 0.04:

@@ -128,6 +128,33 @@ class TestExtractDonors(unittest.TestCase):
         self.assertEqual(len(deduped), 2)
         self.assertEqual(deduped[0]['payer_name'], '自由民主党島根県支部連合会')
 
+    def test_calibrate_son7_todofuken_subheader_narrow_date(self):
+        # 100100_0041.pdf (あきの公造後援会) パターン: 「都道府県、郡及び市区町村」サブヘッダありで date が左寄り
+        w, h = 2400.0, 1700.0
+        words = [
+            {'t': '寄附者の氏名', 'x': 0.12 * w, 'y': 0.17 * h, 'w': 120, 'h': 20},
+            {'t': '金額', 'x': 0.35 * w, 'y': 0.17 * h, 'w': 60, 'h': 20},
+            {'t': '都', 'x': 0.485 * w, 'y': 0.201 * h, 'w': 18, 'h': 18},
+            {'t': '道', 'x': 0.494 * w, 'y': 0.201 * h, 'w': 18, 'h': 18},
+            {'t': '府', 'x': 0.502 * w, 'y': 0.201 * h, 'w': 18, 'h': 18},
+            {'t': '県', 'x': 0.511 * w, 'y': 0.201 * h, 'w': 18, 'h': 18},
+            {'t': '1', 'x': 0.10 * w, 'y': 0.23 * h, 'w': 15, 'h': 20},
+            {'t': '秋山直樹', 'x': 0.125 * w, 'y': 0.23 * h, 'w': 90, 'h': 20},
+            {'t': '100,000', 'x': 0.346 * w, 'y': 0.23 * h, 'w': 80, 'h': 20},
+            {'t': 'R7/5/2', 'x': 0.409 * w, 'y': 0.23 * h, 'w': 60, 'h': 20},
+            {'t': '福岡県北九州市戸畑区', 'x': 0.454 * w, 'y': 0.23 * h, 'w': 160, 'h': 20},
+            {'t': '東大谷1-8-5', 'x': 0.620 * w, 'y': 0.23 * h, 'w': 100, 'h': 20},
+            {'t': '会社社長', 'x': 0.786 * w, 'y': 0.23 * h, 'w': 80, 'h': 20},
+        ]
+        items, dtype = exd.parse_son7_ocr_page({'text': '(その7) 寄附の内訳 1.個人', 'words': words, 'img_w': w, 'img_h': h})
+        self.assertEqual(dtype, '個人')
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]['payer_name'], '秋山直樹')
+        self.assertEqual(items[0]['amount'], 100000)
+        self.assertEqual(items[0]['transaction_date'], 'R7/5/2')
+        self.assertEqual(items[0]['payer_address'], '福岡県北九州市戸畑区東大谷1-8-5')
+        self.assertEqual(items[0]['payer_occupation'], '会社社長')
+
 
 if __name__ == '__main__':
     unittest.main()
