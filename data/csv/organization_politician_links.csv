@@ -1,0 +1,1734 @@
+﻿link_id,org_id,politician_id,fiscal_year,is_primary,match_status,ocr_verified,source_candidate_name,created_at
+1,1,1,R6,1,matched_official_name,exact,逢沢 一郎,2026-12-01 12:07:40
+2,2,1,R6,1,matched_official_name,exact,逢沢 一郎,2026-12-01 12:07:40
+3,3,466,R6,1,matched_official_name,exact,青木 愛,2026-12-01 12:07:40
+4,4,466,R6,1,matched_official_name,exact,青木 愛,2026-12-01 12:07:40
+5,5,466,R6,1,matched_official_name,exact,青木 愛,2026-12-01 12:07:40
+6,6,467,R6,1,matched_official_name,partial,青木 一彦,2026-12-01 12:07:40
+7,7,467,R6,1,matched_official_name,partial,青木 一彦,2026-12-01 12:07:40
+8,8,467,R6,1,matched_official_name,partial,青木 一彦,2026-12-01 12:07:40
+9,9,468,R6,1,matched_official_name,exact,青島 健太,2026-12-01 12:07:40
+10,10,468,R6,1,matched_official_name,exact,青島 健太,2026-12-01 12:07:40
+11,11,468,R6,1,matched_official_name,exact,青島 健太,2026-12-01 12:07:40
+12,12,4,R6,1,matched_official_name,exact,青山 繁晴,2026-12-01 12:07:40
+13,17,469,R6,1,matched_official_name,exact,赤松 健,2026-12-01 12:07:40
+14,18,469,R6,1,matched_official_name,exact,赤松 健,2026-12-01 12:07:40
+15,19,470,R6,1,matched_official_name,exact,秋野 公造,2026-12-01 12:07:40
+16,20,470,R6,1,matched_official_name,exact,秋野 公造,2026-12-01 12:07:40
+17,21,471,R6,1,matched_official_name,exact,浅尾 慶一郎,2026-12-01 12:07:40
+18,22,11,R6,1,matched_official_name,exact,浅野 哲,2026-12-01 12:07:40
+19,23,473,R6,1,matched_official_name,exact,朝日 健太郎,2026-12-01 12:07:40
+20,25,14,R6,1,matched_official_name,exact,畦元 将吾,2026-12-01 12:07:40
+21,26,15,R6,1,matched_official_name,exact,麻生 太郎,2026-12-01 12:07:40
+22,27,474,R6,1,matched_official_name,exact,阿達 雅志,2026-12-01 12:07:40
+23,28,474,R6,1,matched_official_name,exact,阿達 雅志,2026-12-01 12:07:40
+24,29,18,R6,1,matched_alias,exact,阿部 俊子,2026-12-01 12:07:40
+25,30,18,R6,1,matched_alias,exact,阿部 俊子,2026-12-01 12:07:40
+26,31,18,R6,1,matched_alias,exact,阿部 俊子,2026-12-01 12:07:40
+27,33,20,R6,1,matched_official_name,exact,有田 芳生,2026-12-01 12:07:40
+28,34,477,R6,1,matched_official_name,exact,有村 治子,2026-12-01 12:07:40
+29,35,477,R6,1,matched_official_name,exact,有村 治子,2026-12-01 12:07:40
+30,36,21,R6,1,matched_alias,exact,安藤 高夫,2026-12-01 12:07:40
+31,37,478,R6,1,matched_official_name,exact,安藤 裕,2026-12-01 12:07:40
+32,39,24,R6,1,matched_official_name,exact,池下 卓,2026-12-01 12:07:40
+33,41,27,R6,1,matched_official_name,exact,石井 啓一,2026-12-01 12:07:40
+34,42,481,R6,1,matched_official_name,exact,石井 準一,2026-12-01 12:07:40
+35,44,482,R6,1,matched_official_name,exact,石井 浩郎,2026-12-01 12:07:40
+36,46,483,R6,1,matched_official_name,exact,石井 苗子,2026-12-01 12:07:40
+37,47,483,R6,1,matched_official_name,exact,石井 苗子,2026-12-01 12:07:40
+38,48,483,R6,1,matched_official_name,partial,石井 苗子,2026-12-01 12:07:40
+39,52,635,R6,1,matched_alias,exact,石﨑 聖子,2026-12-01 12:07:40
+40,53,635,R6,1,matched_alias,exact,石﨑 聖子,2026-12-01 12:07:40
+41,54,635,R6,1,matched_alias,exact,石﨑 聖子,2026-12-01 12:07:40
+42,55,635,R6,1,matched_alias,exact,石﨑 聖子,2026-12-01 12:07:40
+43,57,32,R6,1,matched_official_name,exact,石田 真敏,2026-12-01 12:07:40
+44,58,32,R6,1,matched_official_name,exact,石田 真敏,2026-12-01 12:07:40
+45,59,487,R6,1,matched_official_name,exact,石田 昌宏,2026-12-01 12:07:40
+46,60,487,R6,1,matched_official_name,exact,石田 昌宏,2026-12-01 12:07:40
+47,61,35,R6,1,matched_official_name,exact,石破 茂,2026-12-01 12:07:40
+48,62,488,R6,1,matched_official_name,exact,石橋 通宏,2026-12-01 12:07:40
+49,63,488,R6,1,matched_official_name,exact,石橋 通宏,2026-12-01 12:07:40
+50,64,36,R6,1,matched_official_name,exact,石橋 林太郎,2026-12-01 12:07:40
+51,65,36,R6,1,matched_official_name,exact,石橋 林太郎,2026-12-01 12:07:40
+52,69,491,R6,1,matched_variant_name,exact,礒﨑 哲史,2026-12-01 12:07:40
+53,70,491,R6,1,matched_variant_name,partial,礒﨑 哲史,2026-12-01 12:07:40
+54,71,491,R6,1,matched_variant_name,index_fallback,礒﨑 哲史,2026-12-01 12:07:40
+55,72,40,R6,1,matched_official_name,exact,井出 庸生,2026-12-01 12:07:40
+56,73,43,R6,1,matched_official_name,exact,伊藤 信太郎,2026-12-01 12:07:40
+57,74,44,R6,1,matched_official_name,exact,伊藤 忠彦,2026-12-01 12:07:40
+58,75,44,R6,1,matched_official_name,exact,伊藤 忠彦,2026-12-01 12:07:40
+59,76,45,R6,1,matched_official_name,exact,伊藤 達也,2026-12-01 12:07:40
+60,77,46,R6,1,matched_official_name,exact,伊東 信久,2026-12-01 12:07:40
+61,78,49,R6,1,matched_official_name,exact,稲田 朋美,2026-12-01 12:07:40
+62,80,70,R6,1,matched_alias,exact,井之上 智子,2026-12-01 12:07:40
+63,81,70,R6,1,matched_alias,exact,井之上 智子,2026-12-01 12:07:40
+64,82,55,R6,1,matched_official_name,index_fallback,井上 英孝,2026-12-01 12:07:40
+65,83,496,R6,1,matched_official_name,exact,井上 義行,2026-12-01 12:07:40
+66,84,496,R6,1,matched_official_name,exact,井上 義行,2026-12-01 12:07:40
+67,85,497,R6,1,matched_official_name,partial,猪口 邦子,2026-12-01 12:07:40
+68,86,497,R6,1,matched_official_name,partial,猪口 邦子,2026-12-01 12:07:40
+69,87,498,R6,1,matched_official_name,exact,猪瀬 直樹,2026-12-01 12:07:40
+70,88,498,R6,1,matched_official_name,exact,猪瀬 直樹,2026-12-01 12:07:40
+71,89,58,R6,1,matched_official_name,exact,井林 辰憲,2026-12-01 12:07:40
+72,90,500,R6,1,matched_official_name,exact,今井 絵理子,2026-12-01 12:07:40
+73,91,500,R6,1,matched_official_name,exact,今井 絵理子,2026-12-01 12:07:40
+74,94,62,R6,1,matched_official_name,exact,岩田 和親,2026-12-01 12:07:40
+75,95,64,R6,1,matched_official_name,exact,岩屋 毅,2026-12-01 12:07:40
+76,96,504,R6,1,matched_alias,partial,犬童 周作,2026-12-01 12:07:40
+77,97,65,R6,1,matched_official_name,exact,上杉 謙太郎,2026-12-01 12:07:40
+78,98,65,R6,1,matched_official_name,exact,上杉 謙太郎,2026-12-01 12:07:40
+79,99,505,R6,1,matched_official_name,exact,上田 勇,2026-12-01 12:07:40
+80,100,505,R6,1,matched_official_name,exact,上田 勇,2026-12-01 12:07:40
+81,101,505,R6,1,matched_official_name,exact,上田 勇,2026-12-01 12:07:40
+82,102,67,R6,1,matched_official_name,exact,上野 賢一郎,2026-12-01 12:07:40
+83,103,507,R6,1,matched_alias,exact,上野 蛍,2026-12-01 12:07:40
+84,106,72,R6,1,matched_official_name,partial,臼木 秀剛,2026-12-01 12:07:40
+85,108,75,R6,1,matched_official_name,exact,浦野 靖人,2026-12-01 12:07:40
+86,110,513,R6,1,matched_official_name,exact,江島 潔,2026-12-01 12:07:40
+87,112,77,R6,1,matched_official_name,exact,江渡 聡徳,2026-12-01 12:07:40
+88,113,77,R6,1,matched_official_name,exact,江渡 聡徳,2026-12-01 12:07:40
+89,119,78,R6,1,matched_official_name,exact,江藤 拓,2026-12-01 12:07:40
+90,120,80,R6,1,matched_alias,partial,英利 アリフェヤー,2026-12-01 12:07:40
+91,121,81,R6,1,matched_official_name,exact,遠藤 敬,2026-12-01 12:07:40
+92,126,515,R6,1,matched_official_name,exact,大家 敏志,2026-12-01 12:07:40
+93,127,83,R6,1,matched_official_name,exact,大岡 敏孝,2026-12-01 12:07:40
+94,130,84,R6,1,matched_official_name,exact,大串 正樹,2026-12-01 12:07:40
+95,133,516,R6,1,matched_official_name,exact,大島 九州男,2026-12-01 12:07:40
+96,134,516,R6,1,matched_official_name,exact,大島 九州男,2026-12-01 12:07:40
+97,136,392,R6,1,matched_alias,exact,大塚 珠代,2026-12-01 12:07:40
+98,139,89,R6,1,matched_official_name,exact,大野 敬太郎,2026-12-01 12:07:40
+99,141,90,R6,1,matched_official_name,exact,大森 江里子,2026-12-01 12:07:40
+100,142,90,R6,1,matched_official_name,exact,大森 江里子,2026-12-01 12:07:40
+101,147,694,R6,1,matched_alias,exact,小川 惠里子,2026-12-01 12:07:40
+102,148,694,R6,1,matched_alias,exact,小川 惠里子,2026-12-01 12:07:40
+103,149,520,R6,1,matched_official_name,exact,小川 克巳,2026-12-01 12:07:40
+104,150,95,R6,1,matched_official_name,exact,小川 淳也,2026-12-01 12:07:40
+105,151,95,R6,1,matched_official_name,exact,小川 淳也,2026-12-01 12:07:40
+106,153,96,R6,1,matched_official_name,exact,奥下 剛光,2026-12-01 12:07:40
+107,157,98,R6,1,matched_variant_name,exact,尾﨑 正直,2026-12-01 12:07:40
+108,159,99,R6,1,matched_official_name,exact,小里 泰弘,2026-12-01 12:07:40
+109,163,523,R6,1,matched_variant_name,partial,小澤 雅仁,2026-12-01 12:07:40
+110,164,523,R6,1,matched_variant_name,partial,小澤 雅仁,2026-12-01 12:07:40
+111,167,524,R6,1,matched_official_name,exact,越智 俊之,2026-12-01 12:07:40
+112,168,524,R6,1,matched_official_name,exact,越智 俊之,2026-12-01 12:07:40
+113,170,526,R6,1,matched_official_name,exact,鬼木 誠,2026-12-01 12:07:40
+114,171,526,R6,1,matched_official_name,partial,鬼木 誠,2026-12-01 12:07:40
+115,172,104,R6,1,matched_official_name,exact,小野寺 五典,2026-12-01 12:07:40
+116,173,106,R6,1,matched_official_name,exact,小渕 優子,2026-12-01 12:07:40
+117,174,107,R6,1,matched_official_name,exact,尾身 朝子,2026-12-01 12:07:40
+118,175,107,R6,1,matched_official_name,exact,尾身 朝子,2026-12-01 12:07:40
+119,176,107,R6,1,matched_official_name,exact,尾身 朝子,2026-12-01 12:07:40
+120,177,108,R6,1,matched_official_name,exact,河西 宏一,2026-12-01 12:07:40
+121,178,108,R6,1,matched_official_name,exact,河西 宏一,2026-12-01 12:07:40
+122,179,529,R6,1,matched_official_name,exact,梶原 大介,2026-12-01 12:07:40
+123,180,529,R6,1,matched_official_name,exact,梶原 大介,2026-12-01 12:07:40
+124,181,111,R6,1,matched_official_name,exact,梶山 弘志,2026-12-01 12:07:40
+125,182,530,R6,1,matched_official_name,partial,片山 さつき,2026-12-01 12:07:40
+126,183,530,R6,1,matched_official_name,partial,片山 さつき,2026-12-01 12:07:40
+127,184,531,R6,1,matched_official_name,exact,片山 大介,2026-12-01 12:07:40
+128,185,531,R6,1,matched_official_name,exact,片山 大介,2026-12-01 12:07:40
+129,186,113,R6,1,matched_official_name,exact,勝目 康,2026-12-01 12:07:40
+130,187,115,R6,1,matched_official_name,exact,加藤 勝信,2026-12-01 12:07:40
+131,188,118,R6,1,matched_official_name,exact,加藤 竜祥,2026-12-01 12:07:40
+132,189,120,R6,1,matched_official_name,exact,門山 宏哲,2026-12-01 12:07:40
+133,190,121,R6,1,matched_official_name,exact,金澤 結衣,2026-12-01 12:07:40
+134,191,122,R6,1,matched_official_name,index_fallback,金子 恵美,2026-12-01 12:07:40
+135,192,536,R6,1,matched_official_name,exact,金子 道仁,2026-12-01 12:07:40
+136,193,536,R6,1,matched_official_name,exact,金子 道仁,2026-12-01 12:07:40
+137,194,123,R6,1,matched_official_name,exact,金子 恭之,2026-12-01 12:07:40
+138,195,124,R6,1,matched_official_name,partial,金子 容三,2026-12-01 12:07:40
+139,196,125,R6,1,matched_official_name,exact,金村 龍那,2026-12-01 12:07:40
+140,198,537,R6,1,matched_alias,index_fallback,釜萢 敏,2026-12-01 12:07:40
+141,199,126,R6,1,matched_official_name,exact,上川 陽子,2026-12-01 12:07:40
+142,200,126,R6,1,matched_official_name,exact,上川 陽子,2026-12-01 12:07:40
+143,201,127,R6,1,matched_official_name,exact,神谷 裕,2026-12-01 12:07:40
+144,202,539,R6,1,matched_official_name,exact,神谷 政幸,2026-12-01 12:07:40
+145,203,539,R6,1,matched_official_name,exact,神谷 政幸,2026-12-01 12:07:40
+146,206,540,R6,1,matched_official_name,exact,川合 孝典,2026-12-01 12:07:40
+147,207,540,R6,1,matched_official_name,exact,川合 孝典,2026-12-01 12:07:40
+148,208,540,R6,1,matched_official_name,exact,川合 孝典,2026-12-01 12:07:40
+149,211,131,R6,1,matched_official_name,exact,川崎 秀人,2026-12-01 12:07:40
+150,212,131,R6,1,matched_alias,exact,川崎 秀人,2026-12-01 12:07:40
+151,216,133,R6,1,matched_official_name,exact,河野 義博,2026-12-01 12:07:40
+152,219,140,R6,1,matched_official_name,exact,菊田 真紀子,2026-12-01 12:07:40
+153,220,141,R6,1,matched_official_name,exact,岸 信千世,2026-12-01 12:07:40
+154,221,542,R6,1,matched_official_name,exact,岸 真紀子,2026-12-01 12:07:40
+155,222,542,R6,1,matched_official_name,exact,岸 真紀子,2026-12-01 12:07:40
+156,223,142,R6,1,matched_official_name,exact,岸田 文雄,2026-12-01 12:07:40
+157,224,543,R6,1,matched_official_name,exact,北村 経夫,2026-12-01 12:07:40
+158,225,546,R6,1,matched_official_name,mismatch_or_fallback,木村 英子,2026-12-01 12:07:40
+159,226,546,R6,1,matched_official_name,exact,木村 英子,2026-12-01 12:07:40
+160,227,148,R6,1,matched_official_name,exact,木村 次郎,2026-12-01 12:07:40
+161,228,148,R6,1,matched_official_name,exact,木村 次郎,2026-12-01 12:07:40
+162,229,547,R6,1,matched_official_name,partial,木村 義雄,2026-12-01 12:07:40
+163,231,149,R6,1,matched_official_name,exact,金城 泰邦,2026-12-01 12:07:40
+164,232,149,R6,1,matched_official_name,exact,金城 泰邦,2026-12-01 12:07:40
+165,233,549,R6,1,matched_official_name,exact,串田 誠一,2026-12-01 12:07:40
+166,234,151,R6,1,matched_official_name,exact,工藤 彰三,2026-12-01 12:07:40
+167,235,153,R6,1,matched_official_name,mismatch_or_fallback,国定 勇人,2026-12-01 12:07:40
+168,236,550,R6,1,matched_official_name,exact,窪田 哲也,2026-12-01 12:07:40
+169,237,550,R6,1,matched_official_name,exact,窪田 哲也,2026-12-01 12:07:40
+170,240,552,R6,1,matched_official_name,partial,見坂 茂範,2026-12-01 12:07:40
+171,241,552,R6,1,matched_official_name,exact,見坂 茂範,2026-12-01 12:07:40
+172,243,161,R6,1,matched_official_name,exact,小泉 進次郎,2026-12-01 12:07:40
+173,245,554,R6,1,matched_official_name,exact,上月 良祐,2026-12-01 12:07:40
+174,246,164,R6,1,matched_official_name,exact,高村 正大,2026-12-01 12:07:40
+175,247,555,R6,1,matched_alias,exact,郡山 玲,2026-12-01 12:07:40
+176,248,555,R6,1,matched_alias,index_fallback,郡山 玲,2026-12-01 12:07:40
+177,249,556,R6,1,matched_official_name,exact,古賀 千景,2026-12-01 12:07:40
+178,250,556,R6,1,matched_official_name,exact,古賀 千景,2026-12-01 12:07:40
+179,251,168,R6,1,matched_official_name,mismatch_or_fallback,輿水 恵一,2026-12-01 12:07:40
+180,252,168,R6,1,matched_official_name,partial,輿水 恵一,2026-12-01 12:07:40
+181,254,169,R6,1,matched_official_name,exact,小寺 裕雄,2026-12-01 12:07:40
+182,255,179,R6,1,matched_official_name,exact,後藤 茂之,2026-12-01 12:07:40
+183,256,567,R6,1,matched_official_name,exact,後藤 斎,2026-12-01 12:07:40
+184,257,561,R6,1,matched_official_name,exact,小西 洋之,2026-12-01 12:07:40
+185,259,173,R6,1,matched_official_name,exact,小林 鷹之,2026-12-01 12:07:40
+186,260,174,R6,1,matched_official_name,exact,小林 史明,2026-12-01 12:07:40
+187,261,175,R6,1,matched_official_name,exact,小森 卓郎,2026-12-01 12:07:40
+188,262,565,R6,1,matched_alias,exact,小鑓 隆史,2026-12-01 12:07:40
+189,264,184,R6,1,matched_official_name,index_fallback,齋藤 健,2026-12-01 12:07:40
+190,265,186,R6,1,matched_official_name,exact,齋藤 洋明,2026-12-01 12:07:40
+191,267,188,R6,1,matched_official_name,exact,坂井 学,2026-12-01 12:07:40
+192,268,189,R6,1,matched_official_name,exact,坂本 哲志,2026-12-01 12:07:40
+193,270,572,R6,1,matched_official_name,exact,櫻井 充,2026-12-01 12:07:40
+194,271,572,R6,1,matched_official_name,exact,櫻井 充,2026-12-01 12:07:40
+195,272,572,R6,1,matched_official_name,index_fallback,櫻井 充,2026-12-01 12:07:40
+196,275,192,R6,1,matched_official_name,exact,佐々木 紀,2026-12-01 12:07:40
+197,276,575,R6,1,matched_official_name,exact,佐藤 啓,2026-12-01 12:07:40
+198,281,194,R6,1,matched_official_name,exact,佐藤 英道,2026-12-01 12:07:40
+199,282,194,R6,1,matched_official_name,exact,佐藤 英道,2026-12-01 12:07:40
+200,291,197,R6,1,matched_official_name,exact,塩崎 彰久,2026-12-01 12:07:40
+201,294,198,R6,1,matched_official_name,exact,重徳 和彦,2026-12-01 12:07:40
+202,295,199,R6,1,matched_official_name,exact,繁本 護,2026-12-01 12:07:40
+203,296,199,R6,1,matched_official_name,exact,繁本 護,2026-12-01 12:07:40
+204,297,199,R6,1,matched_official_name,exact,繁本 護,2026-12-01 12:07:40
+205,299,579,R6,1,matched_official_name,exact,柴 愼一,2026-12-01 12:07:40
+206,300,579,R6,1,matched_official_name,mismatch_or_fallback,柴 愼一,2026-12-01 12:07:40
+207,301,580,R6,1,matched_official_name,exact,柴田 巧,2026-12-01 12:07:40
+208,302,580,R6,1,matched_official_name,exact,柴田 巧,2026-12-01 12:07:40
+209,303,581,R6,1,matched_official_name,exact,清水 真人,2026-12-01 12:07:40
+210,305,619,R6,1,matched_alias,exact,下村 清,2026-12-01 12:07:40
+211,306,619,R6,1,matched_alias,exact,下村 清,2026-12-01 12:07:40
+212,308,206,R6,1,matched_official_name,index_fallback,庄子 賢一,2026-12-01 12:07:40
+213,309,206,R6,1,matched_official_name,exact,庄子 賢一,2026-12-01 12:07:40
+214,310,206,R6,1,matched_official_name,exact,庄子 賢一,2026-12-01 12:07:40
+215,311,208,R6,1,matched_official_name,exact,新谷 正義,2026-12-01 12:07:40
+216,312,208,R6,1,matched_official_name,exact,新谷 正義,2026-12-01 12:07:40
+217,313,208,R6,1,matched_official_name,exact,新谷 正義,2026-12-01 12:07:40
+218,314,584,R6,1,matched_official_name,exact,進藤 金日子,2026-12-01 12:07:40
+219,315,584,R6,1,matched_official_name,exact,進藤 金日子,2026-12-01 12:07:40
+220,318,589,R6,1,matched_official_name,exact,杉尾 秀哉,2026-12-01 12:07:40
+221,321,212,R6,1,matched_official_name,exact,鈴木 馨祐,2026-12-01 12:07:40
+222,322,213,R6,1,matched_official_name,exact,鈴木 俊一,2026-12-01 12:07:40
+223,324,215,R6,1,matched_official_name,exact,鈴木 貴子,2026-12-01 12:07:40
+224,325,215,R6,1,matched_official_name,index_fallback,鈴木 貴子,2026-12-01 12:07:40
+225,326,218,R6,1,matched_official_name,exact,鈴木 隼人,2026-12-01 12:07:40
+226,327,592,R6,1,matched_official_name,index_fallback,鈴木 宗男,2026-12-01 12:07:40
+227,329,223,R6,1,matched_official_name,exact,関 健一郎,2026-12-01 12:07:40
+228,330,224,R6,1,matched_official_name,exact,関 芳弘,2026-12-01 12:07:40
+229,331,224,R6,1,matched_official_name,exact,関 芳弘,2026-12-01 12:07:40
+230,332,226,R6,1,matched_official_name,index_fallback,世耕 弘成,2026-12-01 12:07:40
+231,333,227,R6,1,matched_official_name,partial,瀬戸 隆一,2026-12-01 12:07:40
+232,335,229,R6,1,matched_official_name,partial,平 将明,2026-12-01 12:07:40
+233,338,230,R6,1,matched_official_name,exact,髙市 早苗,2026-12-01 12:07:40
+234,339,235,R6,1,matched_variant_name,exact,髙鳥 修一,2026-12-01 12:07:40
+235,342,598,R6,1,matched_official_name,exact,高橋 はるみ,2026-12-01 12:07:40
+236,347,601,R6,1,matched_official_name,exact,滝波 宏文,2026-12-01 12:07:40
+237,348,240,R6,1,matched_official_name,exact,武井 俊輔,2026-12-01 12:07:40
+238,349,602,R6,1,matched_official_name,exact,竹内 真二,2026-12-01 12:07:40
+239,350,602,R6,1,matched_official_name,partial,竹内 真二,2026-12-01 12:07:40
+240,355,241,R6,1,matched_official_name,exact,武田 良太,2026-12-01 12:07:40
+241,356,603,R6,1,matched_official_name,index_fallback,竹詰 仁,2026-12-01 12:07:40
+242,357,603,R6,1,matched_official_name,index_fallback,竹詰 仁,2026-12-01 12:07:40
+243,358,242,R6,1,matched_official_name,exact,武部 新,2026-12-01 12:07:40
+244,359,242,R6,1,matched_official_name,exact,武部 新,2026-12-01 12:07:40
+245,362,248,R6,1,matched_variant_name,partial,田中 和德,2026-12-01 12:07:40
+246,364,250,R6,1,matched_official_name,exact,田中 昌史,2026-12-01 12:07:40
+247,365,250,R6,1,matched_official_name,exact,田中 昌史,2026-12-01 12:07:40
+248,366,251,R6,1,matched_official_name,exact,田中 良生,2026-12-01 12:07:40
+249,367,252,R6,1,matched_official_name,exact,棚橋 泰文,2026-12-01 12:07:40
+250,368,606,R6,1,matched_official_name,exact,田名部 匡代,2026-12-01 12:07:40
+251,369,606,R6,1,matched_official_name,exact,田名部 匡代,2026-12-01 12:07:40
+252,370,253,R6,1,matched_official_name,partial,谷 公一,2026-12-01 12:07:40
+253,371,607,R6,1,matched_official_name,exact,谷合 正明,2026-12-01 12:07:40
+254,372,607,R6,1,matched_official_name,exact,谷合 正明,2026-12-01 12:07:40
+255,373,256,R6,1,matched_official_name,exact,田野瀬 太道,2026-12-01 12:07:40
+256,374,257,R6,1,matched_official_name,exact,田畑 裕明,2026-12-01 12:07:40
+257,375,258,R6,1,matched_official_name,exact,玉木 雄一郎,2026-12-01 12:07:40
+258,376,261,R6,1,matched_official_name,exact,田村 憲久,2026-12-01 12:07:40
+259,377,261,R6,1,matched_official_name,exact,田村 憲久,2026-12-01 12:07:40
+260,378,261,R6,1,matched_official_name,exact,田村 憲久,2026-12-01 12:07:40
+261,379,261,R6,1,matched_official_name,exact,田村 憲久,2026-12-01 12:07:40
+262,380,608,R6,1,matched_alias,partial,田村 麻美,2026-12-01 12:07:40
+263,381,608,R6,1,matched_alias,exact,田村 麻美,2026-12-01 12:07:40
+264,382,608,R6,1,matched_alias,exact,田村 麻美,2026-12-01 12:07:40
+265,386,264,R6,1,matched_official_name,exact,津島 淳,2026-12-01 12:07:40
+266,387,611,R6,1,matched_pdf_ocr_override,mismatch_or_fallback,津島 淳,2026-12-01 12:07:40
+267,388,264,R6,1,matched_official_name,index_fallback,津島 淳,2026-12-01 12:07:40
+268,389,270,R6,1,matched_official_name,exact,角田 秀穂,2026-12-01 12:07:40
+269,390,270,R6,1,matched_official_name,exact,角田 秀穂,2026-12-01 12:07:40
+270,392,612,R6,1,matched_official_name,exact,鶴保 庸介,2026-12-01 12:07:40
+271,393,271,R6,1,matched_official_name,exact,寺田 稔,2026-12-01 12:07:40
+272,394,614,R6,1,matched_official_name,exact,天畠 大輔,2026-12-01 12:07:40
+273,395,614,R6,1,matched_official_name,exact,天畠 大輔,2026-12-01 12:07:40
+274,396,617,R6,1,matched_alias,exact,土肥 理緒,2026-12-01 12:07:40
+275,397,617,R6,1,matched_alias,partial,土肥 理緒,2026-12-01 12:07:40
+276,398,618,R6,1,matched_official_name,exact,堂込 麻紀子,2026-12-01 12:07:40
+277,400,272,R6,1,matched_official_name,exact,渡海 紀三朗,2026-12-01 12:07:40
+278,401,274,R6,1,matched_official_name,exact,冨樫 博之,2026-12-01 12:07:40
+279,403,624,R6,1,matched_alias,exact,永江 孝子,2026-12-01 12:07:40
+280,407,280,R6,1,matched_official_name,exact,中川 宏昌,2026-12-01 12:07:40
+281,408,280,R6,1,matched_official_name,exact,中川 宏昌,2026-12-01 12:07:40
+282,409,280,R6,1,matched_official_name,exact,中川 宏昌,2026-12-01 12:07:40
+283,410,281,R6,1,matched_official_name,exact,中川 康洋,2026-12-01 12:07:40
+284,411,281,R6,1,matched_official_name,exact,中川 康洋,2026-12-01 12:07:40
+285,415,620,R6,1,matched_official_name,partial,中曽根 弘文,2026-12-01 12:07:40
+286,416,282,R6,1,matched_official_name,exact,中曽根 康隆,2026-12-01 12:07:40
+287,417,285,R6,1,matched_official_name,exact,中田 宏,2026-12-01 12:07:40
+288,418,285,R6,1,matched_official_name,exact,中田 宏,2026-12-01 12:07:40
+289,419,285,R6,1,matched_official_name,exact,中田 宏,2026-12-01 12:07:40
+290,420,285,R6,1,matched_official_name,exact,中田 宏,2026-12-01 12:07:40
+291,421,283,R6,1,matched_official_name,index_fallback,中谷 元,2026-12-01 12:07:40
+292,422,283,R6,1,matched_official_name,exact,中谷 元,2026-12-01 12:07:40
+293,423,287,R6,1,matched_official_name,exact,中西 健治,2026-12-01 12:07:40
+294,424,622,R6,1,matched_official_name,exact,中西 祐介,2026-12-01 12:07:40
+295,425,622,R6,1,matched_official_name,exact,中西 祐介,2026-12-01 12:07:40
+296,426,622,R6,1,matched_official_name,exact,中西 祐介,2026-12-01 12:07:40
+297,427,625,R6,1,matched_official_name,exact,長浜 博行,2026-12-01 12:07:40
+298,428,292,R6,1,matched_official_name,exact,中村 裕之,2026-12-01 12:07:40
+299,438,306,R6,1,matched_official_name,exact,西岡 秀子,2026-12-01 12:07:40
+300,440,308,R6,1,matched_official_name,exact,西園 勝秀,2026-12-01 12:07:40
+301,441,312,R6,1,matched_official_name,exact,西村 明宏,2026-12-01 12:07:40
+302,442,314,R6,1,matched_official_name,exact,西村 康稔,2026-12-01 12:07:40
+303,443,319,R6,1,matched_official_name,partial,額賀 福志郎,2026-12-01 12:07:40
+304,444,320,R6,1,matched_official_name,exact,沼崎 満子,2026-12-01 12:07:40
+305,445,320,R6,1,matched_official_name,exact,沼崎 満子,2026-12-01 12:07:40
+306,446,321,R6,1,matched_official_name,exact,根本 拓,2026-12-01 12:07:40
+307,447,632,R6,1,matched_official_name,exact,野上 浩太郎,2026-12-01 12:07:40
+308,448,323,R6,1,matched_official_name,exact,野田 聖子,2026-12-01 12:07:40
+309,449,326,R6,1,matched_official_name,partial,野間 健,2026-12-01 12:07:40
+310,450,634,R6,1,matched_official_name,exact,芳賀 道也,2026-12-01 12:07:40
+311,451,329,R6,1,matched_official_name,exact,萩原 佳,2026-12-01 12:07:40
+312,455,330,R6,1,matched_official_name,exact,橋本 岳,2026-12-01 12:07:40
+313,456,330,R6,1,matched_official_name,exact,橋本 岳,2026-12-01 12:07:40
+314,457,586,R6,1,matched_alias,exact,橋本 英子,2026-12-01 12:07:40
+315,458,586,R6,1,matched_alias,exact,橋本 英子,2026-12-01 12:07:40
+316,459,637,R6,1,matched_official_name,exact,長谷川 岳,2026-12-01 12:07:40
+317,460,332,R6,1,matched_official_name,exact,長谷川 淳二,2026-12-01 12:07:40
+318,461,638,R6,1,matched_official_name,exact,長谷川 英晴,2026-12-01 12:07:40
+319,462,638,R6,1,matched_official_name,exact,長谷川 英晴,2026-12-01 12:07:40
+320,465,334,R6,1,matched_official_name,partial,鳩山 二郎,2026-12-01 12:07:40
+321,466,335,R6,1,matched_official_name,exact,葉梨 康弘,2026-12-01 12:07:40
+322,470,640,R6,1,matched_official_name,exact,浜口 誠,2026-12-01 12:07:40
+323,471,640,R6,1,matched_official_name,exact,浜口 誠,2026-12-01 12:07:40
+324,472,640,R6,1,matched_official_name,exact,浜口 誠,2026-12-01 12:07:40
+325,473,640,R6,1,matched_official_name,exact,浜口 誠,2026-12-01 12:07:40
+326,474,640,R6,1,matched_official_name,exact,浜口 誠,2026-12-01 12:07:40
+327,478,336,R6,1,matched_official_name,partial,浜田 靖一,2026-12-01 12:07:40
+328,479,336,R6,1,matched_official_name,partial,浜田 靖一,2026-12-01 12:07:40
+329,480,337,R6,1,matched_variant_name,exact,濵地 雅一,2026-12-01 12:07:40
+330,481,337,R6,1,matched_variant_name,exact,濵地 雅一,2026-12-01 12:07:40
+331,482,641,R6,1,matched_variant_name,exact,濱野 喜史,2026-12-01 12:07:40
+332,483,641,R6,1,matched_variant_name,exact,濱野 喜史,2026-12-01 12:07:40
+333,485,339,R6,1,matched_official_name,exact,林 芳正,2026-12-01 12:07:40
+334,490,645,R6,1,matched_official_name,exact,東野 秀樹,2026-12-01 12:07:40
+335,491,645,R6,1,matched_official_name,exact,東野 秀樹,2026-12-01 12:07:40
+336,495,345,R6,1,matched_official_name,exact,平井 卓也,2026-12-01 12:07:40
+337,497,647,R6,1,matched_official_name,exact,平木 大作,2026-12-01 12:07:40
+338,498,647,R6,1,matched_official_name,exact,平木 大作,2026-12-01 12:07:40
+339,499,347,R6,1,matched_official_name,index_fallback,平沢 勝栄,2026-12-01 12:07:40
+340,500,348,R6,1,matched_official_name,exact,平沼 正二郎,2026-12-01 12:07:40
+341,501,349,R6,1,matched_official_name,exact,平林 晃,2026-12-01 12:07:40
+342,502,349,R6,1,matched_official_name,exact,平林 晃,2026-12-01 12:07:40
+343,503,650,R6,1,matched_official_name,partial,広田 一,2026-12-01 12:07:40
+344,504,651,R6,1,matched_official_name,exact,福岡 資麿,2026-12-01 12:07:40
+345,505,353,R6,1,matched_official_name,exact,福重 隆浩,2026-12-01 12:07:40
+346,506,353,R6,1,matched_official_name,exact,福重 隆浩,2026-12-01 12:07:40
+347,507,653,R6,1,matched_official_name,exact,福島 みずほ,2026-12-01 12:07:40
+348,508,356,R6,1,matched_official_name,exact,福田 達夫,2026-12-01 12:07:40
+349,509,654,R6,1,matched_official_name,exact,福山 哲郎,2026-12-01 12:07:40
+350,510,656,R6,1,matched_official_name,partial,藤井 一博,2026-12-01 12:07:40
+351,511,656,R6,1,matched_official_name,partial,藤井 一博,2026-12-01 12:07:40
+352,512,657,R6,1,matched_official_name,index_fallback,藤川 政人,2026-12-01 12:07:40
+353,513,658,R6,1,matched_official_name,exact,藤木 眞也,2026-12-01 12:07:40
+354,514,658,R6,1,matched_official_name,partial,藤木 眞也,2026-12-01 12:07:40
+355,521,367,R6,1,matched_official_name,partial,船田 元,2026-12-01 12:07:40
+356,522,659,R6,1,matched_official_name,exact,船橋 利実,2026-12-01 12:07:40
+357,523,368,R6,1,matched_official_name,exact,古井 康介,2026-12-01 12:07:40
+358,524,661,R6,1,matched_official_name,exact,古川 俊治,2026-12-01 12:07:40
+359,525,371,R6,1,matched_official_name,exact,古川 元久,2026-12-01 12:07:40
+360,526,372,R6,1,matched_official_name,exact,古川 康,2026-12-01 12:07:40
+361,527,373,R6,1,matched_official_name,exact,古川 禎久,2026-12-01 12:07:40
+362,528,374,R6,1,matched_official_name,exact,古屋 圭司,2026-12-01 12:07:40
+363,529,377,R6,1,matched_official_name,exact,細田 健一,2026-12-01 12:07:40
+364,531,379,R6,1,matched_official_name,exact,堀内 詔子,2026-12-01 12:07:40
+365,533,664,R6,1,matched_official_name,exact,本田 顕子,2026-12-01 12:07:40
+366,534,664,R6,1,matched_official_name,partial,本田 顕子,2026-12-01 12:07:40
+367,535,665,R6,1,matched_official_name,exact,舞立 昇治,2026-12-01 12:07:40
+368,538,382,R6,1,matched_official_name,partial,前原 誠司,2026-12-01 12:07:40
+369,540,383,R6,1,matched_official_name,exact,牧島 かれん,2026-12-01 12:07:40
+370,546,670,R6,1,matched_official_name,exact,松下 新平,2026-12-01 12:07:40
+371,547,386,R6,1,matched_official_name,exact,松島 みどり,2026-12-01 12:07:40
+372,548,673,R6,1,matched_official_name,exact,松村 祥史,2026-12-01 12:07:40
+373,550,674,R6,1,matched_official_name,exact,松山 政司,2026-12-01 12:07:40
+374,554,677,R6,1,matched_official_name,exact,水岡 俊一,2026-12-01 12:07:40
+375,555,677,R6,1,matched_official_name,exact,水岡 俊一,2026-12-01 12:07:40
+376,556,396,R6,1,matched_official_name,exact,三反園 訓,2026-12-01 12:07:40
+377,557,397,R6,1,matched_official_name,exact,三谷 英弘,2026-12-01 12:07:40
+378,558,398,R6,1,matched_official_name,exact,三ッ林 裕巳,2026-12-01 12:07:40
+379,559,401,R6,1,matched_official_name,exact,御法川 信英,2026-12-01 12:07:40
+380,561,679,R6,1,matched_alias,exact,三原 順子,2026-12-01 12:07:40
+381,566,680,R6,1,matched_official_name,exact,宮崎 勝,2026-12-01 12:07:40
+382,567,680,R6,1,matched_official_name,exact,宮崎 勝,2026-12-01 12:07:40
+383,571,681,R6,1,matched_variant_name,exact,宮澤 洋一,2026-12-01 12:07:40
+384,572,406,R6,1,matched_official_name,exact,宮路 拓馬,2026-12-01 12:07:40
+385,573,405,R6,1,matched_official_name,partial,宮下 一郎,2026-12-01 12:07:40
+386,574,405,R6,1,matched_official_name,index_fallback,宮下 一郎,2026-12-01 12:07:40
+387,575,405,R6,1,matched_official_name,exact,宮下 一郎,2026-12-01 12:07:40
+388,576,687,R6,1,matched_alias,index_fallback,三好 雅子,2026-12-01 12:07:40
+389,577,687,R6,1,matched_alias,index_fallback,三好 雅子,2026-12-01 12:07:40
+390,578,410,R6,1,matched_official_name,exact,武藤 容治,2026-12-01 12:07:40
+391,579,410,R6,1,matched_official_name,exact,武藤 容治,2026-12-01 12:07:40
+392,580,413,R6,1,matched_official_name,exact,村岡 敏英,2026-12-01 12:07:40
+393,581,414,R6,1,matched_official_name,exact,村上 誠一郎,2026-12-01 12:07:40
+394,582,414,R6,1,matched_official_name,exact,村上 誠一郎,2026-12-01 12:07:40
+395,583,685,R6,1,matched_official_name,exact,村田 享子,2026-12-01 12:07:40
+396,584,685,R6,1,matched_official_name,exact,村田 享子,2026-12-01 12:07:40
+397,585,417,R6,1,matched_official_name,exact,茂木 敏充,2026-12-01 12:07:40
+398,586,418,R6,1,matched_official_name,exact,森 英介,2026-12-01 12:07:40
+399,587,420,R6,1,matched_alias,exact,森 千里,2026-12-01 12:07:40
+400,588,688,R6,1,matched_alias,index_fallback,森 裕子,2026-12-01 12:07:40
+401,591,422,R6,1,matched_official_name,exact,森山 裕,2026-12-01 12:07:40
+402,592,423,R6,1,matched_official_name,exact,盛山 正仁,2026-12-01 12:07:40
+403,593,423,R6,1,matched_official_name,partial,盛山 正仁,2026-12-01 12:07:40
+404,595,424,R6,1,matched_alias,exact,保岡 広武,2026-12-01 12:07:40
+405,596,424,R6,1,matched_alias,exact,保岡 広武,2026-12-01 12:07:40
+406,597,424,R6,1,matched_alias,exact,保岡 広武,2026-12-01 12:07:40
+407,598,425,R6,1,matched_official_name,exact,簗 和生,2026-12-01 12:07:40
+408,604,426,R6,1,matched_official_name,exact,山岡 達丸,2026-12-01 12:07:40
+409,605,427,R6,1,matched_official_name,exact,山際 大志郎,2026-12-01 12:07:40
+410,608,428,R6,1,matched_official_name,partial,山口 俊一,2026-12-01 12:07:40
+411,609,430,R6,1,matched_official_name,partial,山口 壯,2026-12-01 12:07:40
+412,614,691,R6,1,matched_official_name,exact,山崎 正昭,2026-12-01 12:07:40
+413,615,431,R6,1,matched_official_name,exact,山崎 正恭,2026-12-01 12:07:40
+414,616,431,R6,1,matched_official_name,exact,山崎 正恭,2026-12-01 12:07:40
+415,620,692,R6,1,matched_official_name,exact,山下 雄平,2026-12-01 12:07:40
+416,621,695,R6,1,matched_official_name,exact,山田 太郎,2026-12-01 12:07:40
+417,622,695,R6,1,matched_official_name,exact,山田 太郎,2026-12-01 12:07:40
+418,623,695,R6,1,matched_official_name,exact,山田 太郎,2026-12-01 12:07:40
+419,626,696,R6,1,matched_official_name,exact,山田 宏,2026-12-01 12:07:40
+420,627,696,R6,1,matched_official_name,exact,山田 宏,2026-12-01 12:07:40
+421,628,696,R6,1,matched_official_name,exact,山田 宏,2026-12-01 12:07:40
+422,629,698,R6,1,matched_official_name,mismatch_or_fallback,山中 泉,2026-12-01 12:07:40
+423,631,439,R6,1,matched_official_name,exact,山本 左近,2026-12-01 12:07:40
+424,632,439,R6,1,matched_official_name,exact,山本 左近,2026-12-01 12:07:40
+425,633,439,R6,1,matched_official_name,exact,山本 左近,2026-12-01 12:07:40
+426,634,701,R6,1,matched_official_name,exact,山本 順三,2026-12-01 12:07:40
+427,640,703,R6,1,matched_official_name,exact,横山 信一,2026-12-01 12:07:40
+428,643,705,R6,1,matched_official_name,exact,吉川 沙織,2026-12-01 12:07:40
+429,644,705,R6,1,matched_official_name,exact,吉川 沙織,2026-12-01 12:07:40
+430,646,445,R6,1,matched_official_name,exact,吉川 里奈,2026-12-01 12:07:40
+431,647,446,R6,1,matched_official_name,exact,吉田 真次,2026-12-01 12:07:40
+432,648,446,R6,1,matched_official_name,partial,吉田 真次,2026-12-01 12:07:40
+433,654,447,R6,1,matched_official_name,exact,吉田 宣弘,2026-12-01 12:07:40
+434,655,447,R6,1,matched_official_name,exact,吉田 宣弘,2026-12-01 12:07:40
+435,660,451,R6,1,matched_official_name,exact,笠 浩史,2026-12-01 12:07:40
+436,661,453,R6,1,matched_official_name,exact,若林 健太,2026-12-01 12:07:40
+437,666,464,R6,1,matched_official_name,exact,和田 政宗,2026-12-01 12:07:40
+438,667,464,R6,1,matched_official_name,exact,和田 政宗,2026-12-01 12:07:40
+439,668,465,R6,1,matched_official_name,exact,和田 義明,2026-12-01 12:07:40
+440,669,712,R6,1,matched_official_name,exact,渡辺 猛之,2026-12-01 12:07:40
+441,670,712,R6,1,matched_official_name,exact,渡辺 猛之,2026-12-01 12:07:40
+1765,1,1,R7,1,matched_official_name,exact,逢沢 一郎,2026-12-01 15:30:12
+1766,2,1,R7,1,matched_official_name,exact,逢沢 一郎,2026-12-01 15:30:13
+1767,3,466,R7,1,matched_official_name,partial,青木 愛,2026-12-01 15:30:13
+1768,4,466,R7,1,matched_official_name,partial,青木 愛,2026-12-01 15:30:13
+1769,5,466,R7,1,matched_official_name,partial,青木 愛,2026-12-01 15:30:13
+1770,6,467,R7,1,matched_official_name,exact,青木 一彦,2026-12-01 15:30:13
+1771,7,467,R7,1,matched_official_name,exact,青木 一彦,2026-12-01 15:30:13
+1772,8,467,R7,1,matched_official_name,exact,青木 一彦,2026-12-01 15:30:13
+1773,9,468,R7,1,matched_official_name,exact,青島 健太,2026-12-01 15:30:13
+1774,10,468,R7,1,matched_official_name,exact,青島 健太,2026-12-01 15:30:13
+1775,11,468,R7,1,matched_official_name,exact,青島 健太,2026-12-01 15:30:13
+1776,2814,4,R7,1,matched_official_name,exact,青山 繁晴,2026-12-01 15:30:13
+1777,17,469,R7,1,matched_official_name,exact,赤松 健,2026-12-01 15:30:13
+1778,18,469,R7,1,matched_official_name,exact,赤松 健,2026-12-01 15:30:13
+1779,19,470,R7,1,matched_official_name,exact,秋野 公造,2026-12-01 15:30:13
+1780,20,470,R7,1,matched_official_name,partial,秋野 公造,2026-12-01 15:30:13
+1781,21,471,R7,1,matched_official_name,exact,浅尾 慶一郎,2026-12-01 15:30:13
+1782,22,11,R7,1,matched_official_name,mismatch_or_fallback,浅野 哲,2026-12-01 15:30:13
+1783,23,473,R7,1,matched_official_name,exact,朝日 健太郎,2026-12-01 15:30:13
+1784,26,15,R7,1,matched_official_name,partial,麻生 太郎,2026-12-01 15:30:13
+1785,27,474,R7,1,matched_official_name,partial,阿達 雅志,2026-12-01 15:30:13
+1786,28,474,R7,1,matched_official_name,partial,阿達 雅志,2026-12-01 15:30:13
+1787,2793,475,R7,1,matched_official_name,exact,足立 康史,2026-12-01 15:30:13
+1788,3165,475,R7,1,matched_official_name,exact,足立 康史,2026-12-01 15:30:13
+1789,3198,16,R7,1,matched_official_name,partial,阿部 圭史,2026-12-01 15:30:13
+1790,29,18,R7,1,matched_alias,exact,阿部 俊子,2026-12-01 15:30:13
+1791,3132,18,R7,1,matched_alias,exact,阿部 俊子,2026-12-01 15:30:13
+1792,33,20,R7,1,matched_official_name,partial,有田 芳生,2026-12-01 15:30:13
+1793,34,477,R7,1,matched_official_name,exact,有村 治子,2026-12-01 15:30:13
+1794,35,477,R7,1,matched_official_name,exact,有村 治子,2026-12-01 15:30:13
+1795,36,21,R7,1,matched_alias,exact,安藤 高夫,2026-12-01 15:30:13
+1796,37,478,R7,1,matched_official_name,partial,安藤 裕,2026-12-01 15:30:13
+1797,3256,479,R7,1,matched_official_name,partial,安野 貴博,2026-12-01 15:30:13
+1798,39,24,R7,1,matched_official_name,exact,池下 卓,2026-12-01 15:30:13
+1799,41,27,R7,1,matched_official_name,exact,石井 啓一,2026-12-01 15:30:13
+1800,42,481,R7,1,matched_official_name,mismatch_or_fallback,石井 準一,2026-12-01 15:30:14
+1801,44,482,R7,1,matched_official_name,exact,石井 浩郎,2026-12-01 15:30:14
+1802,46,483,R7,1,matched_official_name,exact,石井 苗子,2026-12-01 15:30:14
+1803,47,483,R7,1,matched_official_name,exact,石井 苗子,2026-12-01 15:30:14
+1804,48,483,R7,1,matched_official_name,exact,石井 苗子,2026-12-01 15:30:14
+1805,3445,30,R7,1,matched_official_name,exact,石川 勝,2026-12-01 15:30:14
+1806,52,635,R7,1,matched_alias,partial,石﨑 聖子,2026-12-01 15:30:14
+1807,53,635,R7,1,matched_alias,partial,石﨑 聖子,2026-12-01 15:30:14
+1808,54,635,R7,1,matched_alias,partial,石﨑 聖子,2026-12-01 15:30:14
+1809,55,635,R7,1,matched_alias,partial,石﨑 聖子,2026-12-01 15:30:14
+1810,57,32,R7,1,matched_official_name,exact,石田 真敏,2026-12-01 15:30:14
+1811,58,32,R7,1,matched_official_name,exact,石田 真敏,2026-12-01 15:30:14
+1812,59,487,R7,1,matched_official_name,exact,石田 昌宏,2026-12-01 15:30:14
+1813,60,487,R7,1,matched_official_name,exact,石田 昌宏,2026-12-01 15:30:14
+1814,61,35,R7,1,matched_official_name,partial,石破 茂,2026-12-01 15:30:14
+1815,62,488,R7,1,matched_official_name,exact,石橋 通宏,2026-12-01 15:30:14
+1816,63,488,R7,1,matched_official_name,exact,石橋 通宏,2026-12-01 15:30:14
+1817,65,36,R7,1,matched_official_name,exact,石橋 林太郎,2026-12-01 15:30:14
+1818,2810,36,R7,1,matched_official_name,exact,石橋 林太郎,2026-12-01 15:30:14
+1819,3339,490,R7,1,matched_variant_name,partial,伊勢﨑 賢治,2026-12-01 15:30:14
+1820,2895,490,R7,1,matched_variant_name,partial,伊勢﨑 賢治,2026-12-01 15:30:14
+1821,69,491,R7,1,matched_variant_name,exact,礒﨑 哲史,2026-12-01 15:30:14
+1822,70,491,R7,1,matched_variant_name,partial,礒﨑 哲史,2026-12-01 15:30:14
+1823,71,491,R7,1,matched_variant_name,exact,礒﨑 哲史,2026-12-01 15:30:14
+1824,72,40,R7,1,matched_official_name,partial,井出 庸生,2026-12-01 15:30:14
+1825,73,43,R7,1,matched_official_name,exact,伊藤 信太郎,2026-12-01 15:30:14
+1826,74,44,R7,1,matched_official_name,exact,伊藤 忠彦,2026-12-01 15:30:14
+1827,75,44,R7,1,matched_official_name,exact,伊藤 忠彦,2026-12-01 15:30:14
+1828,2797,495,R7,1,matched_official_name,partial,伊藤 辰夫,2026-12-01 15:30:14
+1829,2963,495,R7,1,matched_official_name,partial,伊藤 辰夫,2026-12-01 15:30:14
+1830,76,45,R7,1,matched_official_name,exact,伊藤 達也,2026-12-01 15:30:14
+1831,77,46,R7,1,matched_official_name,exact,伊東 信久,2026-12-01 15:30:14
+1832,78,49,R7,1,matched_official_name,exact,稲田 朋美,2026-12-01 15:30:14
+1833,81,70,R7,1,matched_alias,partial,井之上 智子,2026-12-01 15:30:14
+1834,82,55,R7,1,matched_official_name,index_fallback,井上 英孝,2026-12-01 15:30:14
+1835,83,496,R7,1,matched_official_name,exact,井上 義行,2026-12-01 15:30:14
+1836,84,496,R7,1,matched_official_name,exact,井上 義行,2026-12-01 15:30:14
+1837,85,497,R7,1,matched_official_name,partial,猪口 邦子,2026-12-01 15:30:14
+1838,86,497,R7,1,matched_official_name,partial,猪口 邦子,2026-12-01 15:30:14
+1839,87,498,R7,1,matched_official_name,partial,猪瀬 直樹,2026-12-01 15:30:14
+1840,88,498,R7,1,matched_official_name,exact,猪瀬 直樹,2026-12-01 15:30:14
+1841,89,58,R7,1,matched_official_name,exact,井林 辰憲,2026-12-01 15:30:14
+1842,90,500,R7,1,matched_official_name,partial,今井 絵理子,2026-12-01 15:30:14
+1843,91,500,R7,1,matched_official_name,partial,今井 絵理子,2026-12-01 15:30:14
+1844,2967,59,R7,1,matched_official_name,exact,今枝 宗一郎,2026-12-01 15:30:14
+1845,3140,62,R7,1,matched_official_name,exact,岩田 和親,2026-12-01 15:30:14
+1846,95,64,R7,1,matched_official_name,partial,岩屋 毅,2026-12-01 15:30:14
+1847,96,504,R7,1,matched_alias,partial,犬童 周作,2026-12-01 15:30:14
+1848,2969,504,R7,1,matched_alias,partial,犬童 周作,2026-12-01 15:30:14
+1849,98,65,R7,1,matched_official_name,partial,上杉 謙太郎,2026-12-01 15:30:14
+1850,99,505,R7,1,matched_official_name,exact,上田 勇,2026-12-01 15:30:14
+1851,101,505,R7,1,matched_official_name,exact,上田 勇,2026-12-01 15:30:14
+1852,102,67,R7,1,matched_official_name,exact,上野 賢一郎,2026-12-01 15:30:14
+1853,2973,68,R7,1,matched_official_name,partial,上野 宏史,2026-12-01 15:30:14
+1854,103,507,R7,1,matched_alias,partial,上野 蛍,2026-12-01 15:30:14
+1855,106,72,R7,1,matched_official_name,exact,臼木 秀剛,2026-12-01 15:30:14
+1856,108,75,R7,1,matched_official_name,index_fallback,浦野 靖人,2026-12-01 15:30:14
+1857,110,513,R7,1,matched_official_name,partial,江島 潔,2026-12-01 15:30:14
+1858,113,77,R7,1,matched_official_name,exact,江渡 聡徳,2026-12-01 15:30:14
+1859,119,78,R7,1,matched_official_name,exact,江藤 拓,2026-12-01 15:30:14
+1860,120,80,R7,1,matched_alias,partial,英利 アリフェヤー,2026-12-01 15:30:14
+1861,121,81,R7,1,matched_official_name,partial,遠藤 敬,2026-12-01 15:30:14
+1862,126,515,R7,1,matched_official_name,exact,大家 敏志,2026-12-01 15:30:14
+1863,127,83,R7,1,matched_official_name,partial,大岡 敏孝,2026-12-01 15:30:14
+1864,130,84,R7,1,matched_official_name,exact,大串 正樹,2026-12-01 15:30:14
+1865,133,516,R7,1,matched_official_name,partial,大島 九州男,2026-12-01 15:30:14
+1866,134,516,R7,1,matched_official_name,partial,大島 九州男,2026-12-01 15:30:14
+1867,136,392,R7,1,matched_alias,partial,大塚 珠代,2026-12-01 15:30:14
+1868,139,89,R7,1,matched_official_name,partial,大野 敬太郎,2026-12-01 15:30:14
+1869,141,90,R7,1,matched_official_name,partial,大森 江里子,2026-12-01 15:30:14
+1870,142,90,R7,1,matched_official_name,partial,大森 江里子,2026-12-01 15:30:14
+1871,147,694,R7,1,matched_alias,exact,小川 惠里子,2026-12-01 15:30:14
+1872,148,694,R7,1,matched_alias,exact,小川 惠里子,2026-12-01 15:30:14
+1873,2844,520,R7,1,matched_official_name,partial,小川 克巳,2026-12-01 15:30:14
+1874,149,520,R7,1,matched_official_name,exact,小川 克巳,2026-12-01 15:30:14
+1875,150,95,R7,1,matched_official_name,partial,小川 淳也,2026-12-01 15:30:14
+1876,151,95,R7,1,matched_official_name,partial,小川 淳也,2026-12-01 15:30:14
+1877,153,96,R7,1,matched_official_name,exact,奥下 剛光,2026-12-01 15:30:14
+1878,157,98,R7,1,matched_variant_name,exact,尾﨑 正直,2026-12-01 15:30:14
+1879,159,99,R7,1,matched_official_name,exact,小里 泰弘,2026-12-01 15:30:14
+1880,163,523,R7,1,matched_variant_name,exact,小澤 雅仁,2026-12-01 15:30:14
+1881,164,523,R7,1,matched_variant_name,exact,小澤 雅仁,2026-12-01 15:30:14
+1882,167,524,R7,1,matched_official_name,partial,越智 俊之,2026-12-01 15:30:14
+1883,168,524,R7,1,matched_official_name,partial,越智 俊之,2026-12-01 15:30:14
+1884,170,526,R7,1,matched_official_name,exact,鬼木 誠,2026-12-01 15:30:14
+1885,171,526,R7,1,matched_official_name,partial,鬼木 誠,2026-12-01 15:30:14
+1886,172,104,R7,1,matched_official_name,partial,小野寺 五典,2026-12-01 15:30:14
+1887,173,106,R7,1,matched_official_name,exact,小渕 優子,2026-12-01 15:30:14
+1888,175,107,R7,1,matched_official_name,partial,尾身 朝子,2026-12-01 15:30:14
+1889,176,107,R7,1,matched_official_name,partial,尾身 朝子,2026-12-01 15:30:14
+1890,177,108,R7,1,matched_official_name,exact,河西 宏一,2026-12-01 15:30:14
+1891,178,108,R7,1,matched_official_name,exact,河西 宏一,2026-12-01 15:30:14
+1892,179,529,R7,1,matched_official_name,exact,梶原 大介,2026-12-01 15:30:14
+1893,180,529,R7,1,matched_official_name,exact,梶原 大介,2026-12-01 15:30:14
+1894,181,111,R7,1,matched_official_name,exact,梶山 弘志,2026-12-01 15:30:14
+1895,2866,533,R7,1,matched_official_name,partial,嘉田 由紀子,2026-12-01 15:30:14
+1896,182,530,R7,1,matched_official_name,partial,片山 さつき,2026-12-01 15:30:14
+1897,183,530,R7,1,matched_official_name,partial,片山 さつき,2026-12-01 15:30:14
+1898,184,531,R7,1,matched_official_name,partial,片山 大介,2026-12-01 15:30:14
+1899,3239,531,R7,1,matched_official_name,exact,片山 大介,2026-12-01 15:30:14
+1900,185,531,R7,1,matched_official_name,exact,片山 大介,2026-12-01 15:30:14
+1901,186,113,R7,1,matched_official_name,mismatch_or_fallback,勝目 康,2026-12-01 15:30:14
+1902,187,115,R7,1,matched_official_name,partial,加藤 勝信,2026-12-01 15:30:14
+1903,188,118,R7,1,matched_official_name,exact,加藤 竜祥,2026-12-01 15:30:14
+1904,189,120,R7,1,matched_official_name,partial,門山 宏哲,2026-12-01 15:30:14
+1905,190,121,R7,1,matched_official_name,partial,金澤 結衣,2026-12-01 15:30:14
+1906,191,122,R7,1,matched_official_name,index_fallback,金子 恵美,2026-12-01 15:30:14
+1907,192,536,R7,1,matched_official_name,mismatch_or_fallback,金子 道仁,2026-12-01 15:30:14
+1908,193,536,R7,1,matched_official_name,mismatch_or_fallback,金子 道仁,2026-12-01 15:30:14
+1909,194,123,R7,1,matched_official_name,exact,金子 恭之,2026-12-01 15:30:14
+1910,195,124,R7,1,matched_official_name,exact,金子 容三,2026-12-01 15:30:14
+1911,198,537,R7,1,matched_alias,partial,釜萢 敏,2026-12-01 15:30:14
+1912,3087,537,R7,1,matched_alias,partial,釜萢 敏,2026-12-01 15:30:14
+1913,199,126,R7,1,matched_official_name,exact,上川 陽子,2026-12-01 15:30:14
+1914,200,126,R7,1,matched_official_name,exact,上川 陽子,2026-12-01 15:30:14
+1915,201,127,R7,1,matched_official_name,exact,神谷 裕,2026-12-01 15:30:14
+1916,202,539,R7,1,matched_official_name,partial,神谷 政幸,2026-12-01 15:30:14
+1917,203,539,R7,1,matched_official_name,exact,神谷 政幸,2026-12-01 15:30:14
+1918,206,540,R7,1,matched_official_name,exact,川合 孝典,2026-12-01 15:30:14
+1919,207,540,R7,1,matched_official_name,exact,川合 孝典,2026-12-01 15:30:14
+1920,208,540,R7,1,matched_official_name,exact,川合 孝典,2026-12-01 15:30:14
+1921,3017,130,R7,1,matched_official_name,partial,河合 道雄,2026-12-01 15:30:14
+1922,211,131,R7,1,matched_alias,partial,川崎 秀人,2026-12-01 15:30:14
+1923,212,131,R7,1,matched_alias,index_fallback,川崎 秀人,2026-12-01 15:30:14
+1924,216,133,R7,1,matched_official_name,partial,河野 義博,2026-12-01 15:30:14
+1925,219,140,R7,1,matched_official_name,exact,菊田 真紀子,2026-12-01 15:30:14
+1926,220,141,R7,1,matched_official_name,partial,岸 信千世,2026-12-01 15:30:14
+1927,221,542,R7,1,matched_official_name,exact,岸 真紀子,2026-12-01 15:30:14
+1928,222,542,R7,1,matched_official_name,exact,岸 真紀子,2026-12-01 15:30:14
+1929,223,142,R7,1,matched_official_name,exact,岸田 文雄,2026-12-01 15:30:14
+1930,224,543,R7,1,matched_official_name,partial,北村 経夫,2026-12-01 15:30:14
+1931,3032,544,R7,1,matched_official_name,partial,北村 晴男,2026-12-01 15:30:14
+1932,225,546,R7,1,matched_official_name,partial,木村 英子,2026-12-01 15:30:14
+1933,226,546,R7,1,matched_official_name,partial,木村 英子,2026-12-01 15:30:14
+1934,227,148,R7,1,matched_official_name,exact,木村 次郎,2026-12-01 15:30:14
+1935,228,148,R7,1,matched_official_name,exact,木村 次郎,2026-12-01 15:30:14
+1936,229,547,R7,1,matched_official_name,exact,木村 義雄,2026-12-01 15:30:14
+1937,231,149,R7,1,matched_official_name,partial,金城 泰邦,2026-12-01 15:30:14
+1938,232,149,R7,1,matched_official_name,partial,金城 泰邦,2026-12-01 15:30:14
+1939,3039,150,R7,1,matched_official_name,exact,草間 剛,2026-12-01 15:30:14
+1940,233,549,R7,1,matched_official_name,partial,串田 誠一,2026-12-01 15:30:14
+1941,234,151,R7,1,matched_official_name,exact,工藤 彰三,2026-12-01 15:30:14
+1942,235,153,R7,1,matched_variant_name,mismatch_or_fallback,國定 勇人,2026-12-01 15:30:14
+1943,3042,153,R7,1,matched_variant_name,index_fallback,國定 勇人,2026-12-01 15:30:14
+1944,236,550,R7,1,matched_official_name,exact,窪田 哲也,2026-12-01 15:30:14
+1945,237,550,R7,1,matched_official_name,exact,窪田 哲也,2026-12-01 15:30:14
+1946,240,552,R7,1,matched_official_name,partial,見坂 茂範,2026-12-01 15:30:14
+1947,241,552,R7,1,matched_official_name,partial,見坂 茂範,2026-12-01 15:30:14
+1948,3112,160,R7,1,matched_official_name,partial,小池 正昭,2026-12-01 15:30:14
+1949,243,161,R7,1,matched_official_name,exact,小泉 進次郎,2026-12-01 15:30:14
+1950,245,554,R7,1,matched_official_name,partial,上月 良祐,2026-12-01 15:30:14
+1951,246,164,R7,1,matched_official_name,exact,高村 正大,2026-12-01 15:30:14
+1952,247,555,R7,1,matched_alias,exact,郡山 玲,2026-12-01 15:30:14
+1953,248,555,R7,1,matched_alias,exact,郡山 玲,2026-12-01 15:30:14
+1954,249,556,R7,1,matched_official_name,partial,古賀 千景,2026-12-01 15:30:14
+1955,250,556,R7,1,matched_official_name,partial,古賀 千景,2026-12-01 15:30:14
+1956,251,168,R7,1,matched_official_name,partial,輿水 恵一,2026-12-01 15:30:14
+1957,252,168,R7,1,matched_official_name,exact,輿水 恵一,2026-12-01 15:30:14
+1958,254,169,R7,1,matched_official_name,exact,小寺 裕雄,2026-12-01 15:30:14
+1959,255,179,R7,1,matched_official_name,partial,後藤 茂之,2026-12-01 15:30:14
+1960,3079,566,R7,1,matched_official_name,partial,後藤 翔太,2026-12-01 15:30:14
+1961,257,561,R7,1,matched_official_name,partial,小西 洋之,2026-12-01 15:30:14
+1962,3083,172,R7,1,matched_official_name,partial,小林 修平,2026-12-01 15:30:14
+1963,259,173,R7,1,matched_official_name,exact,小林 鷹之,2026-12-01 15:30:14
+1964,260,174,R7,1,matched_official_name,exact,小林 史明,2026-12-01 15:30:14
+1965,261,175,R7,1,matched_official_name,exact,小森 卓郎,2026-12-01 15:30:14
+1966,262,565,R7,1,matched_alias,partial,小鑓 隆史,2026-12-01 15:30:14
+1967,264,184,R7,1,matched_official_name,exact,齋藤 健,2026-12-01 15:30:14
+1968,3124,568,R7,1,matched_official_name,partial,齊藤 健一郎,2026-12-01 15:30:14
+1969,265,186,R7,1,matched_official_name,exact,齋藤 洋明,2026-12-01 15:30:14
+1970,267,188,R7,1,matched_official_name,partial,坂井 学,2026-12-01 15:30:14
+1971,268,189,R7,1,matched_official_name,exact,坂本 哲志,2026-12-01 15:30:14
+1972,270,572,R7,1,matched_official_name,exact,櫻井 充,2026-12-01 15:30:14
+1973,271,572,R7,1,matched_official_name,exact,櫻井 充,2026-12-01 15:30:14
+1974,272,572,R7,1,matched_official_name,exact,櫻井 充,2026-12-01 15:30:14
+1975,3324,191,R7,1,matched_official_name,partial,笹川 博義,2026-12-01 15:30:14
+1976,275,192,R7,1,matched_official_name,exact,佐々木 紀,2026-12-01 15:30:14
+1977,2784,573,R7,1,matched_official_name,exact,佐々木 雅文,2026-12-01 15:30:14
+1978,3102,573,R7,1,matched_official_name,exact,佐々木 雅文,2026-12-01 15:30:14
+1979,276,575,R7,1,matched_official_name,partial,佐藤 啓,2026-12-01 15:30:14
+1980,281,194,R7,1,matched_official_name,exact,佐藤 英道,2026-12-01 15:30:14
+1981,282,194,R7,1,matched_official_name,exact,佐藤 英道,2026-12-01 15:30:14
+1982,3104,577,R7,1,matched_official_name,partial,塩入 清香,2026-12-01 15:30:14
+1983,291,197,R7,1,matched_official_name,exact,塩崎 彰久,2026-12-01 15:30:14
+1984,294,198,R7,1,matched_official_name,exact,重徳 和彦,2026-12-01 15:30:14
+1985,299,579,R7,1,matched_official_name,exact,柴 愼一,2026-12-01 15:30:14
+1986,300,579,R7,1,matched_official_name,mismatch_or_fallback,柴 愼一,2026-12-01 15:30:14
+1987,301,580,R7,1,matched_official_name,exact,柴田 巧,2026-12-01 15:30:14
+1988,302,580,R7,1,matched_official_name,exact,柴田 巧,2026-12-01 15:30:14
+1989,303,581,R7,1,matched_official_name,index_fallback,清水 真人,2026-12-01 15:30:14
+1990,305,619,R7,1,matched_alias,exact,下村 清,2026-12-01 15:30:14
+1991,306,619,R7,1,matched_alias,exact,下村 清,2026-12-01 15:30:14
+1992,308,206,R7,1,matched_official_name,exact,庄子 賢一,2026-12-01 15:30:14
+1993,309,206,R7,1,matched_official_name,exact,庄子 賢一,2026-12-01 15:30:14
+1994,310,206,R7,1,matched_official_name,exact,庄子 賢一,2026-12-01 15:30:14
+1995,312,208,R7,1,matched_official_name,exact,新谷 正義,2026-12-01 15:30:14
+1996,313,208,R7,1,matched_official_name,exact,新谷 正義,2026-12-01 15:30:14
+1997,2818,208,R7,1,matched_official_name,exact,新谷 正義,2026-12-01 15:30:14
+1998,314,584,R7,1,matched_official_name,exact,進藤 金日子,2026-12-01 15:30:14
+1999,315,584,R7,1,matched_official_name,exact,進藤 金日子,2026-12-01 15:30:14
+2000,318,589,R7,1,matched_official_name,partial,杉尾 秀哉,2026-12-01 15:30:14
+2001,321,212,R7,1,matched_official_name,exact,鈴木 馨祐,2026-12-01 15:30:14
+2002,322,213,R7,1,matched_official_name,exact,鈴木 俊一,2026-12-01 15:30:14
+2003,324,215,R7,1,matched_official_name,partial,鈴木 貴子,2026-12-01 15:30:14
+2004,325,215,R7,1,matched_official_name,partial,鈴木 貴子,2026-12-01 15:30:14
+2005,326,218,R7,1,matched_official_name,index_fallback,鈴木 隼人,2026-12-01 15:30:14
+2006,2826,592,R7,1,matched_official_name,partial,鈴木 宗男,2026-12-01 15:30:14
+2007,327,592,R7,1,matched_official_name,mismatch_or_fallback,鈴木 宗男,2026-12-01 15:30:14
+2008,329,223,R7,1,matched_official_name,exact,関 健一郎,2026-12-01 15:30:14
+2009,330,224,R7,1,matched_official_name,exact,関 芳弘,2026-12-01 15:30:14
+2010,331,224,R7,1,matched_official_name,exact,関 芳弘,2026-12-01 15:30:14
+2011,332,226,R7,1,matched_official_name,exact,世耕 弘成,2026-12-01 15:30:14
+2012,333,227,R7,1,matched_official_name,exact,瀬戸 隆一,2026-12-01 15:30:14
+2013,335,229,R7,1,matched_official_name,exact,平 将明,2026-12-01 15:30:14
+2014,338,230,R7,1,matched_official_name,exact,髙市 早苗,2026-12-01 15:30:14
+2015,339,235,R7,1,matched_official_name,exact,髙鳥 修一,2026-12-01 15:30:14
+2016,342,598,R7,1,matched_official_name,exact,高橋 はるみ,2026-12-01 15:30:14
+2017,3220,237,R7,1,matched_variant_name,mismatch_or_fallback,髙見 康裕,2026-12-01 15:30:14
+2018,3222,239,R7,1,matched_official_name,partial,高山 聡史,2026-12-01 15:30:14
+2019,347,601,R7,1,matched_official_name,exact,滝波 宏文,2026-12-01 15:30:14
+2020,348,240,R7,1,matched_official_name,exact,武井 俊輔,2026-12-01 15:30:14
+2021,349,602,R7,1,matched_official_name,exact,竹内 真二,2026-12-01 15:30:14
+2022,350,602,R7,1,matched_official_name,partial,竹内 真二,2026-12-01 15:30:14
+2023,355,241,R7,1,matched_official_name,exact,武田 良太,2026-12-01 15:30:14
+2024,356,603,R7,1,matched_official_name,exact,竹詰 仁,2026-12-01 15:30:14
+2025,357,603,R7,1,matched_official_name,exact,竹詰 仁,2026-12-01 15:30:14
+2026,358,242,R7,1,matched_official_name,exact,武部 新,2026-12-01 15:30:14
+2027,359,242,R7,1,matched_official_name,exact,武部 新,2026-12-01 15:30:14
+2028,362,248,R7,1,matched_variant_name,partial,田中 和德,2026-12-01 15:30:14
+2029,366,251,R7,1,matched_official_name,mismatch_or_fallback,田中 良生,2026-12-01 15:30:14
+2030,367,252,R7,1,matched_official_name,partial,棚橋 泰文,2026-12-01 15:30:14
+2031,368,606,R7,1,matched_official_name,partial,田名部 匡代,2026-12-01 15:30:14
+2032,369,606,R7,1,matched_official_name,partial,田名部 匡代,2026-12-01 15:30:14
+2033,370,253,R7,1,matched_official_name,exact,谷 公一,2026-12-01 15:30:14
+2034,371,607,R7,1,matched_official_name,exact,谷合 正明,2026-12-01 15:30:14
+2035,372,607,R7,1,matched_official_name,exact,谷合 正明,2026-12-01 15:30:14
+2036,373,256,R7,1,matched_official_name,exact,田野瀬 太道,2026-12-01 15:30:14
+2037,374,257,R7,1,matched_official_name,partial,田畑 裕明,2026-12-01 15:30:14
+2038,375,258,R7,1,matched_official_name,exact,玉木 雄一郎,2026-12-01 15:30:14
+2039,376,261,R7,1,matched_official_name,partial,田村 憲久,2026-12-01 15:30:14
+2040,377,261,R7,1,matched_official_name,exact,田村 憲久,2026-12-01 15:30:14
+2041,378,261,R7,1,matched_official_name,exact,田村 憲久,2026-12-01 15:30:14
+2042,379,261,R7,1,matched_official_name,exact,田村 憲久,2026-12-01 15:30:14
+2043,380,608,R7,1,matched_alias,partial,田村 麻美,2026-12-01 15:30:14
+2044,381,608,R7,1,matched_official_name,exact,田村 麻美,2026-12-01 15:30:14
+2045,382,608,R7,1,matched_alias,partial,田村 麻美,2026-12-01 15:30:14
+2046,2785,610,R7,1,matched_official_name,exact,司 隆史,2026-12-01 15:30:14
+2047,3247,610,R7,1,matched_official_name,exact,司 隆史,2026-12-01 15:30:14
+2048,386,264,R7,1,matched_official_name,partial,津島 淳,2026-12-01 15:30:14
+2049,112,264,R7,1,matched_official_name,partial,津島 淳,2026-12-01 15:30:14
+2050,387,611,R7,1,matched_pdf_ocr_override,mismatch_or_fallback,津島 淳,2026-12-01 15:30:14
+2051,388,611,R7,1,matched_pdf_ocr_override,mismatch_or_fallback,津島 淳,2026-12-01 15:30:14
+2052,389,270,R7,1,matched_official_name,partial,角田 秀穂,2026-12-01 15:30:14
+2053,390,270,R7,1,matched_official_name,partial,角田 秀穂,2026-12-01 15:30:14
+2054,392,612,R7,1,matched_official_name,partial,鶴保 庸介,2026-12-01 15:30:14
+2055,2823,615,R7,1,matched_official_name,partial,出川 桃子,2026-12-01 15:30:14
+2056,3255,615,R7,1,matched_official_name,partial,出川 桃子,2026-12-01 15:30:14
+2057,393,271,R7,1,matched_official_name,exact,寺田 稔,2026-12-01 15:30:14
+2058,394,614,R7,1,matched_official_name,exact,天畠 大輔,2026-12-01 15:30:14
+2059,395,614,R7,1,matched_official_name,exact,天畠 大輔,2026-12-01 15:30:14
+2060,396,617,R7,1,matched_alias,exact,土肥 理緒,2026-12-01 15:30:14
+2061,397,617,R7,1,matched_alias,exact,土肥 理緒,2026-12-01 15:30:14
+2062,398,618,R7,1,matched_official_name,partial,堂込 麻紀子,2026-12-01 15:30:14
+2063,400,272,R7,1,matched_official_name,exact,渡海 紀三朗,2026-12-01 15:30:14
+2064,401,274,R7,1,matched_official_name,exact,冨樫 博之,2026-12-01 15:30:14
+2065,403,624,R7,1,matched_alias,exact,永江 孝子,2026-12-01 15:30:14
+2066,407,280,R7,1,matched_official_name,exact,中川 宏昌,2026-12-01 15:30:14
+2067,408,280,R7,1,matched_official_name,exact,中川 宏昌,2026-12-01 15:30:14
+2068,409,280,R7,1,matched_official_name,exact,中川 宏昌,2026-12-01 15:30:14
+2069,410,281,R7,1,matched_official_name,exact,中川 康洋,2026-12-01 15:30:14
+2070,411,281,R7,1,matched_official_name,exact,中川 康洋,2026-12-01 15:30:14
+2071,415,620,R7,1,matched_official_name,partial,中曽根 弘文,2026-12-01 15:30:14
+2072,416,282,R7,1,matched_official_name,exact,中曽根 康隆,2026-12-01 15:30:14
+2073,421,283,R7,1,matched_official_name,mismatch_or_fallback,中谷 元,2026-12-01 15:30:14
+2074,422,283,R7,1,matched_official_name,mismatch_or_fallback,中谷 元,2026-12-01 15:30:14
+2075,423,287,R7,1,matched_official_name,exact,中西 健治,2026-12-01 15:30:14
+2076,424,622,R7,1,matched_official_name,partial,中西 祐介,2026-12-01 15:30:14
+2077,425,622,R7,1,matched_official_name,partial,中西 祐介,2026-12-01 15:30:14
+2078,426,622,R7,1,matched_official_name,partial,中西 祐介,2026-12-01 15:30:14
+2079,2976,289,R7,1,matched_official_name,exact,中野 英幸,2026-12-01 15:30:14
+2080,427,625,R7,1,matched_official_name,exact,長浜 博行,2026-12-01 15:30:14
+2081,428,292,R7,1,matched_official_name,partial,中村 裕之,2026-12-01 15:30:14
+2082,438,306,R7,1,matched_official_name,exact,西岡 秀子,2026-12-01 15:30:14
+2083,440,308,R7,1,matched_official_name,partial,西園 勝秀,2026-12-01 15:30:14
+2084,3289,308,R7,1,matched_official_name,partial,西園 勝秀,2026-12-01 15:30:14
+2085,3147,627,R7,1,matched_official_name,exact,西田 英範,2026-12-01 15:30:14
+2086,3208,311,R7,1,matched_official_name,partial,西野 太亮,2026-12-01 15:30:14
+2087,441,312,R7,1,matched_official_name,exact,西村 明宏,2026-12-01 15:30:14
+2088,442,314,R7,1,matched_official_name,exact,西村 康稔,2026-12-01 15:30:14
+2089,3290,315,R7,1,matched_official_name,partial,西銘 恒三郎,2026-12-01 15:30:14
+2090,443,319,R7,1,matched_official_name,exact,額賀 福志郎,2026-12-01 15:30:14
+2091,444,320,R7,1,matched_official_name,exact,沼崎 満子,2026-12-01 15:30:14
+2092,445,320,R7,1,matched_official_name,exact,沼崎 満子,2026-12-01 15:30:14
+2093,446,321,R7,1,matched_official_name,exact,根本 拓,2026-12-01 15:30:14
+2094,447,632,R7,1,matched_official_name,exact,野上 浩太郎,2026-12-01 15:30:14
+2095,448,323,R7,1,matched_official_name,exact,野田 聖子,2026-12-01 15:30:14
+2096,449,326,R7,1,matched_official_name,exact,野間 健,2026-12-01 15:30:14
+2097,450,634,R7,1,matched_official_name,partial,芳賀 道也,2026-12-01 15:30:14
+2098,451,329,R7,1,matched_official_name,partial,萩原 佳,2026-12-01 15:30:14
+2099,455,330,R7,1,matched_official_name,exact,橋本 岳,2026-12-01 15:30:14
+2100,456,330,R7,1,matched_official_name,exact,橋本 岳,2026-12-01 15:30:14
+2101,457,586,R7,1,matched_alias,partial,橋本 英子,2026-12-01 15:30:14
+2102,458,586,R7,1,matched_alias,partial,橋本 英子,2026-12-01 15:30:14
+2103,3362,331,R7,1,matched_official_name,partial,橋本 幹彦,2026-12-01 15:30:14
+2104,459,637,R7,1,matched_official_name,exact,長谷川 岳,2026-12-01 15:30:14
+2105,460,332,R7,1,matched_official_name,partial,長谷川 淳二,2026-12-01 15:30:14
+2106,461,638,R7,1,matched_official_name,exact,長谷川 英晴,2026-12-01 15:30:14
+2107,462,638,R7,1,matched_official_name,exact,長谷川 英晴,2026-12-01 15:30:14
+2108,465,334,R7,1,matched_official_name,exact,鳩山 二郎,2026-12-01 15:30:14
+2109,466,335,R7,1,matched_official_name,exact,葉梨 康弘,2026-12-01 15:30:14
+2110,470,640,R7,1,matched_official_name,exact,浜口 誠,2026-12-01 15:30:14
+2111,471,640,R7,1,matched_official_name,exact,浜口 誠,2026-12-01 15:30:14
+2112,472,640,R7,1,matched_official_name,exact,浜口 誠,2026-12-01 15:30:14
+2113,473,640,R7,1,matched_official_name,exact,浜口 誠,2026-12-01 15:30:14
+2114,474,640,R7,1,matched_official_name,exact,浜口 誠,2026-12-01 15:30:14
+2115,3184,336,R7,1,matched_official_name,mismatch_or_fallback,浜田 靖一,2026-12-01 15:30:14
+2116,478,336,R7,1,matched_official_name,partial,浜田 靖一,2026-12-01 15:30:14
+2117,479,336,R7,1,matched_official_name,partial,浜田 靖一,2026-12-01 15:30:14
+2118,480,337,R7,1,matched_variant_name,partial,濵地 雅一,2026-12-01 15:30:14
+2119,481,337,R7,1,matched_variant_name,partial,濵地 雅一,2026-12-01 15:30:14
+2120,482,641,R7,1,matched_variant_name,exact,濱野 喜史,2026-12-01 15:30:14
+2121,483,641,R7,1,matched_variant_name,exact,濱野 喜史,2026-12-01 15:30:14
+2122,485,339,R7,1,matched_official_name,exact,林 芳正,2026-12-01 15:30:14
+2123,2783,642,R7,1,matched_official_name,partial,原田 大二郎,2026-12-01 15:30:14
+2124,3334,642,R7,1,matched_official_name,exact,原田 大二郎,2026-12-01 15:30:14
+2125,490,645,R7,1,matched_official_name,partial,東野 秀樹,2026-12-01 15:30:14
+2126,491,645,R7,1,matched_official_name,partial,東野 秀樹,2026-12-01 15:30:14
+2127,495,345,R7,1,matched_official_name,partial,平井 卓也,2026-12-01 15:30:14
+2128,497,647,R7,1,matched_official_name,exact,平木 大作,2026-12-01 15:30:14
+2129,498,647,R7,1,matched_official_name,exact,平木 大作,2026-12-01 15:30:14
+2130,499,347,R7,1,matched_official_name,partial,平沢 勝栄,2026-12-01 15:30:14
+2131,2792,648,R7,1,matched_official_name,partial,平戸 航太,2026-12-01 15:30:14
+2132,3348,648,R7,1,matched_official_name,partial,平戸 航太,2026-12-01 15:30:14
+2133,500,348,R7,1,matched_official_name,exact,平沼 正二郎,2026-12-01 15:30:14
+2134,501,349,R7,1,matched_official_name,exact,平林 晃,2026-12-01 15:30:14
+2135,502,349,R7,1,matched_official_name,exact,平林 晃,2026-12-01 15:30:14
+2136,503,650,R7,1,matched_official_name,partial,広田 一,2026-12-01 15:30:14
+2137,504,651,R7,1,matched_official_name,exact,福岡 資麿,2026-12-01 15:30:14
+2138,505,353,R7,1,matched_official_name,exact,福重 隆浩,2026-12-01 15:30:14
+2139,506,353,R7,1,matched_official_name,exact,福重 隆浩,2026-12-01 15:30:14
+2140,507,653,R7,1,matched_official_name,partial,福島 みずほ,2026-12-01 15:30:14
+2141,508,356,R7,1,matched_official_name,exact,福田 達夫,2026-12-01 15:30:14
+2142,509,654,R7,1,matched_official_name,exact,福山 哲郎,2026-12-01 15:30:14
+2143,2852,655,R7,1,matched_official_name,partial,福山 守,2026-12-01 15:30:14
+2144,3379,655,R7,1,matched_official_name,partial,福山 守,2026-12-01 15:30:14
+2145,510,656,R7,1,matched_official_name,partial,藤井 一博,2026-12-01 15:30:14
+2146,511,656,R7,1,matched_official_name,partial,藤井 一博,2026-12-01 15:30:14
+2147,512,657,R7,1,matched_official_name,exact,藤川 政人,2026-12-01 15:30:14
+2148,513,658,R7,1,matched_official_name,partial,藤木 眞也,2026-12-01 15:30:14
+2149,514,658,R7,1,matched_official_name,partial,藤木 眞也,2026-12-01 15:30:14
+2150,3359,362,R7,1,matched_official_name,mismatch_or_fallback,藤田 誠,2026-12-01 15:30:14
+2151,521,367,R7,1,matched_official_name,partial,船田 元,2026-12-01 15:30:14
+2152,522,659,R7,1,matched_official_name,exact,船橋 利実,2026-12-01 15:30:14
+2153,524,661,R7,1,matched_official_name,partial,古川 俊治,2026-12-01 15:30:14
+2154,525,371,R7,1,matched_official_name,exact,古川 元久,2026-12-01 15:30:14
+2155,526,372,R7,1,matched_official_name,exact,古川 康,2026-12-01 15:30:14
+2156,527,373,R7,1,matched_official_name,exact,古川 禎久,2026-12-01 15:30:14
+2157,528,374,R7,1,matched_official_name,mismatch_or_fallback,古屋 圭司,2026-12-01 15:30:14
+2158,3183,662,R7,1,matched_official_name,exact,星 北斗,2026-12-01 15:30:14
+2159,529,377,R7,1,matched_official_name,partial,細田 健一,2026-12-01 15:30:14
+2160,3369,663,R7,1,matched_official_name,partial,堀井 巌,2026-12-01 15:30:14
+2161,531,379,R7,1,matched_official_name,exact,堀内 詔子,2026-12-01 15:30:14
+2162,533,664,R7,1,matched_official_name,exact,本田 顕子,2026-12-01 15:30:14
+2163,535,665,R7,1,matched_official_name,partial,舞立 昇治,2026-12-01 15:30:14
+2164,538,382,R7,1,matched_official_name,mismatch_or_fallback,前原 誠司,2026-12-01 15:30:14
+2165,540,383,R7,1,matched_official_name,exact,牧島 かれん,2026-12-01 15:30:14
+2166,546,670,R7,1,matched_official_name,exact,松下 新平,2026-12-01 15:30:14
+2167,547,386,R7,1,matched_official_name,exact,松島 みどり,2026-12-01 15:30:14
+2168,548,673,R7,1,matched_official_name,partial,松村 祥史,2026-12-01 15:30:14
+2169,550,674,R7,1,matched_official_name,mismatch_or_fallback,松山 政司,2026-12-01 15:30:14
+2170,554,677,R7,1,matched_official_name,exact,水岡 俊一,2026-12-01 15:30:14
+2171,555,677,R7,1,matched_official_name,exact,水岡 俊一,2026-12-01 15:30:14
+2172,556,396,R7,1,matched_official_name,exact,三反園 訓,2026-12-01 15:30:14
+2173,558,398,R7,1,matched_official_name,partial,三ッ林 裕巳,2026-12-01 15:30:14
+2174,561,679,R7,1,matched_alias,partial,三原 順子,2026-12-01 15:30:14
+2175,566,680,R7,1,matched_official_name,exact,宮崎 勝,2026-12-01 15:30:14
+2176,567,680,R7,1,matched_official_name,partial,宮崎 勝,2026-12-01 15:30:14
+2177,571,681,R7,1,matched_variant_name,exact,宮澤 洋一,2026-12-01 15:30:14
+2178,572,406,R7,1,matched_official_name,partial,宮路 拓馬,2026-12-01 15:30:14
+2179,573,405,R7,1,matched_official_name,partial,宮下 一郎,2026-12-01 15:30:14
+2180,574,405,R7,1,matched_official_name,mismatch_or_fallback,宮下 一郎,2026-12-01 15:30:14
+2181,575,405,R7,1,matched_official_name,exact,宮下 一郎,2026-12-01 15:30:14
+2182,576,687,R7,1,matched_alias,index_fallback,三好 雅子,2026-12-01 15:30:14
+2183,577,687,R7,1,matched_alias,index_fallback,三好 雅子,2026-12-01 15:30:14
+2184,578,410,R7,1,matched_official_name,exact,武藤 容治,2026-12-01 15:30:14
+2185,579,410,R7,1,matched_official_name,exact,武藤 容治,2026-12-01 15:30:14
+2186,580,413,R7,1,matched_official_name,exact,村岡 敏英,2026-12-01 15:30:14
+2187,581,414,R7,1,matched_official_name,exact,村上 誠一郎,2026-12-01 15:30:14
+2188,582,414,R7,1,matched_official_name,partial,村上 誠一郎,2026-12-01 15:30:14
+2189,583,685,R7,1,matched_official_name,exact,村田 享子,2026-12-01 15:30:14
+2190,584,685,R7,1,matched_official_name,exact,村田 享子,2026-12-01 15:30:14
+2191,585,417,R7,1,matched_official_name,exact,茂木 敏充,2026-12-01 15:30:14
+2192,586,418,R7,1,matched_official_name,mismatch_or_fallback,森 英介,2026-12-01 15:30:14
+2193,2809,420,R7,1,matched_alias,exact,森 千里,2026-12-01 15:30:14
+2194,2888,688,R7,1,matched_alias,mismatch_or_fallback,森 裕子,2026-12-01 15:30:14
+2195,588,688,R7,1,matched_alias,exact,森 裕子,2026-12-01 15:30:14
+2196,592,423,R7,1,matched_official_name,partial,盛山 正仁,2026-12-01 15:30:14
+2197,593,423,R7,1,matched_official_name,partial,盛山 正仁,2026-12-01 15:30:14
+2198,595,424,R7,1,matched_alias,exact,保岡 広武,2026-12-01 15:30:14
+2199,596,424,R7,1,matched_alias,exact,保岡 広武,2026-12-01 15:30:14
+2200,597,424,R7,1,matched_alias,exact,保岡 広武,2026-12-01 15:30:14
+2201,598,425,R7,1,matched_official_name,partial,簗 和生,2026-12-01 15:30:14
+2202,604,426,R7,1,matched_official_name,exact,山岡 達丸,2026-12-01 15:30:14
+2203,605,427,R7,1,matched_official_name,partial,山際 大志郎,2026-12-01 15:30:14
+2204,608,428,R7,1,matched_official_name,mismatch_or_fallback,山口 俊一,2026-12-01 15:30:14
+2205,609,430,R7,1,matched_official_name,exact,山口 壯,2026-12-01 15:30:14
+2206,614,691,R7,1,matched_official_name,exact,山崎 正昭,2026-12-01 15:30:14
+2207,615,431,R7,1,matched_official_name,partial,山崎 正恭,2026-12-01 15:30:14
+2208,616,431,R7,1,matched_official_name,exact,山崎 正恭,2026-12-01 15:30:14
+2209,620,692,R7,1,matched_official_name,exact,山下 雄平,2026-12-01 15:30:14
+2210,621,695,R7,1,matched_official_name,exact,山田 太郎,2026-12-01 15:30:14
+2211,623,695,R7,1,matched_official_name,exact,山田 太郎,2026-12-01 15:30:14
+2212,622,695,R7,1,matched_official_name,exact,山田 太郎,2026-12-01 15:30:14
+2213,626,696,R7,1,matched_official_name,exact,山田 宏,2026-12-01 15:30:14
+2214,627,696,R7,1,matched_official_name,exact,山田 宏,2026-12-01 15:30:14
+2215,628,696,R7,1,matched_official_name,exact,山田 宏,2026-12-01 15:30:14
+2216,2796,697,R7,1,matched_official_name,partial,山田 吉彦,2026-12-01 15:30:14
+2217,3415,697,R7,1,matched_official_name,partial,山田 吉彦,2026-12-01 15:30:14
+2218,629,698,R7,1,matched_official_name,mismatch_or_fallback,山中 泉,2026-12-01 15:30:14
+2219,632,439,R7,1,matched_official_name,exact,山本 左近,2026-12-01 15:30:14
+2220,633,439,R7,1,matched_official_name,exact,山本 左近,2026-12-01 15:30:14
+2221,634,701,R7,1,matched_official_name,partial,山本 順三,2026-12-01 15:30:14
+2222,3213,442,R7,1,matched_official_name,exact,山本 大地,2026-12-01 15:30:14
+2223,640,703,R7,1,matched_official_name,exact,横山 信一,2026-12-01 15:30:14
+2224,3429,703,R7,1,matched_official_name,exact,横山 信一,2026-12-01 15:30:14
+2225,643,705,R7,1,matched_official_name,exact,吉川 沙織,2026-12-01 15:30:14
+2226,644,705,R7,1,matched_official_name,exact,吉川 沙織,2026-12-01 15:30:14
+2227,646,445,R7,1,matched_official_name,mismatch_or_fallback,吉川 里奈,2026-12-01 15:30:14
+2228,647,446,R7,1,matched_official_name,partial,吉田 真次,2026-12-01 15:30:14
+2229,648,446,R7,1,matched_official_name,exact,吉田 真次,2026-12-01 15:30:14
+2230,654,447,R7,1,matched_official_name,exact,吉田 宣弘,2026-12-01 15:30:14
+2231,655,447,R7,1,matched_official_name,exact,吉田 宣弘,2026-12-01 15:30:14
+2232,660,451,R7,1,matched_official_name,exact,笠 浩史,2026-12-01 15:30:14
+2233,3452,709,R7,1,matched_official_name,mismatch_or_fallback,若井 敦子,2026-12-01 15:30:14
+2234,661,453,R7,1,matched_official_name,exact,若林 健太,2026-12-01 15:30:14
+2235,667,464,R7,1,matched_official_name,partial,和田 政宗,2026-12-01 15:30:14
+2236,668,465,R7,1,matched_official_name,exact,和田 義明,2026-12-01 15:30:14
+2237,669,712,R7,1,matched_official_name,exact,渡辺 猛之,2026-12-01 15:30:14
+2238,670,712,R7,1,matched_official_name,exact,渡辺 猛之,2026-12-01 15:30:14
+2713,5537,598,R7,1,matched_org_name_fallback,winrt_ocr,高橋はるみ,2026-12-01 16:03:12
+2714,5538,598,R7,1,matched_org_name_fallback,winrt_ocr,高橋はるみ,2026-12-01 16:03:12
+2715,5539,598,R7,1,matched_org_name_fallback,winrt_ocr,高橋はるみ,2026-12-01 16:03:12
+2716,5552,635,R7,1,matched_org_name_fallback,winrt_ocr,橋本聖子,2026-12-01 16:03:12
+2717,5553,635,R7,1,matched_org_name_fallback,winrt_ocr,橋本聖子,2026-12-01 16:03:12
+2718,5580,426,R7,1,matched_org_name_fallback,winrt_ocr,山岡達丸,2026-12-01 16:03:12
+2719,5584,659,R7,1,matched_org_name_fallback,winrt_ocr,船橋利実,2026-12-01 16:03:12
+2720,5633,426,R7,1,matched_p1_candidate_official_name,winrt_ocr,山岡達丸,2026-12-01 16:03:12
+2721,5794,598,R7,1,matched_org_name_fallback,winrt_ocr,高橋はるみ,2026-12-01 16:03:12
+2722,5842,635,R7,1,matched_org_name_fallback,winrt_ocr,橋本聖子,2026-12-01 16:03:12
+2723,5845,637,R7,1,matched_org_name_fallback,winrt_ocr,長谷川岳,2026-12-01 16:03:12
+2724,5949,386,R7,1,matched_org_name_fallback,winrt_ocr,まつしまみどり,2026-12-01 16:03:12
+2725,6013,465,R7,1,matched_org_name_fallback,winrt_ocr,和田義明,2026-12-01 16:03:12
+2726,6059,465,R7,1,matched_org_name_fallback,winrt_ocr,和田義明,2026-12-01 16:03:12
+2727,6060,465,R7,1,matched_org_name_fallback,winrt_ocr,和田義明,2026-12-01 16:03:12
+2728,6064,465,R7,1,matched_org_name_fallback,winrt_ocr,和田義明,2026-12-01 16:03:12
+2729,6176,12,R7,1,matched_org_name_fallback,winrt_ocr,東国幹,2026-12-01 16:03:12
+2730,6215,598,R7,1,matched_org_name_fallback,winrt_ocr,髙橋はるみ,2026-12-01 16:03:12
+2731,6216,598,R7,1,matched_org_name_fallback,winrt_ocr,高橋はるみ,2026-12-01 16:03:12
+2732,6217,598,R7,1,matched_org_name_fallback,winrt_ocr,高橋はるみ,2026-12-01 16:03:12
+2733,6423,215,R7,1,matched_org_name_fallback,winrt_ocr,鈴木貴子,2026-12-01 16:03:12
+2734,6425,215,R7,1,matched_org_name_fallback,winrt_ocr,鈴木貴子,2026-12-01 16:03:12
+2735,6427,592,R7,1,matched_org_name_fallback,winrt_ocr,鈴木宗男,2026-12-01 16:03:12
+2736,6428,592,R7,1,matched_org_name_fallback,winrt_ocr,鈴木宗男,2026-12-01 16:03:12
+2737,6429,592,R7,1,matched_org_name_fallback,winrt_ocr,鈴木宗男,2026-12-01 16:03:12
+2738,6430,592,R7,1,matched_org_name_fallback,winrt_ocr,鈴木宗男,2026-12-01 16:03:12
+2739,6431,592,R7,1,matched_org_name_fallback,winrt_ocr,鈴木宗男,2026-12-01 16:03:12
+2740,6432,592,R7,1,matched_org_name_fallback,winrt_ocr,鈴木宗男,2026-12-01 16:03:12
+2741,6433,592,R7,1,matched_org_name_fallback,winrt_ocr,鈴木宗男,2026-12-01 16:03:12
+2771,6434,592,R7,1,matched_org_name_fallback,winrt_ocr,鈴木宗男,2026-12-01 16:20:57
+2772,6435,592,R7,1,matched_org_name_fallback,winrt_ocr,鈴木宗男,2026-12-01 16:20:57
+2773,6436,592,R7,1,matched_org_name_fallback,winrt_ocr,鈴木宗男,2026-12-01 16:20:57
+2774,6437,592,R7,1,matched_org_name_fallback,winrt_ocr,鈴木宗男,2026-12-01 16:20:57
+2775,6438,592,R7,1,matched_org_name_fallback,winrt_ocr,鈴木宗男,2026-12-01 16:20:57
+2776,6439,592,R7,1,matched_org_name_fallback,winrt_ocr,鈴木宗男,2026-12-01 16:20:57
+2777,6440,592,R7,1,matched_org_name_fallback,winrt_ocr,鈴木宗男,2026-12-01 16:20:57
+2778,6564,215,R7,1,matched_org_name_fallback,winrt_ocr,鈴木貴子,2026-12-01 16:20:57
+2779,6565,215,R7,1,matched_org_name_fallback,winrt_ocr,別,2026-12-01 16:20:57
+2780,6566,592,R7,1,matched_org_name_fallback,winrt_ocr,鈴木宗男,2026-12-01 16:20:57
+2781,6567,592,R7,1,matched_org_name_fallback,winrt_ocr,鈴木宗男,2026-12-01 16:20:57
+2782,6568,592,R7,1,matched_org_name_fallback,winrt_ocr,鈴木宗男,2026-12-01 16:20:57
+2783,6569,592,R7,1,matched_org_name_fallback,winrt_ocr,鈴木宗男,2026-12-01 16:20:57
+2784,6570,592,R7,1,matched_org_name_fallback,winrt_ocr,鈴木宗男,2026-12-01 16:20:57
+2785,6571,592,R7,1,matched_org_name_fallback,winrt_ocr,鈴木宗男,2026-12-01 16:20:57
+2786,6625,242,R7,1,matched_p1_candidate_official_name,winrt_ocr,武部新,2026-12-01 16:20:57
+2787,6626,635,R7,1,matched_p1_candidate_official_name,winrt_ocr,橋本聖子,2026-12-01 16:20:57
+2788,6752,592,R7,1,matched_org_name_fallback,winrt_ocr,鈴木宗男,2026-12-01 16:20:57
+2789,6753,592,R7,1,matched_org_name_fallback,winrt_ocr,鈴木宗男,2026-12-01 16:20:57
+2790,6754,592,R7,1,matched_org_name_fallback,winrt_ocr,鈴木宗男,2026-12-01 16:20:57
+2791,6755,592,R7,1,matched_org_name_fallback,winrt_ocr,鈴木宗男,2026-12-01 16:20:57
+2792,6756,592,R7,1,matched_org_name_fallback,winrt_ocr,鈴木宗男,2026-12-01 16:20:57
+2793,6757,592,R7,1,matched_org_name_fallback,winrt_ocr,鈴木宗男,2026-12-01 16:20:57
+2794,6758,592,R7,1,matched_org_name_fallback,winrt_ocr,鈴木宗男,2026-12-01 16:20:57
+2795,6759,592,R7,1,matched_org_name_fallback,winrt_ocr,鈴木宗男,2026-12-01 16:20:57
+2796,6760,592,R7,1,matched_org_name_fallback,winrt_ocr,鈴木宗男,2026-12-01 16:20:57
+2797,6761,592,R7,1,matched_org_name_fallback,winrt_ocr,鈴木宗男,2026-12-01 16:20:57
+2798,6762,592,R7,1,matched_org_name_fallback,winrt_ocr,鈴木宗男,2026-12-01 16:20:57
+2799,6763,592,R7,1,matched_org_name_fallback,winrt_ocr,鈴木宗男,2026-12-01 16:20:57
+2800,6764,592,R7,1,matched_org_name_fallback,winrt_ocr,鈴木宗男,2026-12-01 16:20:57
+2801,6765,592,R7,1,matched_org_name_fallback,winrt_ocr,鈴木宗男,2026-12-01 16:20:57
+2802,6792,242,R7,1,matched_org_name_fallback,winrt_ocr,武部新,2026-12-01 16:20:57
+2803,6793,242,R7,1,matched_org_name_fallback,winrt_ocr,武部新,2026-12-01 16:20:57
+2804,6794,242,R7,1,matched_org_name_fallback,winrt_ocr,武部新,2026-12-01 16:20:57
+2805,6795,242,R7,1,matched_org_name_fallback,winrt_ocr,武部新,2026-12-01 16:20:57
+2806,6823,659,R7,1,matched_org_name_fallback,winrt_ocr,船橋利実,2026-12-01 16:20:57
+2807,6866,242,R7,1,matched_p1_candidate_official_name,winrt_ocr,武部新,2026-12-01 16:20:57
+2808,6970,637,R7,1,matched_org_name_fallback,winrt_ocr,長谷川岳,2026-12-01 16:20:57
+2809,7125,502,R7,1,matched_p1_candidate_official_name,winrt_ocr,岩本剛人,2026-12-01 16:20:57
+2810,7127,534,R7,1,matched_p1_candidate_official_name,winrt_ocr,勝部賢志,2026-12-01 16:20:57
+2811,7128,542,R7,1,matched_p1_candidate_official_name,winrt_ocr,岸真紀子,2026-12-01 16:20:57
+2812,7137,233,R7,1,matched_p1_candidate_official_name,winrt_ocr,高木宏壽,2026-12-01 16:20:57
+2813,7144,242,R7,1,matched_p1_candidate_official_name,winrt_ocr,武部新,2026-12-01 16:20:57
+2814,7147,659,R7,1,matched_p1_candidate_official_name,winrt_ocr,船橋利実,2026-12-01 16:20:57
+2815,7163,233,R7,1,matched_p1_candidate_official_name,winrt_ocr,高木宏壽,2026-12-01 16:20:57
+2816,7166,598,R7,1,matched_p1_candidate_official_name,winrt_ocr,高橋はるみ,2026-12-01 16:20:57
+2817,7171,236,R7,1,matched_p1_candidate_official_name,winrt_ocr,"高橋祐介, の別",2026-12-01 16:20:57
+2818,7197,236,R7,1,matched_p1_candidate_official_name,winrt_ocr,"高橋祐介, 者の別",2026-12-01 16:20:57
+2819,7200,465,R7,1,matched_p1_candidate_official_name,winrt_ocr,和田義明,2026-12-01 16:20:57
+2820,7328,598,R7,1,matched_org_name_fallback,winrt_ocr,高橋はるみ,2026-12-01 16:20:57
+2821,7370,637,R7,1,matched_org_name_fallback,winrt_ocr,長谷川岳,2026-12-01 16:20:57
+2822,7371,637,R7,1,matched_org_name_fallback,winrt_ocr,長谷川岳,2026-12-01 16:20:57
+2823,7393,659,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+2824,7484,696,R7,1,matched_org_name_fallback,winrt_ocr,山田宏,2026-12-01 16:20:57
+2825,7500,504,R7,1,matched_org_name_fallback,winrt_ocr,いんどう周作,2026-12-01 16:20:57
+2826,7543,592,R7,1,matched_org_name_fallback,winrt_ocr,鈴木宗男,2026-12-01 16:20:57
+2827,7545,598,R7,1,matched_org_name_fallback,winrt_ocr,高橋はるみ,2026-12-01 16:20:57
+2828,7555,637,R7,1,matched_org_name_fallback,winrt_ocr,長谷川岳,2026-12-01 16:20:57
+2829,7576,592,R7,1,matched_org_name_fallback,winrt_ocr,鈴木宗男,2026-12-01 16:20:57
+2830,7600,292,R7,1,matched_p1_candidate_official_name,winrt_ocr,中村裕之,2026-12-01 16:20:57
+2831,7601,292,R7,1,matched_org_name_fallback,winrt_ocr,ー,2026-12-01 16:20:57
+2832,7873,598,R7,1,matched_org_name_fallback,winrt_ocr,高橋はるみ,2026-12-01 16:20:57
+2833,7960,460,R7,1,matched_org_name_fallback,winrt_ocr,渡辺孝一,2026-12-01 16:20:57
+2834,7962,460,R7,1,matched_org_name_fallback,winrt_ocr,渡辺孝一,2026-12-01 16:20:57
+2835,7963,460,R7,1,matched_org_name_fallback,winrt_ocr,渡辺孝一,2026-12-01 16:20:57
+2836,8086,242,R7,1,matched_p1_candidate_official_name,winrt_ocr,武部新,2026-12-01 16:20:57
+2837,8120,242,R7,1,matched_org_name_fallback,winrt_ocr,武部新,2026-12-01 16:20:57
+2838,8121,242,R7,1,matched_org_name_fallback,winrt_ocr,武部新,2026-12-01 16:20:57
+2839,8122,242,R7,1,matched_org_name_fallback,winrt_ocr,武部新,2026-12-01 16:20:57
+2840,8123,242,R7,1,matched_org_name_fallback,winrt_ocr,武部新,2026-12-01 16:20:57
+2841,8354,592,R7,1,matched_org_name_fallback,winrt_ocr,鈴木宗男,2026-12-01 16:20:57
+2842,8355,592,R7,1,matched_org_name_fallback,winrt_ocr,鈴木宗男,2026-12-01 16:20:57
+2843,8356,592,R7,1,matched_org_name_fallback,winrt_ocr,鈴木宗男,2026-12-01 16:20:57
+2844,8357,592,R7,1,matched_org_name_fallback,winrt_ocr,鈴木宗男,2026-12-01 16:20:57
+2845,8358,592,R7,1,matched_org_name_fallback,winrt_ocr,鈴木宗男,2026-12-01 16:20:57
+2846,8359,592,R7,1,matched_org_name_fallback,winrt_ocr,鈴木宗男,2026-12-01 16:20:57
+2847,8360,592,R7,1,matched_org_name_fallback,winrt_ocr,鈴木宗男,2026-12-01 16:20:57
+2848,8361,592,R7,1,matched_org_name_fallback,winrt_ocr,鈴木宗男,2026-12-01 16:20:57
+2849,8362,592,R7,1,matched_org_name_fallback,winrt_ocr,鈴木宗男,2026-12-01 16:20:57
+2850,8363,592,R7,1,matched_org_name_fallback,winrt_ocr,鈴木宗男,2026-12-01 16:20:57
+2851,8364,592,R7,1,matched_org_name_fallback,winrt_ocr,鈴木宗男,2026-12-01 16:20:57
+2852,8365,592,R7,1,matched_org_name_fallback,winrt_ocr,鈴木宗男,2026-12-01 16:20:57
+2853,8366,592,R7,1,matched_org_name_fallback,winrt_ocr,鈴木宗男,2026-12-01 16:20:57
+2854,8367,592,R7,1,matched_org_name_fallback,winrt_ocr,鈴木宗男,2026-12-01 16:20:57
+2855,8368,592,R7,1,matched_org_name_fallback,winrt_ocr,鈴木宗男,2026-12-01 16:20:57
+2856,8369,592,R7,1,matched_org_name_fallback,winrt_ocr,鈴木宗男,2026-12-01 16:20:57
+2857,8370,592,R7,1,matched_org_name_fallback,winrt_ocr,鈴木宗男,2026-12-01 16:20:57
+2858,8371,592,R7,1,matched_org_name_fallback,winrt_ocr,鈴木宗男,2026-12-01 16:20:57
+2859,8372,592,R7,1,matched_org_name_fallback,winrt_ocr,鈴木宗男,2026-12-01 16:20:57
+2860,8373,592,R7,1,matched_org_name_fallback,winrt_ocr,鈴木宗男,2026-12-01 16:20:57
+2861,8374,592,R7,1,matched_org_name_fallback,winrt_ocr,鈴木宗男,2026-12-01 16:20:57
+2862,8375,592,R7,1,matched_org_name_fallback,winrt_ocr,鈴木宗男,2026-12-01 16:20:57
+2863,8376,592,R7,1,matched_org_name_fallback,winrt_ocr,鈴木宗男,2026-12-01 16:20:57
+2864,8377,592,R7,1,matched_org_name_fallback,winrt_ocr,鈴木宗男,2026-12-01 16:20:57
+2865,8378,592,R7,1,matched_org_name_fallback,winrt_ocr,鈴木宗男,2026-12-01 16:20:57
+2866,8379,592,R7,1,matched_org_name_fallback,winrt_ocr,鈴木宗男,2026-12-01 16:20:57
+2867,8380,592,R7,1,matched_org_name_fallback,winrt_ocr,鈴木宗男,2026-12-01 16:20:57
+2868,8386,598,R7,1,matched_org_name_fallback,winrt_ocr,高橋はるみ,2026-12-01 16:20:57
+2869,8387,598,R7,1,matched_org_name_fallback,winrt_ocr,高橋はるみ,2026-12-01 16:20:57
+2870,8388,598,R7,1,matched_org_name_fallback,winrt_ocr,高橋はるみ,2026-12-01 16:20:57
+2871,8497,148,R7,1,matched_p1_candidate_official_name,winrt_ocr,木村次郎,2026-12-01 16:20:57
+2872,8849,137,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+2873,8850,137,R7,1,matched_org_name_fallback,winrt_ocr,神田潤一,2026-12-01 16:20:57
+2874,8851,137,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+2875,9181,264,R7,1,matched_org_name_fallback,winrt_ocr,津島淳,2026-12-01 16:20:57
+2876,9192,696,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+2877,9223,148,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+2878,9224,264,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+2879,9465,213,R7,1,matched_org_name_fallback,winrt_ocr,鈴木俊一,2026-12-01 16:20:57
+2880,9466,213,R7,1,matched_org_name_fallback,winrt_ocr,鈴木俊一,2026-12-01 16:20:57
+2881,9468,213,R7,1,matched_org_name_fallback,winrt_ocr,鈴木俊一,2026-12-01 16:20:57
+2882,9471,450,R7,1,matched_org_name_fallback,winrt_ocr,米内紘正,2026-12-01 16:20:57
+2883,9713,200,R7,1,matched_org_name_fallback,winrt_ocr,しなたけし,2026-12-01 16:20:57
+2884,9733,200,R7,1,matched_org_name_fallback,winrt_ocr,しなたけし,2026-12-01 16:20:57
+2885,9928,696,R7,1,matched_org_name_fallback,winrt_ocr,山田宏,2026-12-01 16:20:57
+2886,10100,486,R7,1,matched_org_name_fallback,winrt_ocr,石垣のりこ,2026-12-01 16:20:57
+2887,10101,104,R7,1,matched_org_name_fallback,winrt_ocr,小野寺五典,2026-12-01 16:20:57
+2888,10102,572,R7,1,matched_org_name_fallback,winrt_ocr,桜井充,2026-12-01 16:20:57
+2889,10103,572,R7,1,matched_org_name_fallback,winrt_ocr,櫻井充,2026-12-01 16:20:57
+2890,10107,312,R7,1,matched_org_name_fallback,winrt_ocr,西村明宏,2026-12-01 16:20:57
+2891,10108,420,R7,1,matched_org_name_fallback,winrt_ocr,森下千里,2026-12-01 16:20:57
+2892,10319,43,R7,1,matched_org_name_fallback,winrt_ocr,伊藤信太郎,2026-12-01 16:20:57
+2893,10320,43,R7,1,matched_org_name_fallback,winrt_ocr,伊藤信太郎,2026-12-01 16:20:57
+2894,10531,9,R7,1,matched_org_name_fallback,winrt_ocr,秋葉賢也,2026-12-01 16:20:57
+2895,10532,104,R7,1,matched_org_name_fallback,winrt_ocr,小野寺五典,2026-12-01 16:20:57
+2896,10718,9,R7,1,matched_org_name_fallback,winrt_ocr,秋葉賢也,2026-12-01 16:20:57
+2897,10810,696,R7,1,matched_org_name_fallback,winrt_ocr,山田宏,2026-12-01 16:20:57
+2898,10832,459,R7,1,matched_org_name_fallback,winrt_ocr,渡辺勝幸,2026-12-01 16:20:57
+2899,10919,357,R7,1,matched_p1_candidate_official_name,winrt_ocr,福原淳嗣,2026-12-01 16:20:57
+2900,10921,413,R7,1,matched_p1_candidate_official_name,winrt_ocr,村岡敏英,2026-12-01 16:20:57
+2901,11353,274,R7,1,matched_org_name_fallback,winrt_ocr,冨樫博之,2026-12-01 16:20:57
+2902,11355,413,R7,1,matched_org_name_fallback,winrt_ocr,村岡敏英,2026-12-01 16:20:57
+2903,11507,413,R7,1,matched_org_name_fallback,winrt_ocr,村岡敏英,2026-12-01 16:20:57
+2904,11508,413,R7,1,matched_org_name_fallback,winrt_ocr,村岡敏英,2026-12-01 16:20:57
+2905,11520,696,R7,1,matched_org_name_fallback,winrt_ocr,山田宏,2026-12-01 16:20:57
+2906,12140,599,R7,1,matched_org_name_fallback,pypdf_text,髙橋光男,2026-12-01 16:20:57
+2907,12327,696,R7,1,matched_org_name_fallback,pypdf_text,山田宏,2026-12-01 16:20:57
+2908,12368,114,R7,1,matched_org_name_fallback,pypdf_text,加藤鮎子,2026-12-01 16:20:57
+2909,12369,114,R7,1,matched_org_name_fallback,pypdf_text,加藤鮎子,2026-12-01 16:20:57
+2910,12370,114,R7,1,matched_org_name_fallback,pypdf_text,加藤鮎子,2026-12-01 16:20:57
+2911,12371,114,R7,1,matched_org_name_fallback,pypdf_text,加藤鮎子,2026-12-01 16:20:57
+2912,12375,217,R7,1,matched_org_name_fallback,pypdf_text,すずきのりかず,2026-12-01 16:20:57
+2913,12398,122,R7,1,matched_org_name_fallback,winrt_ocr,金子恵美,2026-12-01 16:20:57
+2914,12400,136,R7,1,matched_org_name_fallback,winrt_ocr,菅家一郎,2026-12-01 16:20:57
+2915,12402,321,R7,1,matched_org_name_fallback,winrt_ocr,根本拓,2026-12-01 16:20:57
+2916,12403,321,R7,1,matched_org_name_fallback,winrt_ocr,根本拓,2026-12-01 16:20:57
+2917,12404,136,R7,1,matched_org_name_fallback,winrt_ocr,菅家一郎,2026-12-01 16:20:57
+2918,12782,696,R7,1,matched_org_name_fallback,winrt_ocr,山田宏,2026-12-01 16:20:57
+2919,12803,687,R7,1,matched_org_name_fallback,winrt_ocr,森まさこ,2026-12-01 16:20:57
+2920,13032,316,R7,1,matched_org_name_fallback,winrt_ocr,西山尚利,2026-12-01 16:20:57
+2921,13156,662,R7,1,matched_org_name_fallback,winrt_ocr,星北斗,2026-12-01 16:20:57
+2922,13165,190,R7,1,matched_org_name_fallback,winrt_ocr,坂本竜太郎,2026-12-01 16:20:57
+2923,13171,321,R7,1,matched_org_name_fallback,winrt_ocr,根本拓,2026-12-01 16:20:57
+2924,13650,182,R7,1,matched_org_name_fallback,winrt_ocr,の,2026-12-01 16:20:57
+2925,13651,182,R7,1,matched_org_name_fallback,winrt_ocr,の,2026-12-01 16:20:57
+2926,13718,296,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+2927,13779,11,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+2928,13780,29,R7,1,matched_org_name_fallback,winrt_ocr,石川昭政,2026-12-01 16:20:57
+2929,13782,111,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+2930,13783,155,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+2931,13784,554,R7,1,matched_org_name_fallback,winrt_ocr,の,2026-12-01 16:20:57
+2932,13786,247,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+2933,13787,296,R7,1,matched_org_name_fallback,winrt_ocr,永岡桂子,2026-12-01 16:20:57
+2934,13788,319,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+2935,13789,335,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+2936,13915,296,R7,1,matched_p1_candidate_official_name,winrt_ocr,永岡桂子,2026-12-01 16:20:57
+2937,13978,335,R7,1,matched_p1_candidate_official_name,winrt_ocr,葉梨康弘,2026-12-01 16:20:57
+2938,14462,23,R7,1,matched_p1_candidate_official_name,winrt_ocr,五十嵐清,2026-12-01 16:20:57
+2939,14472,367,R7,1,matched_org_name_fallback,winrt_ocr,船田元,2026-12-01 16:20:57
+2940,14478,367,R7,1,matched_org_name_fallback,winrt_ocr,船田元,2026-12-01 16:20:57
+2941,14479,367,R7,1,matched_org_name_fallback,winrt_ocr,船田元,2026-12-01 16:20:57
+2942,15148,696,R7,1,matched_org_name_fallback,winrt_ocr,山田宏,2026-12-01 16:20:57
+2943,15190,219,R7,1,matched_org_name_fallback,winrt_ocr,鈴木美香,2026-12-01 16:20:57
+2944,15519,282,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+2945,15700,106,R7,1,matched_org_name_fallback,winrt_ocr,小渕優子,2026-12-01 16:20:57
+2946,15701,191,R7,1,matched_org_name_fallback,winrt_ocr,笹川博義,2026-12-01 16:20:57
+2947,15702,282,R7,1,matched_org_name_fallback,winrt_ocr,中曽根康隆,2026-12-01 16:20:57
+2948,15861,537,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+2949,15978,581,R7,1,matched_org_name_fallback,winrt_ocr,清水真人,2026-12-01 16:20:57
+2950,15985,620,R7,1,matched_org_name_fallback,winrt_ocr,中曽根弘文,2026-12-01 16:20:57
+2951,16007,106,R7,1,matched_org_name_fallback,winrt_ocr,小渕優子,2026-12-01 16:20:57
+2952,16010,356,R7,1,matched_org_name_fallback,winrt_ocr,福田達夫,2026-12-01 16:20:57
+2953,18572,85,R7,1,matched_p1_candidate_official_name,winrt_ocr,大島敦,2026-12-01 16:20:57
+2954,18573,85,R7,1,matched_p1_candidate_official_name,winrt_ocr,大島敦,2026-12-01 16:20:57
+2955,18579,139,R7,1,matched_p1_candidate_official_name,winrt_ocr,黄川田仁志,2026-12-01 16:20:57
+2956,18594,209,R7,1,matched_p1_candidate_official_name,winrt_ocr,新藤義孝,2026-12-01 16:20:57
+2957,18605,201,R7,1,matched_p1_candidate_official_name,winrt_ocr,柴山昌彦,2026-12-01 16:20:57
+2958,18608,269,R7,1,matched_p1_candidate_official_name,winrt_ocr,土屋品子,2026-12-01 16:20:57
+2959,18609,375,R7,1,matched_p1_candidate_official_name,winrt_ocr,穂坂泰,2026-12-01 16:20:57
+2960,18619,251,R7,1,matched_p1_candidate_official_name,winrt_ocr,田中良生,2026-12-01 16:20:57
+2961,18630,375,R7,1,matched_p1_candidate_official_name,winrt_ocr,穂坂泰,2026-12-01 16:20:57
+2962,19252,87,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+2963,19253,87,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+2964,19459,162,R7,1,matched_org_name_fallback,winrt_ocr,小泉龍司,2026-12-01 16:20:57
+2965,19768,506,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+2966,19770,162,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+2967,19771,209,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+2968,19772,594,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+2969,19882,269,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+2970,19883,269,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+2971,19884,269,R7,1,matched_org_name_fallback,winrt_ocr,土屋品子,2026-12-01 16:20:57
+2972,20035,429,R7,1,matched_org_name_fallback,winrt_ocr,山口晋,2026-12-01 16:20:57
+2973,20278,429,R7,1,matched_org_name_fallback,winrt_ocr,山口晋,2026-12-01 16:20:57
+2974,20593,481,R7,1,matched_p1_candidate_official_name,winrt_ocr,石井準一,2026-12-01 16:20:57
+2975,20660,625,R7,1,matched_p1_candidate_official_name,winrt_ocr,長浜博行,2026-12-01 16:20:57
+2976,20711,463,R7,1,matched_org_name_fallback,winrt_ocr,渡辺博道,2026-12-01 16:20:57
+2977,20721,625,R7,1,matched_p1_candidate_official_name,winrt_ocr,長浜博行,2026-12-01 16:20:57
+2978,20803,336,R7,1,matched_org_name_fallback,winrt_ocr,浜田靖一,2026-12-01 16:20:57
+2979,20904,184,R7,1,matched_p1_candidate_official_name,winrt_ocr,齋藤健,2026-12-01 16:20:57
+2980,21004,418,R7,1,matched_p1_candidate_official_name,winrt_ocr,森英介,2026-12-01 16:20:57
+2981,21154,561,R7,1,matched_p1_candidate_official_name,winrt_ocr,小西洋之,2026-12-01 16:20:57
+2982,21172,173,R7,1,matched_p1_candidate_official_name,winrt_ocr,小林鷹之,2026-12-01 16:20:57
+2983,21178,173,R7,1,matched_p1_candidate_official_name,winrt_ocr,小林鷹之,2026-12-01 16:20:57
+2984,21398,173,R7,1,matched_org_name_fallback,winrt_ocr,小林鷹之,2026-12-01 16:20:57
+2985,21653,389,R7,1,matched_p1_candidate_official_name,winrt_ocr,松本尚,2026-12-01 16:20:57
+2986,22095,466,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+2987,22222,328,R7,1,matched_p1_candidate_official_name,winrt_ocr,萩生田光一,2026-12-01 16:20:57
+2988,22330,347,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+2989,22481,45,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+2990,22501,53,R7,1,matched_org_name_fallback,winrt_ocr,井上信治,2026-12-01 16:20:57
+2991,22502,53,R7,1,matched_org_name_fallback,winrt_ocr,井上信治,2026-12-01 16:20:57
+2992,22503,53,R7,1,matched_org_name_fallback,winrt_ocr,井上信治,2026-12-01 16:20:57
+2993,22521,504,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+2994,23132,146,R7,1,matched_org_name_fallback,winrt_ocr,木原誠二,2026-12-01 16:20:57
+2995,23145,271,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+2996,23148,92,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+2997,23159,548,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+2998,23483,390,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+2999,23484,390,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3000,23633,297,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3001,23636,298,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3002,23637,299,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3003,23638,299,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3004,23826,88,R7,1,matched_p1_candidate_official_name,winrt_ocr,大西洋平,2026-12-01 16:20:57
+3005,23837,229,R7,1,matched_p1_candidate_official_name,winrt_ocr,平将明,2026-12-01 16:20:57
+3006,23875,102,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3007,24066,530,R7,1,matched_org_name_fallback,winrt_ocr,片山さつき,2026-12-01 16:20:57
+3008,24069,604,R7,1,matched_org_name_fallback,winrt_ocr,竹谷とし子,2026-12-01 16:20:57
+3009,24070,265,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3010,24072,347,R7,1,matched_org_name_fallback,winrt_ocr,平沢勝栄,2026-12-01 16:20:57
+3011,24073,386,R7,1,matched_p1_candidate_official_name,winrt_ocr,松島みどり,2026-12-01 16:20:57
+3012,24075,390,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3013,24076,436,R7,1,matched_org_name_fallback,winrt_ocr,山田美樹,2026-12-01 16:20:57
+3014,24078,454,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3015,24145,2,R7,1,matched_org_name_fallback,winrt_ocr,青木ひとみ,2026-12-01 16:20:57
+3016,24354,484,R7,1,matched_org_name_fallback,winrt_ocr,石井めぐみ,2026-12-01 16:20:57
+3017,24477,134,R7,1,matched_p1_candidate_official_name,winrt_ocr,川松真一朗,2026-12-01 16:20:57
+3018,24733,299,R7,1,matched_p1_candidate_official_name,winrt_ocr,長島昭久,2026-12-01 16:20:57
+3019,24866,527,R7,1,matched_p1_candidate_official_name,winrt_ocr,小野田紀美,2026-12-01 16:20:57
+3020,24895,187,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3021,24975,578,R7,1,matched_org_name_fallback,winrt_ocr,塩村あやか,2026-12-01 16:20:57
+3022,25247,265,R7,1,matched_org_name_fallback,winrt_ocr,辻清人,2026-12-01 16:20:57
+3023,25455,205,R7,1,matched_org_name_fallback,winrt_ocr,下村博文,2026-12-01 16:20:57
+3024,25525,210,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3025,25527,210,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3026,25551,218,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3027,25584,229,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3028,25585,229,R7,1,matched_p1_candidate_official_name,winrt_ocr,平将明,2026-12-01 16:20:57
+3029,25592,234,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3030,25593,234,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3031,25669,229,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3032,25673,347,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3033,25948,218,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3034,25964,205,R7,1,matched_org_name_fallback,winrt_ocr,下村博文,2026-12-01 16:20:57
+3035,26137,693,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3036,26146,436,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3037,26532,471,R7,1,matched_p1_candidate_official_name,winrt_ocr,浅尾慶一郎,2026-12-01 16:20:57
+3038,26533,471,R7,1,matched_p1_candidate_official_name,winrt_ocr,浅尾慶一郎,2026-12-01 16:20:57
+3039,26534,471,R7,1,matched_p1_candidate_official_name,winrt_ocr,浅尾慶一郎,2026-12-01 16:20:57
+3040,26553,163,R7,1,matched_p1_candidate_official_name,winrt_ocr,河野太郎,2026-12-01 16:20:57
+3041,26579,636,R7,1,matched_p1_candidate_official_name,winrt_ocr,初鹿野裕樹,2026-12-01 16:20:57
+3042,26583,370,R7,1,matched_p1_candidate_official_name,winrt_ocr,古川直季,2026-12-01 16:20:57
+3043,26585,383,R7,1,matched_p1_candidate_official_name,winrt_ocr,牧島かれん,2026-12-01 16:20:57
+3044,26592,397,R7,1,matched_p1_candidate_official_name,winrt_ocr,三谷英弘,2026-12-01 16:20:57
+3045,26593,397,R7,1,matched_p1_candidate_official_name,winrt_ocr,三谷英弘,2026-12-01 16:20:57
+3046,26599,444,R7,1,matched_p1_candidate_official_name,winrt_ocr,横田光弘,2026-12-01 16:20:57
+3047,27526,586,R7,1,matched_org_name_fallback,winrt_ocr,自見はなこ,2026-12-01 16:20:57
+3048,27540,667,R7,1,matched_org_name_fallback,winrt_ocr,牧山ひろえ,2026-12-01 16:20:57
+3049,27542,457,R7,1,matched_org_name_fallback,winrt_ocr,早稲田ゆき,2026-12-01 16:20:57
+3050,27596,8,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3051,27601,161,R7,1,matched_org_name_fallback,winrt_ocr,小泉進次郎,2026-12-01 16:20:57
+3052,27602,163,R7,1,matched_org_name_fallback,winrt_ocr,河野太郎,2026-12-01 16:20:57
+3053,27608,248,R7,1,matched_org_name_fallback,winrt_ocr,田中和徳,2026-12-01 16:20:57
+3054,27612,383,R7,1,matched_org_name_fallback,winrt_ocr,牧島かれん,2026-12-01 16:20:57
+3055,27613,667,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3056,27618,679,R7,1,matched_org_name_fallback,winrt_ocr,三原じゅん子,2026-12-01 16:20:57
+3057,27620,427,R7,1,matched_org_name_fallback,winrt_ocr,山際大志郎,2026-12-01 16:20:57
+3058,27622,711,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3059,27872,383,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3060,27873,383,R7,1,matched_org_name_fallback,winrt_ocr,牧島かれん,2026-12-01 16:20:57
+3061,27961,696,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3062,17816,235,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3063,17838,562,R7,1,matched_org_name_fallback,winrt_ocr,小林一大,2026-12-01 16:20:57
+3064,17846,235,R7,1,matched_org_name_fallback,winrt_ocr,所,2026-12-01 16:20:57
+3065,17847,235,R7,1,matched_org_name_fallback,winrt_ocr,髙鳥修一,2026-12-01 16:20:57
+3066,18305,153,R7,1,matched_org_name_fallback,winrt_ocr,國定勇人,2026-12-01 16:20:57
+3067,18310,562,R7,1,matched_p1_candidate_official_name,winrt_ocr,小林一大,2026-12-01 16:20:57
+3068,18311,186,R7,1,matched_p1_candidate_official_name,winrt_ocr,斎藤洋明,2026-12-01 16:20:57
+3069,18325,511,R7,1,matched_p1_candidate_official_name,winrt_ocr,打越さく良,2026-12-01 16:20:57
+3070,28264,632,R7,1,matched_p1_candidate_official_name,winrt_ocr,野上浩太郎,2026-12-01 16:20:57
+3071,28266,245,R7,1,matched_p1_candidate_official_name,winrt_ocr,橘慶一郎,2026-12-01 16:20:57
+3072,28383,66,R7,1,matched_org_name_fallback,winrt_ocr,上田英俊,2026-12-01 16:20:57
+3073,28424,66,R7,1,matched_org_name_fallback,winrt_ocr,上田英俊,2026-12-01 16:20:57
+3074,28425,66,R7,1,matched_org_name_fallback,winrt_ocr,上田英俊,2026-12-01 16:20:57
+3075,28534,581,R7,1,matched_org_name_fallback,winrt_ocr,清水眞人,2026-12-01 16:20:57
+3076,28596,257,R7,1,matched_org_name_fallback,winrt_ocr,田畑裕明,2026-12-01 16:20:57
+3077,28607,245,R7,1,matched_org_name_fallback,winrt_ocr,橘慶一郎,2026-12-01 16:20:57
+3078,28611,257,R7,1,matched_org_name_fallback,winrt_ocr,田畑裕明,2026-12-01 16:20:57
+3079,28626,245,R7,1,matched_org_name_fallback,winrt_ocr,橘慶一郎,2026-12-01 16:20:57
+3080,28677,230,R7,1,matched_org_name_fallback,winrt_ocr,高市早苗,2026-12-01 16:20:57
+3081,28688,632,R7,1,matched_org_name_fallback,winrt_ocr,野上浩太郎,2026-12-01 16:20:57
+3082,28689,632,R7,1,matched_org_name_fallback,winrt_ocr,野上浩太郎,2026-12-01 16:20:57
+3083,28690,632,R7,1,matched_org_name_fallback,winrt_ocr,野上浩太郎,2026-12-01 16:20:57
+3084,28691,632,R7,1,matched_org_name_fallback,winrt_ocr,野上浩太郎,2026-12-01 16:20:57
+3085,28692,632,R7,1,matched_org_name_fallback,winrt_ocr,野上浩太郎,2026-12-01 16:20:57
+3086,28693,632,R7,1,matched_org_name_fallback,winrt_ocr,野上浩太郎,2026-12-01 16:20:57
+3087,28694,632,R7,1,matched_org_name_fallback,winrt_ocr,野上浩太郎,2026-12-01 16:20:57
+3088,28695,632,R7,1,matched_org_name_fallback,winrt_ocr,野上浩太郎,2026-12-01 16:20:57
+3089,28696,632,R7,1,matched_org_name_fallback,winrt_ocr,野上浩太郎,2026-12-01 16:20:57
+3090,28697,632,R7,1,matched_org_name_fallback,winrt_ocr,野上浩太郎,2026-12-01 16:20:57
+3091,28698,632,R7,1,matched_org_name_fallback,winrt_ocr,野上浩太郎,2026-12-01 16:20:57
+3092,28699,632,R7,1,matched_org_name_fallback,winrt_ocr,野上浩太郎,2026-12-01 16:20:57
+3093,28700,632,R7,1,matched_org_name_fallback,winrt_ocr,野上浩太郎,2026-12-01 16:20:57
+3094,28701,632,R7,1,matched_org_name_fallback,winrt_ocr,野上浩太郎,2026-12-01 16:20:57
+3095,28702,632,R7,1,matched_org_name_fallback,winrt_ocr,野上浩太郎,2026-12-01 16:20:57
+3096,28703,632,R7,1,matched_org_name_fallback,winrt_ocr,野上浩太郎,2026-12-01 16:20:57
+3097,28704,632,R7,1,matched_org_name_fallback,winrt_ocr,野上浩太郎,2026-12-01 16:20:57
+3098,28708,632,R7,1,matched_org_name_fallback,winrt_ocr,野上浩太郎,2026-12-01 16:20:57
+3099,28710,632,R7,1,matched_org_name_fallback,winrt_ocr,野上浩太郎,2026-12-01 16:20:57
+3100,28721,632,R7,1,matched_org_name_fallback,winrt_ocr,野上浩太郎,2026-12-01 16:20:57
+3101,28728,632,R7,1,matched_org_name_fallback,winrt_ocr,別,2026-12-01 16:20:57
+3102,28843,696,R7,1,matched_org_name_fallback,winrt_ocr,山田宏,2026-12-01 16:20:57
+3103,29002,100,R7,1,matched_p1_candidate_official_name,winrt_ocr,小竹凱,2026-12-01 16:20:57
+3104,29269,580,R7,1,matched_p1_candidate_official_name,winrt_ocr,柴田巧,2026-12-01 16:20:57
+3105,29294,519,R7,1,matched_org_name_fallback,winrt_ocr,岡田直樹,2026-12-01 16:20:57
+3106,29295,175,R7,1,matched_org_name_fallback,winrt_ocr,小森卓郎,2026-12-01 16:20:57
+3107,29296,192,R7,1,matched_org_name_fallback,winrt_ocr,佐々木紀,2026-12-01 16:20:57
+3108,29297,310,R7,1,matched_org_name_fallback,winrt_ocr,西田昭二,2026-12-01 16:20:57
+3109,29299,684,R7,1,matched_org_name_fallback,winrt_ocr,宮本周司,2026-12-01 16:20:57
+3110,30620,49,R7,1,matched_org_name_fallback,winrt_ocr,稲田朋美,2026-12-01 16:20:57
+3111,30655,691,R7,1,matched_p1_candidate_official_name,winrt_ocr,山崎正昭,2026-12-01 16:20:57
+3112,30873,49,R7,1,matched_org_name_fallback,winrt_ocr,稲田朋美,2026-12-01 16:20:57
+3113,30874,49,R7,1,matched_org_name_fallback,winrt_ocr,稲田朋美,2026-12-01 16:20:57
+3114,30875,49,R7,1,matched_org_name_fallback,winrt_ocr,稲田朋美,2026-12-01 16:20:57
+3115,30876,49,R7,1,matched_org_name_fallback,winrt_ocr,稲田朋美,2026-12-01 16:20:57
+3116,30877,49,R7,1,matched_org_name_fallback,winrt_ocr,稲田朋美,2026-12-01 16:20:57
+3117,30878,49,R7,1,matched_org_name_fallback,winrt_ocr,稲田朋美,2026-12-01 16:20:57
+3118,30879,49,R7,1,matched_org_name_fallback,winrt_ocr,稲田朋美,2026-12-01 16:20:57
+3119,30880,49,R7,1,matched_org_name_fallback,winrt_ocr,稲田朋美,2026-12-01 16:20:57
+3120,30881,49,R7,1,matched_org_name_fallback,winrt_ocr,稲田朋美,2026-12-01 16:20:57
+3121,30882,49,R7,1,matched_org_name_fallback,winrt_ocr,稲田朋美,2026-12-01 16:20:57
+3122,30883,49,R7,1,matched_org_name_fallback,winrt_ocr,稲田朋美,2026-12-01 16:20:57
+3123,30884,49,R7,1,matched_org_name_fallback,winrt_ocr,稲田朋美,2026-12-01 16:20:57
+3124,30885,49,R7,1,matched_org_name_fallback,winrt_ocr,稲田朋美,2026-12-01 16:20:57
+3125,30886,49,R7,1,matched_org_name_fallback,winrt_ocr,稲田朋美,2026-12-01 16:20:57
+3126,30887,49,R7,1,matched_org_name_fallback,winrt_ocr,稲田朋美,2026-12-01 16:20:57
+3127,30888,49,R7,1,matched_org_name_fallback,winrt_ocr,稲田朋美,2026-12-01 16:20:57
+3128,30889,49,R7,1,matched_org_name_fallback,winrt_ocr,稲田朋美,2026-12-01 16:20:57
+3129,30890,49,R7,1,matched_org_name_fallback,winrt_ocr,稲田朋美,2026-12-01 16:20:57
+3130,30891,49,R7,1,matched_org_name_fallback,winrt_ocr,稲田朋美,2026-12-01 16:20:57
+3131,30892,49,R7,1,matched_org_name_fallback,winrt_ocr,稲田朋美,2026-12-01 16:20:57
+3132,30893,49,R7,1,matched_org_name_fallback,winrt_ocr,稲田朋美,2026-12-01 16:20:57
+3133,30894,49,R7,1,matched_org_name_fallback,winrt_ocr,稲田朋美,2026-12-01 16:20:57
+3134,30895,49,R7,1,matched_org_name_fallback,winrt_ocr,稲田朋美,2026-12-01 16:20:57
+3135,30896,49,R7,1,matched_org_name_fallback,winrt_ocr,稲田朋美,2026-12-01 16:20:57
+3136,30897,49,R7,1,matched_org_name_fallback,winrt_ocr,稲田朋美,2026-12-01 16:20:57
+3137,30898,49,R7,1,matched_org_name_fallback,winrt_ocr,稲田朋美,2026-12-01 16:20:57
+3138,30899,49,R7,1,matched_org_name_fallback,winrt_ocr,稲田朋美,2026-12-01 16:20:57
+3139,30900,49,R7,1,matched_org_name_fallback,winrt_ocr,稲田朋美,2026-12-01 16:20:57
+3140,30901,49,R7,1,matched_org_name_fallback,winrt_ocr,稲田朋美,2026-12-01 16:20:57
+3141,30902,49,R7,1,matched_org_name_fallback,winrt_ocr,稲田朋美,2026-12-01 16:20:57
+3142,30903,49,R7,1,matched_org_name_fallback,winrt_ocr,稲田朋美,2026-12-01 16:20:57
+3143,30904,49,R7,1,matched_org_name_fallback,winrt_ocr,稲田朋美,2026-12-01 16:20:57
+3144,30905,49,R7,1,matched_org_name_fallback,winrt_ocr,稲田朋美,2026-12-01 16:20:57
+3145,30906,49,R7,1,matched_org_name_fallback,winrt_ocr,稲田朋美,2026-12-01 16:20:57
+3146,30907,49,R7,1,matched_org_name_fallback,winrt_ocr,稲田朋美,2026-12-01 16:20:57
+3147,30908,49,R7,1,matched_org_name_fallback,winrt_ocr,稲田朋美,2026-12-01 16:20:57
+3148,30909,49,R7,1,matched_org_name_fallback,winrt_ocr,稲田朋美,2026-12-01 16:20:57
+3149,30934,142,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3150,31085,49,R7,1,matched_org_name_fallback,winrt_ocr,稲田朋美,2026-12-01 16:20:57
+3151,31087,601,R7,1,matched_org_name_fallback,winrt_ocr,滝波宏文,2026-12-01 16:20:57
+3152,31088,691,R7,1,matched_org_name_fallback,winrt_ocr,山崎正昭,2026-12-01 16:20:57
+3153,31104,49,R7,1,matched_org_name_fallback,winrt_ocr,稲田朋美,2026-12-01 16:20:57
+3154,31219,691,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3155,31220,691,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3156,31221,691,R7,1,matched_org_name_fallback,winrt_ocr,山崎正昭,2026-12-01 16:20:57
+3157,31222,691,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3158,31223,691,R7,1,matched_org_name_fallback,winrt_ocr,山崎正昭,2026-12-01 16:20:57
+3159,31224,691,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3160,31225,691,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3161,31226,691,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3162,31227,691,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3163,31228,691,R7,1,matched_org_name_fallback,winrt_ocr,山崎正昭,2026-12-01 16:20:57
+3164,31229,691,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3165,31230,691,R7,1,matched_org_name_fallback,winrt_ocr,山崎正昭,2026-12-01 16:20:57
+3166,31231,691,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3167,31232,691,R7,1,matched_org_name_fallback,winrt_ocr,山崎正昭,2026-12-01 16:20:57
+3168,31233,691,R7,1,matched_org_name_fallback,winrt_ocr,山崎正昭,2026-12-01 16:20:57
+3169,31234,691,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3170,31236,691,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3171,31237,691,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3172,31238,691,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3173,31239,691,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3174,31240,691,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3175,31241,691,R7,1,matched_org_name_fallback,winrt_ocr,山崎正昭,2026-12-01 16:20:57
+3176,31242,691,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3177,31243,691,R7,1,matched_org_name_fallback,winrt_ocr,山崎正昭,2026-12-01 16:20:57
+3178,31244,691,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3179,31245,691,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3180,31250,696,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3181,29930,379,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3182,30121,284,R7,1,matched_p1_candidate_official_name,winrt_ocr,中谷真一,2026-12-01 16:20:57
+3183,30392,623,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3184,30437,284,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3185,30534,696,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3186,16590,405,R7,1,matched_org_name_fallback,winrt_ocr,宮下一郎,2026-12-01 16:20:57
+3187,16755,696,R7,1,matched_org_name_fallback,winrt_ocr,山田宏,2026-12-01 16:20:57
+3188,16849,405,R7,1,matched_org_name_fallback,winrt_ocr,宮下一郎,2026-12-01 16:20:57
+3189,17166,179,R7,1,matched_org_name_fallback,winrt_ocr,後藤茂之,2026-12-01 16:20:57
+3190,17168,405,R7,1,matched_org_name_fallback,winrt_ocr,宮下一郎,2026-12-01 16:20:57
+3191,31627,410,R7,1,matched_p1_candidate_official_name,winrt_ocr,武藤容治,2026-12-01 16:20:57
+3192,31628,709,R7,1,matched_p1_candidate_official_name,winrt_ocr,若井敦子,2026-12-01 16:20:57
+3193,31655,252,R7,1,matched_org_name_fallback,winrt_ocr,棚橋泰文,2026-12-01 16:20:57
+3194,31686,252,R7,1,matched_org_name_fallback,winrt_ocr,棚橋泰文,2026-12-01 16:20:57
+3195,31687,252,R7,1,matched_org_name_fallback,winrt_ocr,棚橋泰文,2026-12-01 16:20:57
+3196,31743,252,R7,1,matched_org_name_fallback,winrt_ocr,棚橋泰文,2026-12-01 16:20:57
+3197,31755,252,R7,1,matched_org_name_fallback,winrt_ocr,棚橋泰文,2026-12-01 16:20:57
+3198,31785,252,R7,1,matched_org_name_fallback,winrt_ocr,棚橋泰文,2026-12-01 16:20:57
+3199,31794,252,R7,1,matched_org_name_fallback,winrt_ocr,棚橋泰文,2026-12-01 16:20:57
+3200,31925,712,R7,1,matched_org_name_fallback,winrt_ocr,渡辺猛之,2026-12-01 16:20:57
+3201,31947,252,R7,1,matched_org_name_fallback,winrt_ocr,棚橋泰文,2026-12-01 16:20:57
+3202,31948,252,R7,1,matched_org_name_fallback,winrt_ocr,棚橋泰文,2026-12-01 16:20:57
+3203,31974,252,R7,1,matched_org_name_fallback,winrt_ocr,棚橋泰文,2026-12-01 16:20:57
+3204,32012,712,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3205,32039,252,R7,1,matched_org_name_fallback,winrt_ocr,棚橋泰文,2026-12-01 16:20:57
+3206,32040,323,R7,1,matched_org_name_fallback,winrt_ocr,野田聖子,2026-12-01 16:20:57
+3207,32042,410,R7,1,matched_org_name_fallback,winrt_ocr,武藤容治,2026-12-01 16:20:57
+3208,32043,712,R7,1,matched_org_name_fallback,winrt_ocr,渡辺猛之,2026-12-01 16:20:57
+3209,32048,252,R7,1,matched_org_name_fallback,winrt_ocr,棚橋泰文,2026-12-01 16:20:57
+3210,32105,252,R7,1,matched_org_name_fallback,winrt_ocr,棚橋泰文,2026-12-01 16:20:57
+3211,32108,252,R7,1,matched_org_name_fallback,winrt_ocr,棚橋泰文,2026-12-01 16:20:57
+3212,32194,323,R7,1,matched_org_name_fallback,winrt_ocr,野田聖子,2026-12-01 16:20:57
+3213,32195,323,R7,1,matched_org_name_fallback,winrt_ocr,野田聖子,2026-12-01 16:20:57
+3214,32196,323,R7,1,matched_org_name_fallback,winrt_ocr,野田聖子,2026-12-01 16:20:57
+3215,32197,323,R7,1,matched_org_name_fallback,winrt_ocr,野田聖子,2026-12-01 16:20:57
+3216,32198,323,R7,1,matched_org_name_fallback,winrt_ocr,野田聖子,2026-12-01 16:20:57
+3217,32199,323,R7,1,matched_org_name_fallback,winrt_ocr,野田聖子,2026-12-01 16:20:57
+3218,32200,323,R7,1,matched_org_name_fallback,winrt_ocr,野田聖子,2026-12-01 16:20:57
+3219,32201,323,R7,1,matched_org_name_fallback,winrt_ocr,野田聖子,2026-12-01 16:20:57
+3220,32202,323,R7,1,matched_org_name_fallback,winrt_ocr,野田聖子,2026-12-01 16:20:57
+3221,32203,323,R7,1,matched_org_name_fallback,winrt_ocr,野田聖子,2026-12-01 16:20:57
+3222,32204,323,R7,1,matched_org_name_fallback,winrt_ocr,野田聖子,2026-12-01 16:20:57
+3223,32205,323,R7,1,matched_org_name_fallback,winrt_ocr,野田聖子,2026-12-01 16:20:57
+3224,32206,323,R7,1,matched_org_name_fallback,winrt_ocr,野田聖子,2026-12-01 16:20:57
+3225,32207,323,R7,1,matched_org_name_fallback,winrt_ocr,野田聖子,2026-12-01 16:20:57
+3226,32208,323,R7,1,matched_org_name_fallback,winrt_ocr,野田聖子,2026-12-01 16:20:57
+3227,32209,323,R7,1,matched_org_name_fallback,winrt_ocr,野田聖子,2026-12-01 16:20:57
+3228,32210,323,R7,1,matched_org_name_fallback,winrt_ocr,野田聖子,2026-12-01 16:20:57
+3229,32211,323,R7,1,matched_org_name_fallback,winrt_ocr,野田聖子,2026-12-01 16:20:57
+3230,32212,323,R7,1,matched_org_name_fallback,winrt_ocr,野田聖子,2026-12-01 16:20:57
+3231,32213,323,R7,1,matched_org_name_fallback,winrt_ocr,野田聖子,2026-12-01 16:20:57
+3232,32214,323,R7,1,matched_org_name_fallback,winrt_ocr,野田聖子,2026-12-01 16:20:57
+3233,32215,323,R7,1,matched_org_name_fallback,winrt_ocr,野田聖子,2026-12-01 16:20:57
+3234,32216,323,R7,1,matched_org_name_fallback,winrt_ocr,野田聖子,2026-12-01 16:20:57
+3235,32217,323,R7,1,matched_org_name_fallback,winrt_ocr,野田聖子,2026-12-01 16:20:57
+3236,32218,323,R7,1,matched_org_name_fallback,winrt_ocr,野田聖子,2026-12-01 16:20:57
+3237,32219,323,R7,1,matched_org_name_fallback,winrt_ocr,野田聖子,2026-12-01 16:20:57
+3238,32220,323,R7,1,matched_org_name_fallback,winrt_ocr,野田聖子,2026-12-01 16:20:57
+3239,32221,323,R7,1,matched_org_name_fallback,winrt_ocr,野田聖子,2026-12-01 16:20:57
+3240,32222,323,R7,1,matched_org_name_fallback,winrt_ocr,野田聖子,2026-12-01 16:20:57
+3241,32223,323,R7,1,matched_org_name_fallback,winrt_ocr,野田聖子,2026-12-01 16:20:57
+3242,32224,323,R7,1,matched_org_name_fallback,winrt_ocr,野田聖子,2026-12-01 16:20:57
+3243,32225,323,R7,1,matched_org_name_fallback,winrt_ocr,野田聖子,2026-12-01 16:20:57
+3244,32226,323,R7,1,matched_org_name_fallback,winrt_ocr,野田聖子,2026-12-01 16:20:57
+3245,32227,323,R7,1,matched_org_name_fallback,winrt_ocr,野田聖子,2026-12-01 16:20:57
+3246,32228,323,R7,1,matched_org_name_fallback,winrt_ocr,野田聖子,2026-12-01 16:20:57
+3247,32229,323,R7,1,matched_org_name_fallback,winrt_ocr,野田聖子,2026-12-01 16:20:57
+3248,32230,323,R7,1,matched_org_name_fallback,winrt_ocr,野田聖子,2026-12-01 16:20:57
+3249,32231,323,R7,1,matched_org_name_fallback,winrt_ocr,野田聖子,2026-12-01 16:20:57
+3250,32232,323,R7,1,matched_org_name_fallback,winrt_ocr,野田聖子,2026-12-01 16:20:57
+3251,32233,323,R7,1,matched_org_name_fallback,winrt_ocr,野田聖子,2026-12-01 16:20:57
+3252,32234,323,R7,1,matched_org_name_fallback,winrt_ocr,野田聖子,2026-12-01 16:20:57
+3253,32235,323,R7,1,matched_org_name_fallback,winrt_ocr,野田聖子,2026-12-01 16:20:57
+3254,32236,323,R7,1,matched_org_name_fallback,winrt_ocr,野田聖子,2026-12-01 16:20:57
+3255,32237,323,R7,1,matched_org_name_fallback,winrt_ocr,野田聖子,2026-12-01 16:20:57
+3256,32238,323,R7,1,matched_org_name_fallback,winrt_ocr,野田聖子,2026-12-01 16:20:57
+3257,32239,323,R7,1,matched_org_name_fallback,winrt_ocr,野田聖子,2026-12-01 16:20:57
+3258,32240,323,R7,1,matched_org_name_fallback,winrt_ocr,野田聖子,2026-12-01 16:20:57
+3259,32241,323,R7,1,matched_org_name_fallback,winrt_ocr,野田聖子,2026-12-01 16:20:57
+3260,32242,323,R7,1,matched_org_name_fallback,winrt_ocr,野田聖子,2026-12-01 16:20:57
+3261,32243,323,R7,1,matched_org_name_fallback,winrt_ocr,野田聖子,2026-12-01 16:20:57
+3262,32244,323,R7,1,matched_org_name_fallback,winrt_ocr,野田聖子,2026-12-01 16:20:57
+3263,32245,323,R7,1,matched_org_name_fallback,winrt_ocr,野田聖子,2026-12-01 16:20:57
+3264,32249,327,R7,1,matched_org_name_fallback,winrt_ocr,野村美穂,2026-12-01 16:20:57
+3265,32387,410,R7,1,matched_org_name_fallback,winrt_ocr,武藤容治,2026-12-01 16:20:57
+3266,32408,712,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3267,32429,696,R7,1,matched_org_name_fallback,winrt_ocr,山田宏,2026-12-01 16:20:57
+3268,32434,252,R7,1,matched_org_name_fallback,winrt_ocr,棚橋泰文,2026-12-01 16:20:57
+3269,32500,249,R7,1,matched_p1_candidate_official_name,winrt_ocr,"田中健, 別",2026-12-01 16:20:57
+3270,32507,50,R7,1,matched_p1_candidate_official_name,winrt_ocr,稲葉大輔,2026-12-01 16:20:57
+3271,33063,524,R7,1,matched_org_name_fallback,winrt_ocr,越智俊之,2026-12-01 16:20:57
+3272,33292,584,R7,1,matched_org_name_fallback,winrt_ocr,進藤金日子,2026-12-01 16:20:57
+3273,33352,58,R7,1,matched_org_name_fallback,winrt_ocr,井林辰憲,2026-12-01 16:20:57
+3274,33621,666,R7,1,matched_org_name_fallback,winrt_ocr,牧野たかお,2026-12-01 16:20:57
+3275,33724,696,R7,1,matched_org_name_fallback,winrt_ocr,山田宏,2026-12-01 16:20:57
+3276,33752,710,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3277,34122,5,R7,1,matched_p1_candidate_official_name,winrt_ocr,青山周平,2026-12-01 16:20:57
+3278,34202,28,R7,1,matched_p1_candidate_official_name,winrt_ocr,石井拓,2026-12-01 16:20:57
+3279,34267,493,R7,1,matched_p1_candidate_official_name,winrt_ocr,伊藤孝恵,2026-12-01 16:20:57
+3280,34575,135,R7,1,matched_p1_candidate_official_name,winrt_ocr,河村たかし,2026-12-01 16:20:57
+3281,34639,156,R7,1,matched_p1_candidate_official_name,winrt_ocr,熊田裕通,2026-12-01 16:20:57
+3282,34764,570,R7,1,matched_p1_candidate_official_name,winrt_ocr,"酒井庸行, の別",2026-12-01 16:20:57
+3283,34913,590,R7,1,matched_p1_candidate_official_name,winrt_ocr,杉本純子,2026-12-01 16:20:57
+3284,34931,214,R7,1,matched_p1_candidate_official_name,winrt_ocr,鈴木淳司,2026-12-01 16:20:57
+3285,34990,135,R7,1,matched_org_name_fallback,winrt_ocr,河村たかし,2026-12-01 16:20:57
+3286,34992,569,R7,1,matched_org_name_fallback,winrt_ocr,斎藤嘉隆,2026-12-01 16:20:57
+3287,34993,576,R7,1,matched_org_name_fallback,winrt_ocr,里見隆治,2026-12-01 16:20:57
+3288,34994,198,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3289,34998,657,R7,1,matched_org_name_fallback,winrt_ocr,藤川政人,2026-12-01 16:20:57
+3290,34999,371,R7,1,matched_org_name_fallback,winrt_ocr,古川元久,2026-12-01 16:20:57
+3291,35001,322,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3292,35128,249,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3293,35137,266,R7,1,matched_org_name_fallback,winrt_ocr,辻秀樹,2026-12-01 16:20:57
+3294,35236,279,R7,1,matched_p1_candidate_official_name,winrt_ocr,中川貴元,2026-12-01 16:20:57
+3295,35534,657,R7,1,matched_org_name_fallback,winrt_ocr,藤川政人,2026-12-01 16:20:57
+3296,35549,371,R7,1,matched_p1_candidate_official_name,winrt_ocr,古川元久,2026-12-01 16:20:57
+3297,35550,371,R7,1,matched_org_name_fallback,winrt_ocr,古川元久,2026-12-01 16:20:57
+3298,35795,696,R7,1,matched_org_name_fallback,winrt_ocr,山田宏,2026-12-01 16:20:57
+3299,35938,700,R7,1,matched_p1_candidate_official_name,winrt_ocr,山本佐知子,2026-12-01 16:20:57
+3300,35951,211,R7,1,matched_p1_candidate_official_name,winrt_ocr,鈴木英敬,2026-12-01 16:20:57
+3301,36319,261,R7,1,matched_p1_candidate_official_name,winrt_ocr,田村憲久,2026-12-01 16:20:57
+3302,36367,261,R7,1,matched_p1_candidate_official_name,winrt_ocr,田村憲久,2026-12-01 16:20:57
+3303,36372,261,R7,1,matched_p1_candidate_official_name,winrt_ocr,田村憲久,2026-12-01 16:20:57
+3304,36481,261,R7,1,matched_p1_candidate_official_name,winrt_ocr,田村憲久,2026-12-01 16:20:57
+3305,36568,261,R7,1,matched_p1_candidate_official_name,winrt_ocr,田村憲久,2026-12-01 16:20:57
+3306,36621,696,R7,1,matched_org_name_fallback,winrt_ocr,山田宏,2026-12-01 16:20:57
+3307,36640,679,R7,1,matched_org_name_fallback,winrt_ocr,三原じゅん子,2026-12-01 16:20:57
+3308,36713,700,R7,1,matched_p1_candidate_official_name,winrt_ocr,山本佐知子,2026-12-01 16:20:57
+3309,36761,131,R7,1,matched_p1_candidate_alias,winrt_ocr,川崎秀人,2026-12-01 16:20:57
+3310,36764,565,R7,1,matched_p1_candidate_alias,winrt_ocr,小鑓隆史,2026-12-01 16:20:57
+3311,36765,243,R7,1,matched_p1_candidate_official_name,winrt_ocr,武村展英,2026-12-01 16:20:57
+3312,36771,169,R7,1,matched_org_name_fallback,winrt_ocr,"別, 別",2026-12-01 16:20:57
+3313,36772,565,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3314,36773,565,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3315,36781,83,R7,1,matched_org_name_fallback,winrt_ocr,類,2026-12-01 16:20:57
+3316,36783,683,R7,1,matched_org_name_fallback,winrt_ocr,宮本和宏,2026-12-01 16:20:57
+3317,37187,565,R7,1,matched_org_name_fallback,winrt_ocr,こやり隆史,2026-12-01 16:20:57
+3318,37282,243,R7,1,matched_org_name_fallback,winrt_ocr,武村展英,2026-12-01 16:20:57
+3319,38160,628,R7,1,matched_org_name_fallback,winrt_ocr,西田昌司,2026-12-01 16:20:57
+3320,38161,654,R7,1,matched_org_name_fallback,winrt_ocr,福山哲郎,2026-12-01 16:20:57
+3321,38162,382,R7,1,matched_org_name_fallback,winrt_ocr,前原誠司,2026-12-01 16:20:57
+3322,38163,704,R7,1,matched_org_name_fallback,winrt_ocr,吉井章,2026-12-01 16:20:57
+3323,38289,628,R7,1,matched_org_name_fallback,winrt_ocr,西田昌司,2026-12-01 16:20:57
+3324,38290,628,R7,1,matched_org_name_fallback,winrt_ocr,西田昌司,2026-12-01 16:20:57
+3325,38291,628,R7,1,matched_org_name_fallback,winrt_ocr,西田昌司,2026-12-01 16:20:57
+3326,38292,628,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3327,38393,382,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3328,38454,696,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3329,38498,380,R7,1,matched_org_name_fallback,winrt_ocr,本田太郎,2026-12-01 16:20:57
+3330,38501,37,R7,1,matched_p1_candidate_official_name,winrt_ocr,"泉健太, 等",2026-12-01 16:20:57
+3331,38502,144,R7,1,matched_p1_candidate_official_name,winrt_ocr,北神圭朗,2026-12-01 16:20:57
+3332,38503,144,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3333,38507,380,R7,1,matched_p1_candidate_official_name,winrt_ocr,本田太郎,2026-12-01 16:20:57
+3334,38511,654,R7,1,matched_org_name_fallback,winrt_ocr,福山哲郎,2026-12-01 16:20:57
+3335,38512,380,R7,1,matched_org_name_fallback,winrt_ocr,本田太郎,2026-12-01 16:20:57
+3336,38572,55,R7,1,matched_org_name_fallback,winrt_ocr,井上英孝,2026-12-01 16:20:57
+3337,38597,55,R7,1,matched_org_name_fallback,winrt_ocr,井上英孝,2026-12-01 16:20:57
+3338,38647,75,R7,1,matched_org_name_fallback,winrt_ocr,浦野靖人,2026-12-01 16:20:57
+3339,38659,75,R7,1,matched_org_name_fallback,winrt_ocr,浦野靖人,2026-12-01 16:20:57
+3340,38667,512,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3341,38829,273,R7,1,matched_org_name_fallback,winrt_ocr,とかしきなおみ,2026-12-01 16:20:57
+3342,39058,668,R7,1,matched_org_name_fallback,winrt_ocr,松川るい,2026-12-01 16:20:57
+3343,39062,668,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3344,39177,329,R7,1,matched_org_name_fallback,winrt_ocr,はぎはらけい,2026-12-01 16:20:57
+3345,39192,329,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3346,39284,538,R7,1,matched_org_name_fallback,winrt_ocr,神谷宗幣,2026-12-01 16:20:57
+3347,39307,122,R7,1,matched_org_name_fallback,winrt_ocr,金子恵美,2026-12-01 16:20:57
+3348,39357,530,R7,1,matched_org_name_fallback,winrt_ocr,片山さつき,2026-12-01 16:20:57
+3349,39591,295,R7,1,matched_org_name_fallback,winrt_ocr,中山泰秀,2026-12-01 16:20:57
+3350,39604,668,R7,1,matched_org_name_fallback,winrt_ocr,松川るい,2026-12-01 16:20:57
+3351,39619,24,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3352,39662,595,R7,1,matched_org_name_fallback,winrt_ocr,高木かおり,2026-12-01 16:20:57
+3353,39746,273,R7,1,matched_org_name_fallback,winrt_ocr,とかしきなおみ,2026-12-01 16:20:57
+3354,39819,696,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3355,40178,472,R7,1,matched_org_name_fallback,winrt_ocr,浅田均,2026-12-01 16:20:57
+3356,40180,3,R7,1,matched_p1_candidate_official_name,winrt_ocr,青柳仁士,2026-12-01 16:20:57
+3357,40187,24,R7,1,matched_p1_candidate_official_name,winrt_ocr,池下卓,2026-12-01 16:20:57
+3358,40188,26,R7,1,matched_org_name_fallback,winrt_ocr,伊佐進一,2026-12-01 16:20:57
+3359,40189,46,R7,1,matched_p1_candidate_official_name,winrt_ocr,伊東信久,2026-12-01 16:20:57
+3360,40190,46,R7,1,matched_p1_candidate_official_name,winrt_ocr,伊東信久,2026-12-01 16:20:57
+3361,40195,63,R7,1,matched_p1_candidate_official_name,winrt_ocr,岩谷良平,2026-12-01 16:20:57
+3362,40197,74,R7,1,matched_p1_candidate_official_name,winrt_ocr,梅村聡,2026-12-01 16:20:57
+3363,40210,286,R7,1,matched_org_name_fallback,winrt_ocr,中司宏,2026-12-01 16:20:57
+3364,40214,668,R7,1,matched_org_name_fallback,winrt_ocr,松川るい,2026-12-01 16:20:57
+3365,40228,203,R7,1,matched_p1_candidate_official_name,winrt_ocr,島田智明,2026-12-01 16:20:57
+3366,40236,154,R7,1,matched_p1_candidate_official_name,winrt_ocr,國重徹,2026-12-01 16:20:57
+3367,40252,255,R7,1,matched_org_name_fallback,winrt_ocr,谷川とむ,2026-12-01 16:20:57
+3368,41101,489,R7,1,matched_p1_candidate_official_name,winrt_ocr,泉房穂,2026-12-01 16:20:57
+3369,41109,38,R7,1,matched_p1_candidate_official_name,winrt_ocr,一谷勇一郎,2026-12-01 16:20:57
+3370,41122,48,R7,1,matched_org_name_fallback,winrt_ocr,井戸まさえ,2026-12-01 16:20:57
+3371,41637,84,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3372,41639,587,R7,1,matched_org_name_fallback,winrt_ocr,末松信介,2026-12-01 16:20:57
+3373,41642,423,R7,1,matched_org_name_fallback,winrt_ocr,盛山正仁,2026-12-01 16:20:57
+3374,41662,230,R7,1,matched_org_name_fallback,winrt_ocr,高市早苗,2026-12-01 16:20:57
+3375,41735,253,R7,1,matched_org_name_fallback,winrt_ocr,谷,2026-12-01 16:20:57
+3376,41848,290,R7,1,matched_p1_candidate_official_name,winrt_ocr,中野洋昌,2026-12-01 16:20:57
+3377,41896,314,R7,1,matched_p1_candidate_official_name,winrt_ocr,西村康稔,2026-12-01 16:20:57
+3378,42372,696,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3379,42849,575,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3380,42850,575,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3381,42868,586,R7,1,matched_org_name_fallback,winrt_ocr,自見はなこ,2026-12-01 16:20:57
+3382,42895,230,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3383,42907,230,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3384,42908,230,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3385,42909,230,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3386,43177,696,R7,1,matched_org_name_fallback,winrt_ocr,山田宏,2026-12-01 16:20:57
+3387,43438,32,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3388,43439,32,R7,1,matched_p1_candidate_official_name,winrt_ocr,石田真敏,2026-12-01 16:20:57
+3389,43590,32,R7,1,matched_p1_candidate_official_name,winrt_ocr,"石田真敏, の別",2026-12-01 16:20:57
+3390,43591,226,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3391,43592,612,R7,1,matched_org_name_fallback,winrt_ocr,鶴保庸介,2026-12-01 16:20:57
+3392,43593,226,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3393,43594,226,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3394,43595,226,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3395,43596,226,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3396,43597,226,R7,1,matched_org_name_fallback,winrt_ocr,世耕弘成,2026-12-01 16:20:57
+3397,43598,226,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3398,43599,226,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3399,43600,226,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3400,43601,226,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3401,43602,226,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3402,43603,226,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3403,43604,226,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3404,43605,226,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3405,43606,226,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3406,43607,226,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3407,43608,226,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3408,43609,226,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3409,43611,226,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3410,43612,226,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3411,43651,612,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3412,43652,612,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3413,43653,612,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3414,43810,686,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3415,43822,696,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3416,43829,442,R7,1,matched_p1_candidate_official_name,winrt_ocr,山本大地,2026-12-01 16:20:57
+3417,44271,35,R7,1,matched_org_name_fallback,winrt_ocr,石破茂,2026-12-01 16:20:57
+3418,44272,656,R7,1,matched_org_name_fallback,winrt_ocr,藤井一博,2026-12-01 16:20:57
+3419,44302,35,R7,1,matched_org_name_fallback,winrt_ocr,石破茂,2026-12-01 16:20:57
+3420,44439,696,R7,1,matched_org_name_fallback,winrt_ocr,山田宏,2026-12-01 16:20:57
+3421,44946,237,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3422,44947,615,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3423,44968,237,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3424,44970,615,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3425,45307,1,R7,1,matched_p1_candidate_official_name,winrt_ocr,逢沢一郎,2026-12-01 16:20:57
+3426,45501,115,R7,1,matched_p1_candidate_official_name,winrt_ocr,加藤勝信,2026-12-01 16:20:57
+3427,45638,115,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3428,45639,330,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3429,45640,348,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3430,45717,1,R7,1,matched_org_name_fallback,winrt_ocr,逢沢一郎,2026-12-01 16:20:57
+3431,45718,115,R7,1,matched_org_name_fallback,winrt_ocr,加藤勝信,2026-12-01 16:20:57
+3432,45719,330,R7,1,matched_org_name_fallback,winrt_ocr,橋本岳,2026-12-01 16:20:57
+3433,45720,348,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3434,45721,433,R7,1,matched_org_name_fallback,winrt_ocr,山下貴司,2026-12-01 16:20:57
+3435,45773,330,R7,1,matched_p1_candidate_official_name,winrt_ocr,橋本岳,2026-12-01 16:20:57
+3436,45808,348,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3437,45907,696,R7,1,matched_org_name_fallback,winrt_ocr,山田宏,2026-12-01 16:20:57
+3438,46120,524,R7,1,matched_p1_candidate_official_name,winrt_ocr,越智俊之,2026-12-01 16:20:57
+3439,46122,174,R7,1,matched_p1_candidate_official_name,winrt_ocr,小林史明,2026-12-01 16:20:57
+3440,46127,689,R7,1,matched_p1_candidate_official_name,winrt_ocr,森本真治,2026-12-01 16:20:57
+3441,46143,689,R7,1,matched_p1_candidate_official_name,winrt_ocr,森本真治,2026-12-01 16:20:57
+3442,46317,35,R7,1,matched_org_name_fallback,winrt_ocr,石破茂,2026-12-01 16:20:57
+3443,46334,142,R7,1,matched_p1_candidate_official_name,winrt_ocr,岸田文雄,2026-12-01 16:20:57
+3444,46519,142,R7,1,matched_org_name_fallback,winrt_ocr,岸田文雄,2026-12-01 16:20:57
+3445,46520,346,R7,1,matched_org_name_fallback,winrt_ocr,平口洋,2026-12-01 16:20:57
+3446,46560,696,R7,1,matched_org_name_fallback,winrt_ocr,山田宏,2026-12-01 16:20:57
+3447,46677,36,R7,1,matched_org_name_fallback,winrt_ocr,石橋林太郎,2026-12-01 16:20:57
+3448,46678,530,R7,1,matched_org_name_fallback,winrt_ocr,片山さつき,2026-12-01 16:20:57
+3449,46679,142,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3450,46680,174,R7,1,matched_org_name_fallback,winrt_ocr,小林史明,2026-12-01 16:20:57
+3451,46681,185,R7,1,matched_org_name_fallback,winrt_ocr,斉藤鉄夫,2026-12-01 16:20:57
+3452,46682,271,R7,1,matched_org_name_fallback,winrt_ocr,寺田稔,2026-12-01 16:20:57
+3453,46684,346,R7,1,matched_org_name_fallback,winrt_ocr,平口洋,2026-12-01 16:20:57
+3454,46686,681,R7,1,matched_org_name_fallback,winrt_ocr,宮沢洋一,2026-12-01 16:20:57
+3455,46732,142,R7,1,matched_org_name_fallback,winrt_ocr,岸田文雄,2026-12-01 16:20:57
+3456,46733,346,R7,1,matched_org_name_fallback,winrt_ocr,平口洋,2026-12-01 16:20:57
+3457,46734,174,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3458,47126,135,R7,1,matched_org_name_fallback,winrt_ocr,河村たかし,2026-12-01 16:20:57
+3459,47416,513,R7,1,matched_org_name_fallback,winrt_ocr,江島潔,2026-12-01 16:20:57
+3460,47418,543,R7,1,matched_org_name_fallback,winrt_ocr,北村経夫,2026-12-01 16:20:57
+3461,47419,164,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3462,47420,339,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:57
+3463,47460,339,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:58
+3464,47691,696,R7,1,matched_org_name_fallback,winrt_ocr,山田宏,2026-12-01 16:20:58
+3465,47731,204,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:58
+3466,47736,262,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:58
+3467,47739,141,R7,1,matched_p1_candidate_official_name,winrt_ocr,岸信千世,2026-12-01 16:20:58
+3468,47762,513,R7,1,matched_p1_candidate_official_name,winrt_ocr,江島潔,2026-12-01 16:20:58
+3469,47900,305,R7,1,matched_p1_candidate_official_name,winrt_ocr,仁木博文,2026-12-01 16:20:58
+3470,48098,622,R7,1,matched_org_name_fallback,winrt_ocr,中西祐介,2026-12-01 16:20:58
+3471,48101,305,R7,1,matched_org_name_fallback,winrt_ocr,仁木博文,2026-12-01 16:20:58
+3472,48105,428,R7,1,matched_org_name_fallback,winrt_ocr,山口俊一,2026-12-01 16:20:58
+3473,48324,696,R7,1,matched_org_name_fallback,winrt_ocr,山田宏,2026-12-01 16:20:58
+3474,48327,428,R7,1,matched_p1_candidate_official_name,winrt_ocr,山口俊一,2026-12-01 16:20:58
+3475,48538,219,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:58
+3476,48558,95,R7,1,matched_org_name_fallback,winrt_ocr,小川淳也,2026-12-01 16:20:58
+3477,48711,696,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:58
+3478,48812,492,R7,1,matched_org_name_fallback,winrt_ocr,磯崎仁彦,2026-12-01 16:20:58
+3479,48813,89,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:58
+3480,48814,547,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:58
+3481,48815,258,R7,1,matched_org_name_fallback,winrt_ocr,玉木雄一郎,2026-12-01 16:20:58
+3482,48816,345,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:58
+3483,49044,197,R7,1,matched_org_name_fallback,winrt_ocr,塩崎彰久,2026-12-01 16:20:58
+3484,49063,701,R7,1,matched_org_name_fallback,winrt_ocr,山本順三,2026-12-01 16:20:58
+3485,49188,696,R7,1,matched_org_name_fallback,winrt_ocr,山田宏,2026-12-01 16:20:58
+3486,49204,414,R7,1,matched_org_name_fallback,winrt_ocr,村上誠一郎,2026-12-01 16:20:58
+3487,49286,414,R7,1,matched_org_name_fallback,winrt_ocr,村上誠一郎,2026-12-01 16:20:58
+3488,49333,624,R7,1,matched_org_name_fallback,winrt_ocr,ながえ孝子,2026-12-01 16:20:58
+3489,49350,624,R7,1,matched_org_name_fallback,winrt_ocr,ながえ孝子,2026-12-01 16:20:58
+3490,49366,332,R7,1,matched_org_name_fallback,winrt_ocr,長谷川淳二,2026-12-01 16:20:58
+3491,49418,56,R7,1,matched_org_name_fallback,winrt_ocr,井原巧,2026-12-01 16:20:58
+3492,49501,701,R7,1,matched_org_name_fallback,winrt_ocr,山本順三,2026-12-01 16:20:58
+3493,49543,197,R7,1,matched_org_name_fallback,winrt_ocr,塩崎彰久,2026-12-01 16:20:58
+3494,49681,98,R7,1,matched_org_name_fallback,winrt_ocr,尾﨑正直,2026-12-01 16:20:58
+3495,49682,283,R7,1,matched_org_name_fallback,winrt_ocr,中谷元,2026-12-01 16:20:58
+3496,50135,98,R7,1,matched_org_name_fallback,winrt_ocr,尾﨑正直,2026-12-01 16:20:58
+3497,50136,283,R7,1,matched_org_name_fallback,winrt_ocr,中谷元,2026-12-01 16:20:58
+3498,50216,696,R7,1,matched_org_name_fallback,winrt_ocr,山田宏,2026-12-01 16:20:58
+3499,50522,15,R7,1,matched_p1_candidate_official_name,winrt_ocr,麻生太郎,2026-12-01 16:20:58
+3500,50523,19,R7,1,matched_p1_candidate_official_name,winrt_ocr,阿部弘樹,2026-12-01 16:20:58
+3501,50526,19,R7,1,matched_p1_candidate_official_name,winrt_ocr,阿部弘樹,2026-12-01 16:20:58
+3502,50527,94,R7,1,matched_p1_candidate_official_name,winrt_ocr,緒方林太郎,2026-12-01 16:20:58
+3503,50541,166,R7,1,matched_p1_candidate_official_name,winrt_ocr,古賀篤,2026-12-01 16:20:58
+3504,50542,558,R7,1,matched_p1_candidate_official_name,winrt_ocr,古賀之士,2026-12-01 16:20:58
+3505,50544,170,R7,1,matched_p1_candidate_official_name,winrt_ocr,許斐亮太郎,2026-12-01 16:20:58
+3506,50547,403,R7,1,matched_p1_candidate_official_name,winrt_ocr,宮内秀樹,2026-12-01 16:20:58
+3507,50556,364,R7,1,matched_p1_candidate_official_name,winrt_ocr,藤丸敏,2026-12-01 16:20:58
+3508,50557,674,R7,1,matched_p1_candidate_official_name,winrt_ocr,松山政司,2026-12-01 16:20:58
+3509,50559,415,R7,1,matched_p1_candidate_official_name,winrt_ocr,村上智信,2026-12-01 16:20:58
+3510,50561,449,R7,1,matched_p1_candidate_official_name,winrt_ocr,吉村悠,2026-12-01 16:20:58
+3511,51401,586,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:58
+3512,51443,15,R7,1,matched_org_name_fallback,winrt_ocr,麻生太郎,2026-12-01 16:20:58
+3513,51444,54,R7,1,matched_org_name_fallback,winrt_ocr,井上貴博,2026-12-01 16:20:58
+3514,51447,403,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:58
+3515,51990,696,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:58
+3516,52217,62,R7,1,matched_org_name_fallback,winrt_ocr,岩田和親,2026-12-01 16:20:58
+3517,52265,306,R7,1,matched_p1_rep_official_name,pypdf_text,,2026-12-01 16:20:58
+3518,52347,124,R7,1,matched_p1_rep_official_name,pypdf_text,,2026-12-01 16:20:58
+3519,52526,557,R7,1,matched_org_name_fallback,pypdf_text,古賀友一郎,2026-12-01 16:20:58
+3520,52682,306,R7,1,matched_org_name_fallback,pypdf_text,西岡秀子,2026-12-01 16:20:58
+3521,52701,306,R7,1,matched_org_name_fallback,pypdf_text,西岡秀子,2026-12-01 16:20:58
+3522,52724,124,R7,1,matched_org_name_fallback,pypdf_text,金子容三,2026-12-01 16:20:58
+3523,52955,696,R7,1,matched_org_name_fallback,pypdf_text,等,2026-12-01 16:20:58
+3524,53544,123,R7,1,matched_p1_candidate_official_name,winrt_ocr,金子恭之,2026-12-01 16:20:58
+3525,53569,147,R7,1,matched_org_name_fallback,winrt_ocr,木原稔,2026-12-01 16:20:58
+3526,53658,189,R7,1,matched_org_name_fallback,winrt_ocr,坂本哲志,2026-12-01 16:20:58
+3527,53748,123,R7,1,matched_org_name_fallback,winrt_ocr,金子恭之,2026-12-01 16:20:58
+3528,53749,147,R7,1,matched_org_name_fallback,winrt_ocr,木原稔,2026-12-01 16:20:58
+3529,53750,189,R7,1,matched_org_name_fallback,winrt_ocr,坂本哲志,2026-12-01 16:20:58
+3530,53751,644,R7,1,matched_org_name_fallback,winrt_ocr,馬場成志,2026-12-01 16:20:58
+3531,53752,673,R7,1,matched_org_name_fallback,winrt_ocr,松村祥史,2026-12-01 16:20:58
+3532,53953,672,R7,1,matched_org_name_fallback,winrt_ocr,松野明美,2026-12-01 16:20:58
+3533,53998,696,R7,1,matched_org_name_fallback,winrt_ocr,山田宏,2026-12-01 16:20:58
+3534,54105,64,R7,1,matched_p1_candidate_official_name,winrt_ocr,岩屋毅,2026-12-01 16:20:58
+3535,54106,350,R7,1,matched_p1_candidate_official_name,winrt_ocr,広瀬建,2026-12-01 16:20:58
+3536,54225,706,R7,1,matched_p1_candidate_official_name,winrt_ocr,吉田忠智,2026-12-01 16:20:58
+3537,54283,64,R7,1,matched_p1_candidate_official_name,winrt_ocr,岩屋毅,2026-12-01 16:20:58
+3538,54284,64,R7,1,matched_p1_candidate_official_name,winrt_ocr,岩屋毅,2026-12-01 16:20:58
+3539,54382,520,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:58
+3540,54457,350,R7,1,matched_p1_candidate_official_name,winrt_ocr,広瀬建,2026-12-01 16:20:58
+3541,54529,64,R7,1,matched_org_name_fallback,winrt_ocr,岩屋毅,2026-12-01 16:20:58
+3542,54542,230,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:58
+3543,54557,64,R7,1,matched_p1_candidate_official_name,winrt_ocr,岩屋毅,2026-12-01 16:20:58
+3544,54743,696,R7,1,matched_org_name_fallback,winrt_ocr,山田宏,2026-12-01 16:20:58
+3545,54754,706,R7,1,matched_p1_candidate_official_name,winrt_ocr,吉田忠智,2026-12-01 16:20:58
+3546,54949,15,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:58
+3547,54963,78,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:58
+3548,55147,373,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:58
+3549,55289,373,R7,1,matched_org_name_fallback,winrt_ocr,古川禎久,2026-12-01 16:20:58
+3550,55431,696,R7,1,matched_org_name_fallback,winrt_ocr,等,2026-12-01 16:20:58
+3551,55690,633,R7,1,matched_org_name_fallback,winrt_ocr,野村哲郎,2026-12-01 16:20:58
+3552,55874,696,R7,1,matched_org_name_fallback,winrt_ocr,山田宏,2026-12-01 16:20:58
+3553,56327,422,R7,1,matched_org_name_fallback,winrt_ocr,森山裕,2026-12-01 16:20:58
+3554,56491,504,R7,1,matched_org_name_fallback,winrt_ocr,いんどう周作,2026-12-01 16:20:58
+3555,56591,106,R7,1,matched_org_name_fallback,winrt_ocr,小渕優子,2026-12-01 16:20:58
+3556,56605,133,R7,1,matched_org_name_fallback,winrt_ocr,河野義博,2026-12-01 16:20:58
+3557,56635,550,R7,1,matched_org_name_fallback,winrt_ocr,窪田哲也,2026-12-01 16:20:58
+3558,56833,315,R7,1,matched_org_name_fallback,winrt_ocr,の,2026-12-01 16:20:58
+3559,56947,696,R7,1,matched_org_name_fallback,winrt_ocr,山田宏,2026-12-01 16:20:58

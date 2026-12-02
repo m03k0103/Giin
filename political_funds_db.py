@@ -1589,6 +1589,49 @@ def update_organization_categories(conn: sqlite3.Connection, updates: List[Tuple
     return len(cleaned)
 
 
+DEFAULT_CSV_DIR = os.path.join(BASE_DIR, 'data', 'csv')
+
+
+def export_db_to_csv(
+    db_path: str = DEFAULT_PUBLIC_DB_PATH,
+    out_dir: str = DEFAULT_CSV_DIR,
+    include_views: bool = True,
+) -> Dict[str, int]:
+    """
+    SQLite DB 内の全テーブル（および任意でビュー）を UTF-8 (BOM付) CSV ファイルへアトミックに出力する。
+    """
+    os.makedirs(out_dir, exist_ok=True)
+    conn = sqlite3.connect(db_path)
+    conn.row_factory = sqlite3.Row
+    counts: Dict[str, int] = {}
+    try:
+        types = "('table', 'view')" if include_views else "('table')"
+        objs = [
+            row['name']
+            for row in conn.execute(
+                f"SELECT name FROM sqlite_master WHERE type IN {types} AND name NOT LIKE 'sqlite_%' ORDER BY type, name"
+            ).fetchall()
+        ]
+        for name in objs:
+            cur = conn.execute(f'SELECT * FROM "{name}"')
+            headers = [desc[0] for desc in (cur.description or [])]
+            csv_path = os.path.join(out_dir, f'{name}.csv')
+            tmp_path = csv_path + '.tmp'
+            row_cnt = 0
+            with open(tmp_path, 'w', encoding='utf-8-sig', newline='') as f:
+                writer = csv.writer(f)
+                if headers:
+                    writer.writerow(headers)
+                for row in cur:
+                    writer.writerow([row[h] if row[h] is not None else '' for h in headers])
+                    row_cnt += 1
+            os.replace(tmp_path, csv_path)
+            counts[name] = row_cnt
+    finally:
+        conn.close()
+    return counts
+
+
 def main():
     parser = argparse.ArgumentParser(description='二層（非公開・公開）政治資金収支報告書 SQLite DB 構築・同期ツール')
     parser.add_argument('--db', '--private-db', dest='private_db', default=DEFAULT_PRIVATE_DB_PATH, help='非公開用 SQLite DB パス')
@@ -1601,7 +1644,13 @@ def main():
     parser.add_argument('--import-r7-list', action='store_true', help='2025_download_list.csv の全国R7対象団体も非公開DBへ取込む')
     parser.add_argument('--export-only', action='store_true', help='既存非公開DBから公開DBと seijishikin_donors.js のみ再生成する')
     parser.add_argument('--full-public-db', action='store_true', help='公開DBに未解析レコードも含める')
+    parser.add_argument('--export-csv', nargs='?', const=DEFAULT_CSV_DIR, default=None, help='公開DBの全テーブル・ビューをCSVへ出力する')
     args = parser.parse_args()
+
+    if args.export_csv is not None:
+        csv_counts = export_db_to_csv(args.public_db, args.export_csv, include_views=True)
+        print(f"[CSV出力完了] {args.export_csv} / counts={json.dumps(csv_counts, ensure_ascii=False)}")
+        return
 
     if not args.export_only:
         conn = init_db(args.private_db, is_private=True)

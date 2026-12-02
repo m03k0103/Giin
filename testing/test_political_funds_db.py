@@ -373,6 +373,14 @@ class TestPoliticalFundsDb(unittest.TestCase):
             finally:
                 c_pub.close()
 
+            csv_dir = os.path.join(tmpd, 'csv')
+            csv_counts = pfdb.export_db_to_csv(pub_db, csv_dir, include_views=True)
+            self.assertEqual(csv_counts['expense_details'], 2)
+            self.assertTrue(os.path.exists(os.path.join(csv_dir, 'v_grant_reconciliation.csv')))
+            with open(os.path.join(csv_dir, 'expense_details.csv'), 'r', encoding='utf-8-sig') as f:
+                header_line = f.readline()
+                self.assertNotIn('payee_address', header_line)
+
 
 if __name__ == '__main__':
     unittest.main()
