@@ -426,6 +426,12 @@ class TestPoliticalFundsDb(unittest.TestCase):
                 self.assertGreater(filled, 0, f'{tbl}.source_pdf_name が空です')
                 filled_org = conn.execute(f"SELECT COUNT(*) FROM {tbl} WHERE org_source_pdf_name IS NOT NULL AND org_source_pdf_name != ''").fetchone()[0]
                 self.assertGreater(filled_org, 0, f'{tbl}.org_source_pdf_name が空です')
+
+            # 4) 個人区分への団体名混入チェック
+            bad_indiv = conn.execute(
+                "SELECT donor_id, donor_name FROM donors WHERE donor_type='個人' AND (donor_name LIKE '%連盟' OR donor_name LIKE '%支部' OR donor_name LIKE '%株式会社%' OR donor_name LIKE '%有限会社%')"
+            ).fetchall()
+            self.assertEqual(bad_indiv, [], f'個人区分に団体名が混入しています: {bad_indiv[:5]}')
         finally:
             conn.close()
 
