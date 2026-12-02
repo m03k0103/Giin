@@ -1560,6 +1560,35 @@ def get_db_stats(conn: sqlite3.Connection) -> Dict[str, Any]:
     return counts
 
 
+VALID_ORG_CATEGORIES = (
+    '政党',
+    '政党の支部',
+    '政治資金団体',
+    '政治資金規正法第18条の2第1項の規定による政治団体',
+    '資金管理団体',
+    '国会議員関係政治団体',
+    'その他の政治団体',
+)
+
+
+def update_organization_categories(conn: sqlite3.Connection, updates: List[Tuple[int, str]]) -> int:
+    """
+    政治団体マスタ (`organizations.org_category`) を表紙 OCR 判定済みの正規区分へ一括更新する。
+    """
+    if not updates:
+        return 0
+    valid_set = set(VALID_ORG_CATEGORIES)
+    cleaned = [(cat, int(org_id)) for org_id, cat in updates if cat in valid_set]
+    if not cleaned:
+        return 0
+    with conn:
+        conn.executemany(
+            'UPDATE organizations SET org_category = ? WHERE org_id = ?',
+            cleaned,
+        )
+    return len(cleaned)
+
+
 def main():
     parser = argparse.ArgumentParser(description='二層（非公開・公開）政治資金収支報告書 SQLite DB 構築・同期ツール')
     parser.add_argument('--db', '--private-db', dest='private_db', default=DEFAULT_PRIVATE_DB_PATH, help='非公開用 SQLite DB パス')
