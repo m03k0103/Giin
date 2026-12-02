@@ -485,8 +485,8 @@ def parse_son7_ocr_page(ocr_entry: Dict[str, Any], current_donor_type: str = '�
         amt_val = _parse_amount(amt_raw, donor_type=donor_type)
         date_joined = normalize_son7_date(date_raw)
         addr_joined = _clean_field(_join_cell(cols['address'])).replace(' ', '')
-        occ_joined = normalize_truncated_occupation(_clean_field(_join_cell(cols['occupation'])))
-        row_donor_type = infer_donor_type_from_name(name_joined, row_donor_type)
+        raw_occ_joined = _clean_field(_join_cell(cols['occupation']))
+        occ_joined = normalize_truncated_occupation(raw_occ_joined)
         has_date = bool(date_joined)
         has_rownum = bool(re.search(r'\d', ''.join(it.get('t') or '' for it in cols['rownum'])))
 
@@ -499,12 +499,16 @@ def parse_son7_ocr_page(ocr_entry: Dict[str, Any], current_donor_type: str = '�
 
         items.append({
             'donor_type': row_donor_type,
+            'org_donor_type': donor_type,
             'category': row_donor_type,
             'payer_name': name_joined,
+            'org_payer_name': raw_name_joined,
             'amount': amt_val,
             'transaction_date': date_joined,
+            'org_transaction_date': date_raw,
             'payer_address': addr_joined,
             'payer_occupation': occ_joined if row_donor_type == '個人' else '',
+            'org_payer_occupation': raw_occ_joined if donor_type == '個人' else '',
         })
 
     return items, donor_type

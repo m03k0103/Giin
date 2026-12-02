@@ -327,6 +327,9 @@ CREATE TABLE IF NOT EXISTS donors (
 {donor_addr_col}    prefecture TEXT NOT NULL DEFAULT '不明',
     occupation_raw TEXT DEFAULT '',
     occupation_category TEXT NOT NULL DEFAULT 'その他・不明',
+    org_donor_type TEXT DEFAULT '',
+    org_donor_name TEXT DEFAULT '',
+    org_occupation_raw TEXT DEFAULT '',
     source_pdf_name TEXT DEFAULT '',
     org_source_pdf_name TEXT DEFAULT '',
     created_at TEXT DEFAULT CURRENT_TIMESTAMP
@@ -345,6 +348,10 @@ CREATE TABLE IF NOT EXISTS income_details (
     occupation_category TEXT NOT NULL DEFAULT 'その他・不明',
     amount INTEGER NOT NULL,
     transaction_date TEXT DEFAULT '',
+    org_donor_type TEXT DEFAULT '',
+    org_payer_name TEXT DEFAULT '',
+    org_payer_occupation TEXT DEFAULT '',
+    org_transaction_date TEXT DEFAULT '',
     source_pdf_name TEXT DEFAULT '',
     org_source_pdf_name TEXT DEFAULT '',
     FOREIGN KEY (report_id) REFERENCES reports(report_id) ON DELETE CASCADE,
@@ -365,6 +372,8 @@ CREATE TABLE IF NOT EXISTS expense_details (
     is_other_aggregate INTEGER NOT NULL DEFAULT 0,
     amount INTEGER NOT NULL,
     transaction_date TEXT DEFAULT '',
+    org_payee_name TEXT DEFAULT '',
+    org_transaction_date TEXT DEFAULT '',
     source_pdf_name TEXT DEFAULT '',
     org_source_pdf_name TEXT DEFAULT '',
     FOREIGN KEY (report_id) REFERENCES reports(report_id) ON DELETE CASCADE
@@ -629,6 +638,16 @@ def _ensure_schema_migrations(conn: sqlite3.Connection) -> None:
             for col_name in ('source_pdf_name', 'org_source_pdf_name'):
                 if col_name not in t_cols:
                     conn.execute(f"ALTER TABLE {tbl} ADD COLUMN {col_name} TEXT DEFAULT ''")
+    for tbl, extra_cols in (
+        ('donors', ('org_donor_type', 'org_donor_name', 'org_occupation_raw')),
+        ('income_details', ('org_donor_type', 'org_payer_name', 'org_payer_occupation', 'org_transaction_date')),
+        ('expense_details', ('org_payee_name', 'org_transaction_date')),
+    ):
+        if tbl in tables:
+            t_cols = {r[1] for r in conn.execute(f'PRAGMA table_info({tbl})').fetchall()}
+            for col_name in extra_cols:
+                if col_name not in t_cols:
+                    conn.execute(f"ALTER TABLE {tbl} ADD COLUMN {col_name} TEXT DEFAULT ''")
 
 
 def extract_pdf_filename(local_pdf_path: Optional[str], pdf_url: Optional[str] = None) -> str:
@@ -819,6 +838,34 @@ def backfill_source_pdf_names(conn: sqlite3.Connection) -> Dict[str, int]:
         )
         counts['donors'] = conn.execute("SELECT COUNT(*) FROM donors WHERE source_pdf_name != ''").fetchone()[0]
     return counts
+
+
+def backfill_org_raw_columns(conn: sqlite3.Connection) -> Dict[str, int]:
+    """既存の donors / income_details / expense_details に対し、元読み取り値 (org_*) カラムの空欄を補完する。"""
+    with conn:
+        conn.execute(
+            """UPDATE donors
+               SET org_donor_type = CASE WHEN COALESCE(org_donor_type, '') = '' THEN donor_type ELSE org_donor_type END,
+                   org_donor_name = CASE WHEN COALESCE(org_donor_name, '') = '' THEN donor_name ELSE org_donor_name END,
+                   org_occupation_raw = CASE WHEN COALESCE(org_occupation_raw, '') = '' THEN occupation_raw ELSE org_occupation_raw END"""
+        )
+        conn.execute(
+            """UPDATE income_details
+               SET org_donor_type = CASE WHEN COALESCE(org_donor_type, '') = '' THEN donor_type ELSE org_donor_type END,
+                   org_payer_name = CASE WHEN COALESCE(org_payer_name, '') = '' THEN payer_name ELSE org_payer_name END,
+                   org_payer_occupation = CASE WHEN COALESCE(org_payer_occupation, '') = '' THEN payer_occupation ELSE org_payer_occupation END,
+                   org_transaction_date = CASE WHEN COALESCE(org_transaction_date, '') = '' THEN transaction_date ELSE org_transaction_date END"""
+        )
+        conn.execute(
+            """UPDATE expense_details
+               SET org_payee_name = CASE WHEN COALESCE(org_payee_name, '') = '' THEN payee_name ELSE org_payee_name END,
+                   org_transaction_date = CASE WHEN COALESCE(org_transaction_date, '') = '' THEN transaction_date ELSE org_transaction_date END"""
+        )
+    return {
+        'donors': conn.execute("SELECT COUNT(*) FROM donors WHERE org_donor_name != ''").fetchone()[0],
+        'income_details': conn.execute("SELECT COUNT(*) FROM income_details WHERE org_payer_name != ''").fetchone()[0],
+        'expense_details': conn.execute("SELECT COUNT(*) FROM expense_details WHERE org_payee_name != ''").fetchone()[0],
+    }
 
 
 def init_db(db_path: str = DEFAULT_PRIVATE_DB_PATH, is_private: bool = True) -> sqlite3.Connection:
@@ -1197,6 +1244,8 @@ def upsert_donor_and_income_details(
             else:
                 donor_type = '個人'
 
+        raw_donor_name = re.sub(r'\s+', ' ', str(d.get('org_payer_name') or d.get('payer_name') or d.get('donor_name') or '不明').strip())
+        raw_donor_type = str(d.get('org_donor_type') or d.get('donor_type') or donor_type).strip()
         donor_name = re.sub(r'\s+', ' ', str(d.get('payer_name') or d.get('donor_name') or '不明').strip())
         if not donor_name:
             continue
@@ -1210,56 +1259,68 @@ def upsert_donor_and_income_details(
         raw_addr = str(d.get('payer_address') or d.get('full_address') or '').strip()
         pref = str(d.get('prefecture') or '').strip() or normalize_prefecture_from_address(raw_addr)
         occ_raw = str(d.get('payer_occupation') or d.get('occupation_raw') or '').strip()
+        org_occ_raw = str(d.get('org_payer_occupation') or occ_raw).strip()
         occ_cat = str(d.get('occupation_category') or '').strip() or normalize_occupation(occ_raw, donor_type)
         dkey = make_donor_key(donor_type, donor_name, full_address=raw_addr, prefecture=pref)
 
         if has_donor_full_addr:
             conn.execute(
                 '''INSERT INTO donors
-                       (donor_key, donor_type, donor_name, full_address, prefecture, occupation_raw, occupation_category, source_pdf_name, org_source_pdf_name)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                       (donor_key, donor_type, donor_name, full_address, prefecture, occupation_raw, occupation_category,
+                        org_donor_type, org_donor_name, org_occupation_raw, source_pdf_name, org_source_pdf_name)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                    ON CONFLICT(donor_key) DO UPDATE SET
                        prefecture = CASE WHEN donors.prefecture = '不明' THEN excluded.prefecture ELSE donors.prefecture END,
                        occupation_raw = CASE WHEN donors.occupation_raw = '' THEN excluded.occupation_raw ELSE donors.occupation_raw END,
                        occupation_category = CASE WHEN donors.occupation_category = 'その他・不明' THEN excluded.occupation_category ELSE donors.occupation_category END,
+                       org_donor_type = CASE WHEN COALESCE(donors.org_donor_type, '') = '' THEN excluded.org_donor_type ELSE donors.org_donor_type END,
+                       org_donor_name = CASE WHEN COALESCE(donors.org_donor_name, '') = '' THEN excluded.org_donor_name ELSE donors.org_donor_name END,
+                       org_occupation_raw = CASE WHEN COALESCE(donors.org_occupation_raw, '') = '' THEN excluded.org_occupation_raw ELSE donors.org_occupation_raw END,
                        source_pdf_name = CASE WHEN COALESCE(donors.source_pdf_name, '') = '' THEN excluded.source_pdf_name ELSE donors.source_pdf_name END,
                        org_source_pdf_name = CASE WHEN COALESCE(donors.org_source_pdf_name, '') = '' THEN excluded.org_source_pdf_name ELSE donors.org_source_pdf_name END''',
-                (dkey, donor_type, donor_name, raw_addr, pref, occ_raw, occ_cat, src_pdf, org_src_pdf),
+                (dkey, donor_type, donor_name, raw_addr, pref, occ_raw, occ_cat, raw_donor_type, raw_donor_name, org_occ_raw, src_pdf, org_src_pdf),
             )
         else:
             conn.execute(
                 '''INSERT INTO donors
-                       (donor_key, donor_type, donor_name, prefecture, occupation_raw, occupation_category, source_pdf_name, org_source_pdf_name)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                       (donor_key, donor_type, donor_name, prefecture, occupation_raw, occupation_category,
+                        org_donor_type, org_donor_name, org_occupation_raw, source_pdf_name, org_source_pdf_name)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                    ON CONFLICT(donor_key) DO UPDATE SET
                        prefecture = CASE WHEN donors.prefecture = '不明' THEN excluded.prefecture ELSE donors.prefecture END,
                        occupation_raw = CASE WHEN donors.occupation_raw = '' THEN excluded.occupation_raw ELSE donors.occupation_raw END,
                        occupation_category = CASE WHEN donors.occupation_category = 'その他・不明' THEN excluded.occupation_category ELSE donors.occupation_category END,
+                       org_donor_type = CASE WHEN COALESCE(donors.org_donor_type, '') = '' THEN excluded.org_donor_type ELSE donors.org_donor_type END,
+                       org_donor_name = CASE WHEN COALESCE(donors.org_donor_name, '') = '' THEN excluded.org_donor_name ELSE donors.org_donor_name END,
+                       org_occupation_raw = CASE WHEN COALESCE(donors.org_occupation_raw, '') = '' THEN excluded.org_occupation_raw ELSE donors.org_occupation_raw END,
                        source_pdf_name = CASE WHEN COALESCE(donors.source_pdf_name, '') = '' THEN excluded.source_pdf_name ELSE donors.source_pdf_name END,
                        org_source_pdf_name = CASE WHEN COALESCE(donors.org_source_pdf_name, '') = '' THEN excluded.org_source_pdf_name ELSE donors.org_source_pdf_name END''',
-                (dkey, donor_type, donor_name, pref, occ_raw, occ_cat, src_pdf, org_src_pdf),
+                (dkey, donor_type, donor_name, pref, occ_raw, occ_cat, raw_donor_type, raw_donor_name, org_occ_raw, src_pdf, org_src_pdf),
             )
 
         donor_id = int(conn.execute('SELECT donor_id FROM donors WHERE donor_key = ?', (dkey,)).fetchone()[0])
 
         category = str(d.get('category') or donor_type)
+        raw_tx_date = str(d.get('org_transaction_date') or d.get('transaction_date') or '').strip()
         tx_date = normalize_and_validate_date(d.get('transaction_date') or '')
 
         if has_inc_payer_addr:
             conn.execute(
                 '''INSERT INTO income_details
                        (report_id, donor_id, donor_type, category, payer_name, payer_address,
-                        payer_prefecture, payer_occupation, occupation_category, amount, transaction_date, source_pdf_name, org_source_pdf_name)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
-                (report_id, donor_id, donor_type, category, donor_name, raw_addr, pref, occ_raw, occ_cat, amount, tx_date, src_pdf, org_src_pdf),
+                        payer_prefecture, payer_occupation, occupation_category, amount, transaction_date,
+                        org_donor_type, org_payer_name, org_payer_occupation, org_transaction_date, source_pdf_name, org_source_pdf_name)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+                (report_id, donor_id, donor_type, category, donor_name, raw_addr, pref, occ_raw, occ_cat, amount, tx_date, raw_donor_type, raw_donor_name, org_occ_raw, raw_tx_date, src_pdf, org_src_pdf),
             )
         else:
             conn.execute(
                 '''INSERT INTO income_details
                        (report_id, donor_id, donor_type, category, payer_name,
-                        payer_prefecture, payer_occupation, occupation_category, amount, transaction_date, source_pdf_name, org_source_pdf_name)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
-                (report_id, donor_id, donor_type, category, donor_name, pref, occ_raw, occ_cat, amount, tx_date, src_pdf, org_src_pdf),
+                        payer_prefecture, payer_occupation, occupation_category, amount, transaction_date,
+                        org_donor_type, org_payer_name, org_payer_occupation, org_transaction_date, source_pdf_name, org_source_pdf_name)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+                (report_id, donor_id, donor_type, category, donor_name, pref, occ_raw, occ_cat, amount, tx_date, raw_donor_type, raw_donor_name, org_occ_raw, raw_tx_date, src_pdf, org_src_pdf),
             )
         inserted += 1
 
@@ -1320,12 +1381,14 @@ def upsert_grant_expenses(
             if amt <= 0:
                 continue
             is_other = 1 if e.get('is_other_aggregate') else 0
+            raw_payee_name = re.sub(r'\s+', ' ', str(e.get('org_payee_name') or e.get('payee_name') or ('その他の寄附・交付金' if is_other else '不明')).strip())
             payee_name = re.sub(r'\s+', ' ', str(e.get('payee_name') or ('その他の寄附・交付金' if is_other else '不明')).strip())
             raw_addr = str(e.get('payee_address') or '').strip()
             pref = str(e.get('payee_prefecture') or '').strip() or ('' if is_other else normalize_prefecture_from_address(raw_addr)) or '不明'
             sub_cat = str(e.get('sub_category') or '寄附・交付金').strip()
             purpose = str(e.get('purpose') or '').strip()
-            tx_date = str(e.get('transaction_date') or '').strip()
+            raw_tx_date = str(e.get('org_transaction_date') or e.get('transaction_date') or '').strip()
+            tx_date = normalize_and_validate_date(e.get('transaction_date') or '')
 
             rec_org_id: Optional[int] = None
             if not is_other and org_name_lookup:
@@ -1338,17 +1401,19 @@ def upsert_grant_expenses(
                 conn.execute(
                     '''INSERT INTO expense_details
                            (report_id, category, sub_category, purpose, payee_name, payee_address,
-                            payee_prefecture, recipient_type, recipient_org_id, is_other_aggregate, amount, transaction_date, source_pdf_name, org_source_pdf_name)
-                       VALUES (?, '寄附・交付金', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
-                    (report_id, sub_cat, purpose, payee_name, raw_addr, pref, rec_type, rec_org_id, is_other, amt, tx_date, src_pdf, org_src_pdf),
+                            payee_prefecture, recipient_type, recipient_org_id, is_other_aggregate, amount, transaction_date,
+                            org_payee_name, org_transaction_date, source_pdf_name, org_source_pdf_name)
+                       VALUES (?, '寄附・交付金', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+                    (report_id, sub_cat, purpose, payee_name, raw_addr, pref, rec_type, rec_org_id, is_other, amt, tx_date, raw_payee_name, raw_tx_date, src_pdf, org_src_pdf),
                 )
             else:
                 conn.execute(
                     '''INSERT INTO expense_details
                            (report_id, category, sub_category, purpose, payee_name,
-                            payee_prefecture, recipient_type, recipient_org_id, is_other_aggregate, amount, transaction_date, source_pdf_name, org_source_pdf_name)
-                       VALUES (?, '寄附・交付金', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
-                    (report_id, sub_cat, purpose, payee_name, pref, rec_type, rec_org_id, is_other, amt, tx_date, src_pdf, org_src_pdf),
+                            payee_prefecture, recipient_type, recipient_org_id, is_other_aggregate, amount, transaction_date,
+                            org_payee_name, org_transaction_date, source_pdf_name, org_source_pdf_name)
+                       VALUES (?, '寄附・交付金', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+                    (report_id, sub_cat, purpose, payee_name, pref, rec_type, rec_org_id, is_other, amt, tx_date, raw_payee_name, raw_tx_date, src_pdf, org_src_pdf),
                 )
             inserted += 1
 
@@ -1575,12 +1640,20 @@ def export_public_db(
             'parse_status', 'verified_status', 'page_used', 'parsed_at',
             'grant_expense_total', 'grant_expense_itemized_total', 'grant_expense_other_total', 'grant_reconcile_status',
         ],
-        'donors': ['donor_id', 'donor_key', 'donor_type', 'donor_name', 'prefecture', 'occupation_raw', 'occupation_category', 'source_pdf_name', 'org_source_pdf_name', 'created_at'],
-        'income_details': ['income_id', 'report_id', 'donor_id', 'donor_type', 'category', 'payer_name', 'payer_prefecture', 'payer_occupation', 'occupation_category', 'amount', 'transaction_date', 'source_pdf_name', 'org_source_pdf_name'],
+        'donors': [
+            'donor_id', 'donor_key', 'donor_type', 'donor_name', 'prefecture', 'occupation_raw', 'occupation_category',
+            'org_donor_type', 'org_donor_name', 'org_occupation_raw', 'source_pdf_name', 'org_source_pdf_name', 'created_at',
+        ],
+        'income_details': [
+            'income_id', 'report_id', 'donor_id', 'donor_type', 'category', 'payer_name', 'payer_prefecture',
+            'payer_occupation', 'occupation_category', 'amount', 'transaction_date',
+            'org_donor_type', 'org_payer_name', 'org_payer_occupation', 'org_transaction_date',
+            'source_pdf_name', 'org_source_pdf_name',
+        ],
         'expense_details': [
             'expense_id', 'report_id', 'category', 'sub_category', 'purpose', 'payee_name',
             'payee_prefecture', 'recipient_type', 'recipient_org_id', 'is_other_aggregate',
-            'amount', 'transaction_date', 'source_pdf_name', 'org_source_pdf_name',
+            'amount', 'transaction_date', 'org_payee_name', 'org_transaction_date', 'source_pdf_name', 'org_source_pdf_name',
         ],
     }
 

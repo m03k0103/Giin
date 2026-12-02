@@ -432,6 +432,11 @@ class TestPoliticalFundsDb(unittest.TestCase):
                 "SELECT donor_id, donor_name FROM donors WHERE donor_type='個人' AND (donor_name LIKE '%連盟' OR donor_name LIKE '%支部' OR donor_name LIKE '%株式会社%' OR donor_name LIKE '%有限会社%')"
             ).fetchall()
             self.assertEqual(bad_indiv, [], f'個人区分に団体名が混入しています: {bad_indiv[:5]}')
+
+            # 5) org_* 元読み取りカラム存在チェック
+            for tbl, col in (('donors', 'org_donor_name'), ('income_details', 'org_payer_name'), ('expense_details', 'org_payee_name')):
+                t_cols = [r[1] for r in conn.execute(f'PRAGMA table_info({tbl})')]
+                self.assertIn(col, t_cols)
         finally:
             conn.close()
 
