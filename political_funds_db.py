@@ -1886,6 +1886,72 @@ def export_db_to_csv(
     return counts
 
 
+def audit_donor_anomalies(conn: sqlite3.Connection) -> Dict[str, Any]:
+    """
+    寄附者・収入明細テーブルの潜在的 OCR 異常（欠損疑いの短い団体名・都道府県不明集中報告書・
+    異常小額・カタカナ内記号残存）を `source_pdf_name` 付きで監査レポートとして返す。
+    """
+    truncated_orgs = []
+    for r in conn.execute(
+        """SELECT i.income_id, i.report_id, r.fiscal_year, o.org_name, i.donor_type, i.payer_name,
+                  i.payer_prefecture, i.amount, i.source_pdf_name, i.org_source_pdf_name
+           FROM income_details i
+           JOIN reports r ON r.report_id = i.report_id
+           JOIN organizations o ON o.org_id = r.org_id
+           WHERE i.donor_type IN ('政治団体', '法人その他の団体')"""
+    ).fetchall():
+        if dnn.is_truncated_org_name(r['payer_name']):
+            truncated_orgs.append(dict(r))
+
+    unknown_pref_reports = []
+    for r in conn.execute(
+        """SELECT r.report_id, r.fiscal_year, o.org_name, r.source_pdf_name, r.org_source_pdf_name,
+                  COUNT(*) AS total_rows,
+                  SUM(CASE WHEN i.payer_prefecture = '不明' THEN 1 ELSE 0 END) AS unknown_rows
+           FROM income_details i
+           JOIN reports r ON r.report_id = i.report_id
+           JOIN organizations o ON o.org_id = r.org_id
+           GROUP BY r.report_id
+           HAVING COUNT(*) >= 4 AND CAST(SUM(CASE WHEN i.payer_prefecture = '不明' THEN 1 ELSE 0 END) AS REAL) / COUNT(*) > 0.5
+           ORDER BY unknown_rows DESC"""
+    ).fetchall():
+        unknown_pref_reports.append(dict(r))
+
+    small_amounts = [
+        dict(r)
+        for r in conn.execute(
+            """SELECT i.income_id, i.report_id, r.fiscal_year, o.org_name, i.payer_name, i.amount, i.source_pdf_name
+               FROM income_details i
+               JOIN reports r ON r.report_id = i.report_id
+               JOIN organizations o ON o.org_id = r.org_id
+               WHERE i.amount < 1000
+               ORDER BY i.amount ASC LIMIT 50"""
+        ).fetchall()
+    ]
+
+    katakana_noise = []
+    for r in conn.execute(
+        """SELECT i.income_id, i.report_id, o.org_name, i.payer_name, i.source_pdf_name
+           FROM income_details i
+           JOIN reports r ON r.report_id = i.report_id
+           JOIN organizations o ON o.org_id = r.org_id
+           WHERE i.donor_type IN ('政治団体', '法人その他の団体')"""
+    ).fetchall():
+        if re.search(r'[ァ-ヶー][/~ヾゞ][ァ-ヶー]', r['payer_name'] or ''):
+            katakana_noise.append(dict(r))
+
+    return {
+        'truncated_org_count': len(truncated_orgs),
+        'truncated_org_samples': truncated_orgs[:30],
+        'unknown_pref_heavy_report_count': len(unknown_pref_reports),
+        'unknown_pref_heavy_reports': unknown_pref_reports[:30],
+        'small_amount_count': len(small_amounts),
+        'small_amount_samples': small_amounts[:20],
+        'katakana_noise_count': len(katakana_noise),
+        'katakana_noise_samples': katakana_noise[:20],
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description='二層（非公開・公開）政治資金収支報告書 SQLite DB 構築・同期ツール')
     parser.add_argument('--db', '--private-db', dest='private_db', default=DEFAULT_PRIVATE_DB_PATH, help='非公開用 SQLite DB パス')
@@ -1899,7 +1965,27 @@ def main():
     parser.add_argument('--export-only', action='store_true', help='既存非公開DBから公開DBと seijishikin_donors.js のみ再生成する')
     parser.add_argument('--full-public-db', action='store_true', help='公開DBに未解析レコードも含める')
     parser.add_argument('--export-csv', nargs='?', const=DEFAULT_CSV_DIR, default=None, help='公開DBの全テーブル・ビューをCSVへ出力する')
+    parser.add_argument('--audit-donors', nargs='?', const='', default=None, help='公開DBの寄附者OCR異常候補を監査出力する（パス指定でJSON保存）')
     args = parser.parse_args()
+
+    if args.audit_donors is not None:
+        c_aud = sqlite3.connect(args.public_db)
+        c_aud.row_factory = sqlite3.Row
+        try:
+            rep = audit_donor_anomalies(c_aud)
+        finally:
+            c_aud.close()
+        if args.audit_donors:
+            with open(args.audit_donors, 'w', encoding='utf-8') as f:
+                json.dump(rep, f, ensure_ascii=False, indent=2)
+            print(f"[監査レポート保存] {args.audit_donors}")
+        print(json.dumps({
+            'truncated_org_count': rep['truncated_org_count'],
+            'unknown_pref_heavy_report_count': rep['unknown_pref_heavy_report_count'],
+            'small_amount_count': rep['small_amount_count'],
+            'katakana_noise_count': rep['katakana_noise_count'],
+        }, ensure_ascii=False))
+        return
 
     if args.export_csv is not None:
         csv_counts = export_db_to_csv(args.public_db, args.export_csv, include_views=True)

@@ -25,7 +25,12 @@ from typing import Any, Dict, List, Optional, Tuple
 from pypdf import PdfReader
 
 from download_seijishikin import is_valid_existing_pdf
-from donor_name_normalizer import normalize_org_or_corp_name
+from donor_name_normalizer import (
+    canonicalize_donor,
+    infer_donor_type_from_name,
+    is_truncated_org_name,
+    normalize_org_or_corp_name,
+)
 from extract_seijishikin_finance import PS_RENDER_PAGE_SCRIPT
 from map_seijishikin_members import DEFAULT_OUT_JSON, DEFAULT_REPORTS_DIR, run_winrt_ocr_batch
 from member_name_db import atomic_write_json
@@ -199,22 +204,41 @@ def normalize_truncated_occupation(occ: str) -> str:
     return TRUNCATED_OCC_MAP.get(s, (occ or '').strip())
 
 
-def infer_donor_type_from_name(name: str, current_type: str) -> str:
-    """ヘッダ読み落としで '個人' とされた法人・政治団体を名称から補正する。"""
-    if current_type != '個人':
-        return current_type
-    comp = re.sub(r'\s+', '', unicodedata.normalize('NFKC', name or ''))
-    if re.search(
-        r'(?:株式会社|有限会社|合同会社|合資会社|\(株\)|\(有\)|㈱|㈲|一般社団法人|公益財団法人|医療法人|協同組合|商工会|医師会|歯科医師会|薬剤師会|看護協会)',
-        comp,
-    ):
-        return '法人その他の団体'
-    if re.search(
-        r'(?:総?支部|後援会|政治連盟|連盟|政経|研究会|協議会|委員会|政策会|の会|を育てる会|を支援する会|を守る会)$|^政治連盟$|(?:自由民主党|立憲民主党|公明党|日本維新の会|国民民主党|日本共産党|れいわ新選組|社会民主党|参政党)',
-        comp,
-    ):
-        return '政治団体'
-    return current_type
+def needs_highres_rescan(items: List[Dict[str, Any]]) -> bool:
+    """
+    2400px OCR 抽出結果に「左端欠損疑いの短い団体名」または「都道府県不明の過半数集中」が
+    ある場合に True を返し、3510px 高解像度再 OCR 対象としてマークする。
+    """
+    if not items:
+        return False
+    for it in items:
+        if is_truncated_org_name(it.get('payer_name') or ''):
+            return True
+    if len(items) >= 4:
+        unk = sum(
+            1 for it in items
+            if pfdb.normalize_prefecture_from_address(it.get('payer_address') or '') == '不明'
+        )
+        if unk / len(items) > 0.5:
+            return True
+    return False
+
+
+def _render_pages_winrt_highres(manifest: List[Dict[str, Any]], work_dir: str):
+    """欠損疑いページ向けの 3510px 高解像度 WinRT レンダリング。"""
+    if not manifest:
+        return
+    os.makedirs(work_dir, exist_ok=True)
+    mpath = os.path.join(work_dir, '_render_manifest_hr.json')
+    pspath = os.path.join(work_dir, '_render_pages_hr.ps1')
+    with open(mpath, 'w', encoding='utf-8') as f:
+        json.dump(manifest, f, ensure_ascii=False)
+    with open(pspath, 'w', encoding='utf-8') as f:
+        f.write(PS_RENDER_PAGE_SCRIPT)
+    subprocess.run(
+        ['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', pspath, '-ManifestJson', mpath],
+        check=True,
+    )
 
 
 def _is_noise_donor_name(name: str, has_date: bool = True) -> bool:
@@ -447,8 +471,9 @@ def parse_son7_ocr_page(ocr_entry: Dict[str, Any], current_donor_type: str = '�
             return ' '.join(joined_lines)
 
         raw_name_joined = _clean_field(_join_cell(cols['name']))
-        row_donor_type = infer_donor_type_from_name(raw_name_joined, donor_type)
-        name_joined = normalize_donor_name_ocr(raw_name_joined, donor_type=row_donor_type)
+        canon = canonicalize_donor(raw_name_joined, donor_type=donor_type)
+        name_joined = canon['donor_name']
+        row_donor_type = canon['donor_type']
         amt_raw = ''.join(it.get('t') or '' for it in sorted(cols['amount'], key=lambda x: x['x']))
         date_raw = _clean_field(''.join(it.get('t') or '' for it in sorted(cols['date'], key=lambda x: x['x']))).replace(' ', '')
         # 金額末尾の '000' が日付列先頭にはみ出した場合（例: '600' + '000R7/12'）を復元
