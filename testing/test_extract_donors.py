@@ -151,7 +151,7 @@ class TestExtractDonors(unittest.TestCase):
         self.assertEqual(len(items), 1)
         self.assertEqual(items[0]['payer_name'], '秋山直樹')
         self.assertEqual(items[0]['amount'], 100000)
-        self.assertEqual(items[0]['transaction_date'], 'R7/5/2')
+        self.assertEqual(items[0]['transaction_date'], 'R7.5.2')
         self.assertEqual(items[0]['payer_address'], '福岡県北九州市戸畑区東大谷1-8-5')
         self.assertEqual(items[0]['payer_occupation'], '会社社長')
 
@@ -167,6 +167,25 @@ class TestExtractDonors(unittest.TestCase):
         self.assertEqual(exd.infer_donor_type_from_name('自由民主党熊本県第四選挙区支部', '個人'), '政治団体')
         self.assertEqual(exd.infer_donor_type_from_name('政治連盟', '個人'), '政治団体')
         self.assertEqual(exd.infer_donor_type_from_name('(株)トーワエンジニアリング', '個人'), '法人その他の団体')
+        self.assertTrue(exd._is_noise_donor_name('3:00'))
+        self.assertEqual(exd.normalize_son7_date('5/30福14岡'), '5.30')
+        self.assertEqual(exd.normalize_son7_date('000R7/12'), 'R7.12')
+        self.assertEqual(exd.normalize_son7_date('只6/11/29'), 'R6.11.29')
+        self.assertEqual(exd.normalize_son7_date('0ー0ー0'), '')
+
+        # 金額末尾 '000' の日付列はみ出し復元 ('600' + '000R7/12' -> 600000, 'R7.12')
+        w, h = 2400.0, 1700.0
+        words = [
+            {'t': '1', 'x': 0.05 * w, 'y': 0.25 * h, 'w': 15, 'h': 20},
+            {'t': 'テスト工業(株)', 'x': 0.13 * w, 'y': 0.25 * h, 'w': 120, 'h': 20},
+            {'t': '600', 'x': 0.36 * w, 'y': 0.25 * h, 'w': 40, 'h': 20},
+            {'t': '000R7/12', 'x': 0.48 * w, 'y': 0.25 * h, 'w': 90, 'h': 20},
+            {'t': '東京都千代田区1-1', 'x': 0.58 * w, 'y': 0.25 * h, 'w': 150, 'h': 20},
+        ]
+        items, _ = exd.parse_son7_ocr_page({'text': '(その7) 2.法人その他の団体', 'words': words, 'img_w': w, 'img_h': h})
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]['amount'], 600000)
+        self.assertEqual(items[0]['transaction_date'], 'R7.12')
 
 
 if __name__ == '__main__':

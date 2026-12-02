@@ -163,11 +163,37 @@ TRUNCATED_OCC_MAP = {
 
 
 def normalize_donor_name_ocr(name: str) -> str:
-    """囲み文字 (株)/(有) の OCR 誤認識（膕/靨/囿）や政党名誤字を正規化する。"""
+    """囲み文字 (株)/(有) の OCR 誤認識（膕/靨/囿）や政党名誤字・末尾ノイズ記号を正規化する。"""
     s = (name or '').strip()
     s = s.replace('靨', '(株)').replace('膕', '(株)').replace('囿', '(有)')
     s = s.replace('自山民主党', '自由民主党')
+    s = re.sub(r"^[\s'′`^]+|[\s'′`^―\-]+$", '', s).strip()
     return s
+
+
+def normalize_son7_date(date_str: str) -> str:
+    """(その7) 日付セルの OCR ノイズ（末尾都道府県文字・先頭000・只誤認識）を除去し R7.5.2 形式へ正規化する。"""
+    s = unicodedata.normalize('NFKC', date_str or '').strip()
+    s = re.sub(r'\s+', '', s)
+    if not s:
+        return ''
+    s = re.sub(r'^[只HＨ]', 'R', s)
+    # 先頭の金額ゼロはみ出し（例: 000R7/12 -> R7/12）を除去
+    s = re.sub(r'^0{2,}(?=R?\d{1,2}[./])', '', s)
+    # 年月日パターンを抽出（末尾の都道府県名1文字や '福14岡' 等の混入を除去）
+    m = re.search(r'(R\d{1,2}|20\d{2})[./年-](\d{1,2})(?:[./月-](\d{1,2}))?', s)
+    if m:
+        yr, mo, dy = m.group(1), int(m.group(2)), m.group(3)
+        if yr.startswith('20'):
+            ry = int(yr) - 2018
+            yr = f'R{ry}' if ry >= 1 else yr
+        if dy is not None:
+            return f'{yr}.{mo}.{int(dy)}'
+        return f'{yr}.{mo}'
+    m2 = re.search(r'(\d{1,2})[./月-](\d{1,2})', s)
+    if m2:
+        return f'{int(m2.group(1))}.{int(m2.group(2))}'
+    return ''
 
 
 def normalize_truncated_occupation(occ: str) -> str:
@@ -198,7 +224,7 @@ def _is_noise_donor_name(name: str, has_date: bool = True) -> bool:
     comp = re.sub(r'\s+', '', unicodedata.normalize('NFKC', name or ''))
     if not comp or len(comp) <= 1:
         return True
-    if re.fullmatch(r'[\d\-ー―./\\,，¥￥]+', comp):
+    if re.fullmatch(r'[\d:\-ー―./\\,，¥￥()（）]+', comp):
         return True
     if not has_date and re.fullmatch(r'.{0,3}計', comp):
         return True
@@ -424,12 +450,20 @@ def parse_son7_ocr_page(ocr_entry: Dict[str, Any], current_donor_type: str = '�
             return ' '.join(joined_lines)
 
         name_joined = normalize_donor_name_ocr(_clean_field(_join_cell(cols['name'])))
-        amt_val = _parse_amount(''.join(it.get('t') or '' for it in sorted(cols['amount'], key=lambda x: x['x'])), donor_type=donor_type)
-        date_joined = _clean_field(''.join(it.get('t') or '' for it in sorted(cols['date'], key=lambda x: x['x']))).replace(' ', '')
+        amt_raw = ''.join(it.get('t') or '' for it in sorted(cols['amount'], key=lambda x: x['x']))
+        date_raw = _clean_field(''.join(it.get('t') or '' for it in sorted(cols['date'], key=lambda x: x['x']))).replace(' ', '')
+        # 金額末尾の '000' が日付列先頭にはみ出した場合（例: '600' + '000R7/12'）を復元
+        m_zero_leak = re.match(r'^(0{2,3})(R?\d{1,2}[./].*)$', unicodedata.normalize('NFKC', date_raw))
+        if m_zero_leak and re.search(r'\d$', amt_raw):
+            amt_raw = amt_raw + m_zero_leak.group(1)
+            date_raw = m_zero_leak.group(2)
+
+        amt_val = _parse_amount(amt_raw, donor_type=donor_type)
+        date_joined = normalize_son7_date(date_raw)
         addr_joined = _clean_field(_join_cell(cols['address'])).replace(' ', '')
         occ_joined = normalize_truncated_occupation(_clean_field(_join_cell(cols['occupation'])))
         row_donor_type = infer_donor_type_from_name(name_joined, donor_type)
-        has_date = bool(re.search(r'\d+[./]\d+', date_joined))
+        has_date = bool(date_joined)
         has_rownum = bool(re.search(r'\d', ''.join(it.get('t') or '' for it in cols['rownum'])))
 
         if amt_val is None:

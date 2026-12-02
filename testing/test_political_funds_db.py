@@ -381,6 +381,44 @@ class TestPoliticalFundsDb(unittest.TestCase):
                 header_line = f.readline()
                 self.assertNotIn('payee_address', header_line)
 
+    def test_public_db_numeric_and_date_integrity(self):
+        if not os.path.exists(pfdb.DEFAULT_PUBLIC_DB_PATH):
+            self.skipTest('public db not present')
+        conn = sqlite3.connect(pfdb.DEFAULT_PUBLIC_DB_PATH)
+        try:
+            # 1) 数値項目チェック (reports 収支・寄附交付金 & income_details.amount & expense_details.amount)
+            for col in (
+                'carry_over_prev', 'income_current_year', 'total_income',
+                'total_expense', 'carry_over_next', 'grant_expense_total',
+            ):
+                bad = conn.execute(
+                    f"SELECT report_id, {col} FROM reports WHERE {col} IS NOT NULL AND typeof({col}) NOT IN ('integer', 'real')"
+                ).fetchall()
+                self.assertEqual(bad, [], f'reports.{col} に非数値が含まれています: {bad[:5]}')
+
+            bad_inc_amt = conn.execute(
+                "SELECT income_id, amount FROM income_details WHERE typeof(amount) NOT IN ('integer', 'real') OR amount <= 0"
+            ).fetchall()
+            self.assertEqual(bad_inc_amt, [], f'income_details.amount 不正: {bad_inc_amt[:5]}')
+
+            bad_exp_amt = conn.execute(
+                "SELECT expense_id, amount FROM expense_details WHERE typeof(amount) NOT IN ('integer', 'real') OR amount <= 0"
+            ).fetchall()
+            self.assertEqual(bad_exp_amt, [], f'expense_details.amount 不正: {bad_exp_amt[:5]}')
+
+            # 2) 日付項目チェック (空文字以外の transaction_date は厳格日付形式のみ許可)
+            for tbl, id_col in (('income_details', 'income_id'), ('expense_details', 'expense_id')):
+                bad_dates = [
+                    (r[0], r[1])
+                    for r in conn.execute(
+                        f"SELECT {id_col}, transaction_date FROM {tbl} WHERE transaction_date IS NOT NULL AND transaction_date != ''"
+                    )
+                    if not pfdb.STRICT_DATE_RE.fullmatch(r[1])
+                ]
+                self.assertEqual(bad_dates, [], f'{tbl}.transaction_date に不正日付が含まれています: {bad_dates[:10]}')
+        finally:
+            conn.close()
+
 
 if __name__ == '__main__':
     unittest.main()

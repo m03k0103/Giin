@@ -1023,7 +1023,7 @@ def upsert_donor_and_income_details(
         donor_id = int(conn.execute('SELECT donor_id FROM donors WHERE donor_key = ?', (dkey,)).fetchone()[0])
 
         category = str(d.get('category') or donor_type)
-        tx_date = str(d.get('transaction_date') or '').strip()
+        tx_date = normalize_and_validate_date(d.get('transaction_date') or '')
 
         if has_inc_payer_addr:
             conn.execute(
@@ -1592,6 +1592,32 @@ def update_organization_categories(conn: sqlite3.Connection, updates: List[Tuple
 DEFAULT_CSV_DIR = os.path.join(BASE_DIR, 'data', 'csv')
 
 
+STRICT_DATE_RE = re.compile(r'^(?:R\d{1,2}\.\d{1,2}(?:\.\d{1,2})?|\d{4}\.\d{1,2}\.\d{1,2}|\d{1,2}\.\d{1,2})$')
+
+
+def normalize_and_validate_date(date_str: Optional[str]) -> str:
+    """取引日付を R7.5.2 / 5.30 形式へ正規化し、不正文字列（0-0-0 や住所断片等）は空文字へ正規化する。"""
+    s = unicodedata.normalize('NFKC', str(date_str or '')).strip()
+    s = re.sub(r'\s+', '', s)
+    if not s:
+        return ''
+    s = re.sub(r'^[只HＨ]', 'R', s)
+    s = re.sub(r'^0{2,}(?=R?\d{1,2}[./])', '', s)
+    m = re.search(r'(R\d{1,2}|20\d{2})[./年-](\d{1,2})(?:[./月-](\d{1,2}))?', s)
+    if m:
+        yr, mo, dy = m.group(1), int(m.group(2)), m.group(3)
+        if yr.startswith('20'):
+            ry = int(yr) - 2018
+            yr = f'R{ry}' if ry >= 1 else yr
+        cand = f'{yr}.{mo}.{int(dy)}' if dy is not None else f'{yr}.{mo}'
+        return cand if STRICT_DATE_RE.fullmatch(cand) else ''
+    m2 = re.search(r'(\d{1,2})[./月-](\d{1,2})', s)
+    if m2:
+        cand = f'{int(m2.group(1))}.{int(m2.group(2))}'
+        return cand if STRICT_DATE_RE.fullmatch(cand) else ''
+    return ''
+
+
 def export_db_to_csv(
     db_path: str = DEFAULT_PUBLIC_DB_PATH,
     out_dir: str = DEFAULT_CSV_DIR,
@@ -1625,8 +1651,15 @@ def export_db_to_csv(
                 for row in cur:
                     writer.writerow([row[h] if row[h] is not None else '' for h in headers])
                     row_cnt += 1
-            os.replace(tmp_path, csv_path)
-            counts[name] = row_cnt
+            try:
+                os.replace(tmp_path, csv_path)
+                counts[name] = row_cnt
+            except PermissionError:
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
+                print(f"[警告] CSV ロック中のためスキップしました: {csv_path}", file=sys.stderr)
     finally:
         conn.close()
     return counts
