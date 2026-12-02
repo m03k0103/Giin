@@ -25,6 +25,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from pypdf import PdfReader
 
 from download_seijishikin import is_valid_existing_pdf
+from donor_name_normalizer import normalize_org_or_corp_name
 from extract_seijishikin_finance import PS_RENDER_PAGE_SCRIPT
 from map_seijishikin_members import DEFAULT_OUT_JSON, DEFAULT_REPORTS_DIR, run_winrt_ocr_batch
 from member_name_db import atomic_write_json
@@ -162,13 +163,9 @@ TRUNCATED_OCC_MAP = {
 }
 
 
-def normalize_donor_name_ocr(name: str) -> str:
-    """囲み文字 (株)/(有) の OCR 誤認識（膕/靨/囿）や政党名誤字・末尾ノイズ記号を正規化する。"""
-    s = (name or '').strip()
-    s = s.replace('靨', '(株)').replace('膕', '(株)').replace('囿', '(有)')
-    s = s.replace('自山民主党', '自由民主党')
-    s = re.sub(r"^[\s'′`^]+|[\s'′`^―\-]+$", '', s).strip()
-    return s
+def normalize_donor_name_ocr(name: str, donor_type: str = '法人その他の団体') -> str:
+    """囲み文字 (株)/(有) の OCR 誤認識（膕/靨/囿）やカタカナ崩れ・政党名誤字・末尾ノイズ記号を正規化する。"""
+    return normalize_org_or_corp_name(name, donor_type=donor_type)
 
 
 def normalize_son7_date(date_str: str) -> str:
@@ -449,7 +446,9 @@ def parse_son7_ocr_page(ocr_entry: Dict[str, Any], current_donor_type: str = '�
                 joined_lines.append(' '.join(it.get('t') or '' for it in line_items))
             return ' '.join(joined_lines)
 
-        name_joined = normalize_donor_name_ocr(_clean_field(_join_cell(cols['name'])))
+        raw_name_joined = _clean_field(_join_cell(cols['name']))
+        row_donor_type = infer_donor_type_from_name(raw_name_joined, donor_type)
+        name_joined = normalize_donor_name_ocr(raw_name_joined, donor_type=row_donor_type)
         amt_raw = ''.join(it.get('t') or '' for it in sorted(cols['amount'], key=lambda x: x['x']))
         date_raw = _clean_field(''.join(it.get('t') or '' for it in sorted(cols['date'], key=lambda x: x['x']))).replace(' ', '')
         # 金額末尾の '000' が日付列先頭にはみ出した場合（例: '600' + '000R7/12'）を復元
@@ -462,7 +461,7 @@ def parse_son7_ocr_page(ocr_entry: Dict[str, Any], current_donor_type: str = '�
         date_joined = normalize_son7_date(date_raw)
         addr_joined = _clean_field(_join_cell(cols['address'])).replace(' ', '')
         occ_joined = normalize_truncated_occupation(_clean_field(_join_cell(cols['occupation'])))
-        row_donor_type = infer_donor_type_from_name(name_joined, donor_type)
+        row_donor_type = infer_donor_type_from_name(name_joined, row_donor_type)
         has_date = bool(date_joined)
         has_rownum = bool(re.search(r'\d', ''.join(it.get('t') or '' for it in cols['rownum'])))
 

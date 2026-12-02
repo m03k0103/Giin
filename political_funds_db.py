@@ -19,6 +19,7 @@ import unicodedata
 from typing import Any, Dict, List, Optional, Tuple
 
 from build_r7_download_list import strip_pdf_noise
+import donor_name_normalizer as dnn
 from parsers import CITY_TO_PREF, FOREIGN_COUNTRIES, PREFECTURES as PARSER_PREFECTURES
 
 # Windows環境におけるコンソール文字化け（CP932 / UTF-8）対策
@@ -985,6 +986,9 @@ def upsert_donor_and_income_details(
                 donor_type = '個人'
 
         donor_name = re.sub(r'\s+', ' ', str(d.get('payer_name') or d.get('donor_name') or '不明').strip())
+        if not donor_name:
+            continue
+        donor_name = dnn.normalize_org_or_corp_name(donor_name, donor_type=donor_type)
         if not donor_name:
             continue
         amount = int(d.get('amount') or 0)
