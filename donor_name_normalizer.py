@@ -57,7 +57,9 @@ def normalize_org_or_corp_name(name: str, donor_type: str = '法人その他の�
         return ''
 
     # 1) 囲み法人格・政党名誤字・ノイズ記号（区分判定前にも安全に適用できるルール）
-    s = s.replace('靨', '(株)').replace('膕', '(株)').replace('囿', '(有)')
+    s = s.replace('靨', '(株)').replace('膕', '(株)').replace('槲', '(株)').replace('囿', '(有)')
+    s = re.sub(r'(?:\(株\)){2,}', '(株)', s)
+    s = re.sub(r'(?:\(有\)){2,}', '(有)', s)
     s = s.replace('自山民主党', '自由民主党')
     s = re.sub(r'[、,]?車盟$', '連盟', s)
     s = re.sub(r"^[\s'′`^―\-]+|[\s'′`^―\-]+$", '', s).strip()
@@ -83,6 +85,8 @@ def normalize_org_or_corp_name(name: str, donor_type: str = '法人その他の�
     s = re.sub(r'[シしじ][・/、,\'\s]+ン', 'シン', s)
     s = re.sub(r'(?<=[ァ-ヶー])[・/、,~′\'\s]+(?=[ァ-ヶー])', '', s)
     s = re.sub(r'(\([株有]\))ェ', r'\1エ', s)
+    s = re.sub(r'(?:\(株\)){2,}', '(株)', s)
+    s = re.sub(r'(?:\(有\)){2,}', '(有)', s)
     s = re.sub(r"^[\s'′`^―\-・/,、]+|[\s'′`^―\-・/,、]+$", '', s).strip()
     return s
 
@@ -365,3 +369,212 @@ def canonicalize_donor(
         recipient_pref_code=recipient_pref_code,
         source_pdf_name=source_pdf_name,
     )
+
+
+def _norm_address_for_similarity(addr: str) -> str:
+    s = unicodedata.normalize('NFKC', addr or '')
+    s = re.sub(r'[\s\-ー―一,、.・/\\]+', '', s)
+    return s
+
+
+def _donor_name_cleanliness_score(name: str, pref: str, freq: int) -> Tuple[int, int, int, int]:
+    """クラスタ代表名を選ぶための品質スコア（大きいほど優先）。"""
+    has_pref = 1 if (pref and pref != '不明') else 0
+    noise_cnt = len(re.findall(r'[/~ヾゞ′\'`^・,、]', name or ''))
+    has_corp = 1 if re.search(r'(?:\(株\)|\(有\)|株式会社|有限会社|連盟|支部)', name or '') else 0
+    return (has_pref, -noise_cnt, has_corp, freq)
+
+
+def cluster_and_merge_donors_by_similarity(conn: sqlite3.Connection) -> Dict[str, int]:
+    """
+    法人その他の団体・政治団体について、名称・主たる事務所の所在地（住所）・代表者の氏名の
+    複合類似度でクラスタリングし、同一団体と判定された重複 `donor_id` を代表レコードへ統合する。
+    `org_payer_name` 等の元読み取り値は非破壊で保持する。
+    """
+    rows = conn.execute(
+        """SELECT d.donor_id, d.donor_key, d.donor_type, d.donor_name,
+                  COALESCE(d.full_address, '') AS full_address,
+                  COALESCE(d.prefecture, '不明') AS prefecture,
+                  COALESCE(d.occupation_raw, '') AS rep_name,
+                  COUNT(i.income_id) AS freq
+           FROM donors d
+           LEFT JOIN income_details i ON i.donor_id = d.donor_id
+           WHERE d.donor_type IN ('法人その他の団体', '政治団体')
+           GROUP BY d.donor_id"""
+    ).fetchall()
+
+    if not rows:
+        return {'clusters_merged': 0, 'donors_removed': 0, 'income_rows_updated': 0}
+
+    parent: Dict[int, int] = {int(r['donor_id']): int(r['donor_id']) for r in rows}
+    comp_pref: Dict[int, str] = {int(r['donor_id']): (r['prefecture'] or '不明') for r in rows}
+
+    def find(x: int) -> int:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def union(a: int, b: int) -> bool:
+        ra, rb = find(a), find(b)
+        if ra == rb:
+            return False
+        pa, pb = comp_pref[ra], comp_pref[rb]
+        if pa != '不明' and pb != '不明' and pa != pb:
+            return False
+        parent[rb] = ra
+        if pa == '不明' and pb != '不明':
+            comp_pref[ra] = pb
+        return True
+
+    GENERIC_EXACT_NAMES = {
+        '政治連盟', '税理士政治連盟', '理士政治連盟', '医師連盟',
+        '歯科医師連盟', '薬剤師連盟', '後援会', '選挙区支部', '自由民主党',
+    }
+
+    by_type: Dict[str, List[Dict[str, Any]]] = {}
+    for r in rows:
+        item = {
+            'donor_id': int(r['donor_id']),
+            'donor_type': r['donor_type'],
+            'donor_name': r['donor_name'],
+            'norm_name': norm_donor_match_key(r['donor_name']),
+            'norm_addr': _norm_address_for_similarity(r['full_address']),
+            'prefecture': r['prefecture'] or '不明',
+            'rep_name': re.sub(r'\s+', '', unicodedata.normalize('NFKC', r['rep_name'] or '')),
+            'freq': int(r['freq'] or 0),
+        }
+        by_type.setdefault(item['donor_type'], []).append(item)
+
+    for dtype, items in by_type.items():
+        # 1) 正規化名称完全一致（都道府県互換・汎用欠損名は除外し「不明」による異都道府県ブリッジを防止）
+        name_buckets: Dict[str, List[Dict[str, Any]]] = {}
+        for it in items:
+            if (
+                len(it['norm_name']) >= 3
+                and not is_truncated_org_name(it['donor_name'])
+                and it['norm_name'] not in GENERIC_EXACT_NAMES
+            ):
+                name_buckets.setdefault(it['norm_name'], []).append(it)
+        for grp in name_buckets.values():
+            if len(grp) >= 2:
+                known_prefs = {x['prefecture'] for x in grp if x['prefecture'] != '不明'}
+                allow_unknown_bridge = len(known_prefs) <= 1
+                for i in range(len(grp)):
+                    for j in range(i + 1, len(grp)):
+                        p1, p2 = grp[i]['prefecture'], grp[j]['prefecture']
+                        if p1 == p2 and p1 != '不明':
+                            union(grp[i]['donor_id'], grp[j]['donor_id'])
+                        elif allow_unknown_bridge and (p1 == p2 or p1 == '不明' or p2 == '不明'):
+                            union(grp[i]['donor_id'], grp[j]['donor_id'])
+
+        # 2) 住所類似度・代表者一致・高名称類似度
+        block_index: Dict[str, List[int]] = {}
+        for idx, it in enumerate(items):
+            nn = it['norm_name']
+            na = it['norm_addr']
+            keys = set()
+            if len(nn) >= 2:
+                keys.add('NS:' + nn[:2])
+                keys.add('NE:' + nn[-2:])
+            if len(na) >= 8:
+                mid = len(na) // 2
+                keys.add('AM:' + na[max(0, mid - 2):mid + 3])
+            if len(it['rep_name']) >= 2:
+                keys.add('RP:' + it['rep_name'])
+            for k in keys:
+                block_index.setdefault(k, []).append(idx)
+
+        checked_pairs = set()
+        for idxs in block_index.values():
+            if len(idxs) < 2 or len(idxs) > 120:
+                continue
+            for a_pos in range(len(idxs)):
+                ia = idxs[a_pos]
+                A = items[ia]
+                for b_pos in range(a_pos + 1, len(idxs)):
+                    ib = idxs[b_pos]
+                    pair = (ia, ib) if ia < ib else (ib, ia)
+                    if pair in checked_pairs:
+                        continue
+                    checked_pairs.add(pair)
+                    B = items[ib]
+                    if find(A['donor_id']) == find(B['donor_id']):
+                        continue
+                    p1, p2 = A['prefecture'], B['prefecture']
+                    if not (p1 == p2 or p1 == '不明' or p2 == '不明'):
+                        continue
+
+                    name_sim = difflib.SequenceMatcher(None, A['norm_name'], B['norm_name']).ratio()
+                    if name_sim < 0.55:
+                        continue
+
+                    should_merge = False
+                    if (
+                        len(A['norm_name']) >= 5
+                        and len(B['norm_name']) >= 5
+                        and name_sim >= 0.88
+                        and not is_truncated_org_name(A['donor_name'])
+                        and not is_truncated_org_name(B['donor_name'])
+                        and A['norm_name'] not in GENERIC_EXACT_NAMES
+                        and B['norm_name'] not in GENERIC_EXACT_NAMES
+                    ):
+                        should_merge = True
+                    elif len(A['norm_addr']) >= 6 and len(B['norm_addr']) >= 6:
+                        addr_sim = difflib.SequenceMatcher(None, A['norm_addr'], B['norm_addr']).ratio()
+                        if addr_sim >= 0.72:
+                            should_merge = True
+                    if not should_merge and len(A['rep_name']) >= 2 and A['rep_name'] == B['rep_name']:
+                        should_merge = True
+
+                    if should_merge:
+                        union(A['donor_id'], B['donor_id'])
+
+    id_to_item = {it['donor_id']: it for lst in by_type.values() for it in lst}
+    clusters: Dict[int, List[Dict[str, Any]]] = {}
+    for did, it in id_to_item.items():
+        clusters.setdefault(find(did), []).append(it)
+
+    clusters_merged = 0
+    donors_removed = 0
+    income_rows_updated = 0
+
+    with conn:
+        for grp in clusters.values():
+            if len(grp) < 2:
+                continue
+            grp.sort(
+                key=lambda x: _donor_name_cleanliness_score(x['donor_name'], x['prefecture'], x['freq']),
+                reverse=True,
+            )
+            canon = grp[0]
+            canon_id = canon['donor_id']
+            canon_name = canon['donor_name']
+            canon_pref = canon['prefecture']
+            if canon_pref == '不明':
+                for m in grp[1:]:
+                    if m['prefecture'] != '不明':
+                        canon_pref = m['prefecture']
+                        conn.execute('UPDATE donors SET prefecture = ? WHERE donor_id = ?', (canon_pref, canon_id))
+                        break
+
+            clusters_merged += 1
+            for dup in grp[1:]:
+                dup_id = dup['donor_id']
+                cur = conn.execute(
+                    """UPDATE income_details
+                       SET donor_id = ?,
+                           payer_name = ?,
+                           payer_prefecture = CASE WHEN payer_prefecture = '不明' AND ? != '不明' THEN ? ELSE payer_prefecture END
+                       WHERE donor_id = ?""",
+                    (canon_id, canon_name, canon_pref, canon_pref, dup_id),
+                )
+                income_rows_updated += cur.rowcount
+                conn.execute('DELETE FROM donors WHERE donor_id = ?', (dup_id,))
+                donors_removed += 1
+
+    return {
+        'clusters_merged': clusters_merged,
+        'donors_removed': donors_removed,
+        'income_rows_updated': income_rows_updated,
+    }

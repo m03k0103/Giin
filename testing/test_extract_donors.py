@@ -128,6 +128,17 @@ class TestExtractDonors(unittest.TestCase):
         self.assertEqual(len(deduped), 2)
         self.assertEqual(deduped[0]['payer_name'], '自由民主党島根県支部連合会')
 
+        # 同一金額・同日付の毎月引落でも寄附者名称が異なれば別ページとして両方保持する
+        p_monthly_a = [
+            {'payer_name': '横田盛廣', 'amount': 5000, 'transaction_date': 'R7.1.6'},
+            {'payer_name': '横田盛廣', 'amount': 5000, 'transaction_date': 'R7.2.3'},
+        ]
+        p_monthly_b = [
+            {'payer_name': '佐々木康', 'amount': 5000, 'transaction_date': 'R7.1.6'},
+            {'payer_name': '佐々木康', 'amount': 5000, 'transaction_date': 'R7.2.3'},
+        ]
+        self.assertEqual(len(exd.deduplicate_amended_son7_pages([p_monthly_a, p_monthly_b])), 4)
+
     def test_calibrate_son7_todofuken_subheader_narrow_date(self):
         # 100100_0041.pdf (あきの公造後援会) パターン: 「都道府県、郡及び市区町村」サブヘッダありで date が左寄り
         w, h = 2400.0, 1700.0
@@ -186,6 +197,55 @@ class TestExtractDonors(unittest.TestCase):
         self.assertEqual(len(items), 1)
         self.assertEqual(items[0]['amount'], 600000)
         self.assertEqual(items[0]['transaction_date'], 'R7.12')
+
+    def test_calibrate_single_char_winrt_headers_and_todofuken_subheader_2045(self):
+        """WinRT OCR 1文字トークン ('住','所','職','業') および y=0.2045 の '都','道','府','県' サブヘッダ校正"""
+        # Case A: 101870_0010.pdf パターン ('都','道','府','県' が y=0.2045 にあり、住所に東京都港区と赤坂が分離)
+        w, h = 2400.0, 1697.0
+        words_a = [
+            {'t': '寄', 'x': 0.16 * w, 'y': 0.148 * h, 'w': 15, 'h': 20},
+            {'t': '金', 'x': 0.30 * w, 'y': 0.170 * h, 'w': 15, 'h': 20},
+            {'t': '額', 'x': 0.37 * w, 'y': 0.170 * h, 'w': 15, 'h': 20},
+            {'t': '年', 'x': 0.4125 * w, 'y': 0.170 * h, 'w': 15, 'h': 20},
+            {'t': '住', 'x': 0.5358 * w, 'y': 0.175 * h, 'w': 15, 'h': 20},
+            {'t': '所', 'x': 0.5437 * w, 'y': 0.175 * h, 'w': 15, 'h': 20},
+            {'t': '都', 'x': 0.4904 * w, 'y': 0.2045 * h, 'w': 16, 'h': 18},
+            {'t': '道', 'x': 0.4992 * w, 'y': 0.2039 * h, 'w': 16, 'h': 18},
+            {'t': '府', 'x': 0.5075 * w, 'y': 0.2045 * h, 'w': 16, 'h': 18},
+            {'t': '県', 'x': 0.5162 * w, 'y': 0.2045 * h, 'w': 16, 'h': 18},
+            {'t': '1', 'x': 0.1104 * w, 'y': 0.235 * h, 'w': 12, 'h': 20},
+            {'t': '田中渓', 'x': 0.135 * w, 'y': 0.234 * h, 'w': 60, 'h': 20},
+            {'t': '1,500,000', 'x': 0.3375 * w, 'y': 0.232 * h, 'w': 140, 'h': 20},
+            {'t': 'R7/6/6', 'x': 0.4175 * w, 'y': 0.234 * h, 'w': 70, 'h': 20},
+            {'t': '東京都港区', 'x': 0.4604 * w, 'y': 0.232 * h, 'w': 95, 'h': 20},
+            {'t': '赤坂7-6-45', 'x': 0.625 * w, 'y': 0.231 * h, 'w': 105, 'h': 20},
+            {'t': '会社役員', 'x': 0.790 * w, 'y': 0.230 * h, 'w': 90, 'h': 20},
+        ]
+        items_a, _ = exd.parse_son7_ocr_page({'text': '(その7) 1.個人', 'words': words_a, 'img_w': w, 'img_h': h})
+        self.assertEqual(len(items_a), 1)
+        self.assertEqual(items_a[0]['payer_address'], '東京都港区赤坂7-6-45')
+        self.assertEqual(items_a[0]['payer_occupation'], '会社役員')
+
+        # Case B: 104580_0068.pdf パターン ('住'+'所' が 0.533, '職'+'業' が 0.745 にあり先頭文字が切れないこと)
+        words_b = [
+            {'t': '年', 'x': 0.471 * w, 'y': 0.172 * h, 'w': 15, 'h': 20},
+            {'t': '住', 'x': 0.5329 * w, 'y': 0.165 * h, 'w': 15, 'h': 20},
+            {'t': '所', 'x': 0.5433 * w, 'y': 0.165 * h, 'w': 15, 'h': 20},
+            {'t': '職', 'x': 0.7454 * w, 'y': 0.169 * h, 'w': 15, 'h': 20},
+            {'t': '業', 'x': 0.7554 * w, 'y': 0.169 * h, 'w': 15, 'h': 20},
+            {'t': '1', 'x': 0.095 * w, 'y': 0.289 * h, 'w': 12, 'h': 20},
+            {'t': '鹿沼昭彦', 'x': 0.125 * w, 'y': 0.289 * h, 'w': 80, 'h': 20},
+            {'t': '10,000', 'x': 0.40 * w, 'y': 0.289 * h, 'w': 60, 'h': 20},
+            {'t': 'R6/12/6', 'x': 0.475 * w, 'y': 0.289 * h, 'w': 70, 'h': 20},
+            {'t': '神', 'x': 0.533 * w, 'y': 0.289 * h, 'w': 20, 'h': 20},
+            {'t': '奈川県藤沢市片瀬山3-12-13', 'x': 0.545 * w, 'y': 0.289 * h, 'w': 360, 'h': 20},
+            {'t': '会', 'x': 0.7438 * w, 'y': 0.290 * h, 'w': 20, 'h': 20},
+            {'t': '社顧問', 'x': 0.7562 * w, 'y': 0.291 * h, 'w': 60, 'h': 20},
+        ]
+        items_b, _ = exd.parse_son7_ocr_page({'text': '(その7) 1.個人', 'words': words_b, 'img_w': w, 'img_h': h})
+        self.assertEqual(len(items_b), 1)
+        self.assertEqual(items_b[0]['payer_address'], '神奈川県藤沢市片瀬山3-12-13')
+        self.assertEqual(items_b[0]['payer_occupation'], '会社顧問')
 
 
 if __name__ == '__main__':

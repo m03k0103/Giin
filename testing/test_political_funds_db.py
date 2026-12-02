@@ -437,6 +437,27 @@ class TestPoliticalFundsDb(unittest.TestCase):
             for tbl, col in (('donors', 'org_donor_name'), ('income_details', 'org_payer_name'), ('expense_details', 'org_payee_name')):
                 t_cols = [r[1] for r in conn.execute(f'PRAGMA table_info({tbl})')]
                 self.assertIn(col, t_cols)
+
+            # 6) office_address は法人・政治団体のみ格納され、個人には絶対に格納されないこと
+            for tbl in ('donors', 'income_details', 'expense_details'):
+                t_cols = [r[1] for r in conn.execute(f'PRAGMA table_info({tbl})')]
+                self.assertIn('office_address', t_cols)
+            indiv_donor_addr = conn.execute(
+                "SELECT COUNT(*) FROM donors WHERE donor_type='個人' AND COALESCE(office_address, '') != ''"
+            ).fetchone()[0]
+            self.assertEqual(indiv_donor_addr, 0)
+            indiv_income_addr = conn.execute(
+                "SELECT COUNT(*) FROM income_details WHERE donor_type='個人' AND COALESCE(office_address, '') != ''"
+            ).fetchone()[0]
+            self.assertEqual(indiv_income_addr, 0)
+            indiv_expense_addr = conn.execute(
+                "SELECT COUNT(*) FROM expense_details WHERE recipient_type='個人' AND COALESCE(office_address, '') != ''"
+            ).fetchone()[0]
+            self.assertEqual(indiv_expense_addr, 0)
+            corp_income_addr = conn.execute(
+                "SELECT COUNT(*) FROM income_details WHERE donor_type!='個人' AND COALESCE(office_address, '') != ''"
+            ).fetchone()[0]
+            self.assertGreater(corp_income_addr, 0)
         finally:
             conn.close()
 

@@ -324,7 +324,8 @@ CREATE TABLE IF NOT EXISTS donors (
     donor_key TEXT NOT NULL UNIQUE,
     donor_type TEXT NOT NULL,
     donor_name TEXT NOT NULL,
-{donor_addr_col}    prefecture TEXT NOT NULL DEFAULT '不明',
+{donor_addr_col}    office_address TEXT DEFAULT '',
+    prefecture TEXT NOT NULL DEFAULT '不明',
     occupation_raw TEXT DEFAULT '',
     occupation_category TEXT NOT NULL DEFAULT 'その他・不明',
     org_donor_type TEXT DEFAULT '',
@@ -343,7 +344,8 @@ CREATE TABLE IF NOT EXISTS income_details (
     donor_type TEXT NOT NULL DEFAULT '個人',
     category TEXT NOT NULL,
     payer_name TEXT NOT NULL,
-{income_addr_col}    payer_prefecture TEXT NOT NULL DEFAULT '不明',
+{income_addr_col}    office_address TEXT DEFAULT '',
+    payer_prefecture TEXT NOT NULL DEFAULT '不明',
     payer_occupation TEXT DEFAULT '',
     occupation_category TEXT NOT NULL DEFAULT 'その他・不明',
     amount INTEGER NOT NULL,
@@ -366,7 +368,8 @@ CREATE TABLE IF NOT EXISTS expense_details (
     sub_category TEXT DEFAULT '',
     purpose TEXT DEFAULT '',
     payee_name TEXT NOT NULL,
-{expense_addr_col}    payee_prefecture TEXT NOT NULL DEFAULT '不明',
+{expense_addr_col}    office_address TEXT DEFAULT '',
+    payee_prefecture TEXT NOT NULL DEFAULT '不明',
     recipient_type TEXT NOT NULL DEFAULT '不明',
     recipient_org_id INTEGER DEFAULT NULL,
     is_other_aggregate INTEGER NOT NULL DEFAULT 0,
@@ -639,9 +642,9 @@ def _ensure_schema_migrations(conn: sqlite3.Connection) -> None:
                 if col_name not in t_cols:
                     conn.execute(f"ALTER TABLE {tbl} ADD COLUMN {col_name} TEXT DEFAULT ''")
     for tbl, extra_cols in (
-        ('donors', ('org_donor_type', 'org_donor_name', 'org_occupation_raw')),
-        ('income_details', ('org_donor_type', 'org_payer_name', 'org_payer_occupation', 'org_transaction_date')),
-        ('expense_details', ('org_payee_name', 'org_transaction_date')),
+        ('donors', ('office_address', 'org_donor_type', 'org_donor_name', 'org_occupation_raw')),
+        ('income_details', ('office_address', 'org_donor_type', 'org_payer_name', 'org_payer_occupation', 'org_transaction_date')),
+        ('expense_details', ('office_address', 'org_payee_name', 'org_transaction_date')),
     ):
         if tbl in tables:
             t_cols = {r[1] for r in conn.execute(f'PRAGMA table_info({tbl})').fetchall()}
@@ -1641,20 +1644,36 @@ def export_public_db(
             'grant_expense_total', 'grant_expense_itemized_total', 'grant_expense_other_total', 'grant_reconcile_status',
         ],
         'donors': [
-            'donor_id', 'donor_key', 'donor_type', 'donor_name', 'prefecture', 'occupation_raw', 'occupation_category',
+            'donor_id', 'donor_key', 'donor_type', 'donor_name', 'office_address', 'prefecture',
+            'occupation_raw', 'occupation_category',
             'org_donor_type', 'org_donor_name', 'org_occupation_raw', 'source_pdf_name', 'org_source_pdf_name', 'created_at',
         ],
         'income_details': [
-            'income_id', 'report_id', 'donor_id', 'donor_type', 'category', 'payer_name', 'payer_prefecture',
+            'income_id', 'report_id', 'donor_id', 'donor_type', 'category', 'payer_name', 'office_address', 'payer_prefecture',
             'payer_occupation', 'occupation_category', 'amount', 'transaction_date',
             'org_donor_type', 'org_payer_name', 'org_payer_occupation', 'org_transaction_date',
             'source_pdf_name', 'org_source_pdf_name',
         ],
         'expense_details': [
             'expense_id', 'report_id', 'category', 'sub_category', 'purpose', 'payee_name',
-            'payee_prefecture', 'recipient_type', 'recipient_org_id', 'is_other_aggregate',
+            'office_address', 'payee_prefecture', 'recipient_type', 'recipient_org_id', 'is_other_aggregate',
             'amount', 'transaction_date', 'org_payee_name', 'org_transaction_date', 'source_pdf_name', 'org_source_pdf_name',
         ],
+    }
+
+    select_exprs = {
+        'donors': {
+            'office_address': "CASE WHEN donor_type != '個人' THEN COALESCE(NULLIF(office_address, ''), full_address, '') ELSE '' END AS office_address"
+            if _has_column(src, 'donors', 'full_address') else "CASE WHEN donor_type != '個人' THEN COALESCE(office_address, '') ELSE '' END AS office_address"
+        },
+        'income_details': {
+            'office_address': "CASE WHEN donor_type != '個人' THEN COALESCE(NULLIF(office_address, ''), payer_address, '') ELSE '' END AS office_address"
+            if _has_column(src, 'income_details', 'payer_address') else "CASE WHEN donor_type != '個人' THEN COALESCE(office_address, '') ELSE '' END AS office_address"
+        },
+        'expense_details': {
+            'office_address': "CASE WHEN recipient_type != '個人' THEN COALESCE(NULLIF(office_address, ''), payee_address, '') ELSE '' END AS office_address"
+            if _has_column(src, 'expense_details', 'payee_address') else "CASE WHEN recipient_type != '個人' THEN COALESCE(office_address, '') ELSE '' END AS office_address"
+        },
     }
 
     where_clauses: Dict[str, str] = {}
@@ -1677,9 +1696,11 @@ def export_public_db(
         with dst:
             for tbl, cols in table_cols.items():
                 col_list = ', '.join(cols)
+                expr_map = select_exprs.get(tbl, {})
+                sel_list = ', '.join(expr_map.get(c, c) for c in cols)
                 placeholders = ', '.join('?' for _ in cols)
                 clause = where_clauses.get(tbl, '')
-                rows = [tuple(r) for r in src.execute(f'SELECT {col_list} FROM {tbl} {clause}')]
+                rows = [tuple(r) for r in src.execute(f'SELECT {sel_list} FROM {tbl} {clause}')]
                 if rows:
                     dst.executemany(f'INSERT INTO {tbl} ({col_list}) VALUES ({placeholders})', rows)
                 counts[tbl] = len(rows)
@@ -2038,6 +2059,7 @@ def main():
     parser.add_argument('--export-only', action='store_true', help='既存非公開DBから公開DBと seijishikin_donors.js のみ再生成する')
     parser.add_argument('--full-public-db', action='store_true', help='公開DBに未解析レコードも含める')
     parser.add_argument('--export-csv', nargs='?', const=DEFAULT_CSV_DIR, default=None, help='公開DBの全テーブル・ビューをCSVへ出力する')
+    parser.add_argument('--export-private-csv', nargs='?', const=os.path.join(BASE_DIR, 'data', 'private', 'csv'), default=None, help='非公開DB(個人詳細住所含む)をdata/private/csvへ出力する')
     parser.add_argument('--audit-donors', nargs='?', const='', default=None, help='公開DBの寄附者OCR異常候補を監査出力する（パス指定でJSON保存）')
     args = parser.parse_args()
 
@@ -2063,6 +2085,11 @@ def main():
     if args.export_csv is not None:
         csv_counts = export_db_to_csv(args.public_db, args.export_csv, include_views=True)
         print(f"[CSV出力完了] {args.export_csv} / counts={json.dumps(csv_counts, ensure_ascii=False)}")
+        return
+
+    if args.export_private_csv is not None:
+        pcsv_counts = export_db_to_csv(args.private_db, args.export_private_csv, include_views=True)
+        print(f"[非公開CSV出力完了] {args.export_private_csv} / counts={json.dumps(pcsv_counts, ensure_ascii=False)}")
         return
 
     if not args.export_only:

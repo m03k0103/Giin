@@ -125,6 +125,64 @@ class TestDonorNameNormalizer(unittest.TestCase):
         ]))
         self.assertFalse(esd.needs_highres_rescan([{'payer_name': '日本医師連盟', 'payer_address': '東京都文京区'}]))
 
+    def test_koritsu_garbled_kabu_and_similarity_clustering(self):
+        """(株)槲ミーールマックス の誤字除去と住所類似度クラスタリング、および汎用名の異県マージ抑止"""
+        self.assertEqual(
+            dnn.normalize_org_or_corp_name('(株)槲ミーールマックス', '法人その他の団体'),
+            '(株)ミーールマックス',
+        )
+        self.assertEqual(
+            dnn.normalize_org_or_corp_name('(株)槲ミル - マックス', '法人その他の団体'),
+            '(株)ミル - マックス',
+        )
+
+        import sqlite3
+        conn = sqlite3.connect(':memory:')
+        conn.row_factory = sqlite3.Row
+        conn.executescript('''
+            CREATE TABLE donors (
+                donor_id INTEGER PRIMARY KEY,
+                donor_key TEXT,
+                donor_type TEXT,
+                donor_name TEXT,
+                full_address TEXT,
+                prefecture TEXT,
+                occupation_raw TEXT
+            );
+            CREATE TABLE income_details (
+                income_id INTEGER PRIMARY KEY,
+                donor_id INTEGER,
+                payer_name TEXT,
+                payer_prefecture TEXT
+            );
+            INSERT INTO donors VALUES
+                (1, 'k1', '法人その他の団体', '(株)ミレマックス', '福岡県福岡中央区渡辺通2丁目7ー14', '福岡県', ''),
+                (2, 'k2', '法人その他の団体', '(株)ミーールマックス', '區岡県岡中区渡辺通2丁目7-', '不明', ''),
+                (10, 'p1', '政治団体', '政治連盟', '埼玉県さいたま市大宮区浅間町2丁目7番', '埼玉県', ''),
+                (11, 'p2', '政治団体', '政治連盟', '日本税理士会館5階', '不明', ''),
+                (12, 'p3', '政治団体', '政治連盟', '大阪府大阪市中央区谷町1-5-4', '大阪府', '');
+            INSERT INTO income_details VALUES
+                (101, 1, '(株)ミレマックス', '福岡県'),
+                (102, 2, '(株)ミーールマックス', '不明'),
+                (201, 10, '政治連盟', '埼玉県'),
+                (202, 11, '政治連盟', '不明'),
+                (203, 12, '政治連盟', '大阪府');
+        ''')
+        res = dnn.cluster_and_merge_donors_by_similarity(conn)
+        self.assertGreaterEqual(res['clusters_merged'], 1)
+
+        row_102 = conn.execute('SELECT donor_id, payer_name, payer_prefecture FROM income_details WHERE income_id=102').fetchone()
+        self.assertEqual(row_102['donor_id'], 1)
+        self.assertEqual(row_102['payer_name'], '(株)ミレマックス')
+        self.assertEqual(row_102['payer_prefecture'], '福岡県')
+
+        # 異なる都道府県の汎用名「政治連盟」は「不明」経由で推移的に統合されないこと
+        prefs_seiji = conn.execute(
+            'SELECT donor_id, payer_prefecture FROM income_details WHERE income_id IN (201, 203) ORDER BY income_id'
+        ).fetchall()
+        self.assertNotEqual(prefs_seiji[0]['donor_id'], prefs_seiji[1]['donor_id'])
+        conn.close()
+
 
 if __name__ == '__main__':
     unittest.main()

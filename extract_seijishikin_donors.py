@@ -158,7 +158,10 @@ def _clean_field(text: str) -> str:
 
 TRUNCATED_OCC_MAP = {
     '社役員': '会社役員',
+    '社顧問': '会社顧問',
+    '体役員': '団体役員',
     '体職員': '団体職員',
+    '営業': '自営業',
     'ート・アルバイト': 'パート・アルバイト',
     'ト・アルバイト': 'パート・アルバイト',
     'の他': 'その他',
@@ -293,7 +296,7 @@ def parse_son7_text_page(text: str, current_donor_type: str = '個人') -> Tuple
             'amount': amt,
             'transaction_date': tx_date,
             'payer_address': addr,
-            'payer_occupation': occ if donor_type == '個人' else '',
+            'payer_occupation': occ,
         })
 
     return items, donor_type
@@ -302,6 +305,7 @@ def parse_son7_text_page(text: str, current_donor_type: str = '個人') -> Tuple
 def _calibrate_son7_columns(words: List[Dict[str, Any]], img_w: float, img_h: float) -> Tuple[Dict[str, float], float]:
     """
     ページ上部ヘッダーのワード座標から各列の X 境界およびデータ開始 Y を推定する。
+    WinRT OCR の1文字分割（「住」「所」「職」「業」「都」「道」「府」「県」等）にも対応する。
     見つからない列は法定様式の標準比率をフォールバック使用する。
     """
     bounds = {
@@ -315,6 +319,8 @@ def _calibrate_son7_columns(words: List[Dict[str, Any]], img_w: float, img_h: fl
     header_bottom = 0.196
     # テーブル見出し行は y <= 0.203 に収まるため、1行目(y~0.210)の折り返し住所を切らないよう上限を抑える
     header_words = [w for w in words if (w['y'] / img_h) <= 0.203]
+    # 2段サブヘッダ（「都道府県、郡及び市区町村」等）は y <= 0.218 まで許容する
+    sub_header_words = [w for w in words if (w['y'] / img_h) <= 0.218]
 
     # 行番号列が左寄り (x <= 0.065) に配置された標準・ドット枠様式に対応
     row_hdr_xs = [
@@ -335,6 +341,45 @@ def _calibrate_son7_columns(words: List[Dict[str, Any]], img_w: float, img_h: fl
     if name_hdr_xs and min(name_hdr_xs) <= 0.145 and any((w['x'] / img_w) <= 0.065 for w in words if (w['y'] / img_h) > 0.20):
         bounds['name'] = min(bounds['name'], 0.065)
 
+    # WinRT OCR の1文字単位トークン（「住」+「所」、「職」+「業」、「備」+「考」）をペア検出
+    addr_pairs: List[Tuple[float, float]] = []
+    occ_pairs: List[Tuple[float, float]] = []
+    note_pairs: List[Tuple[float, float]] = []
+    hdr_sorted = sorted(header_words, key=lambda z: (z['y'], z['x']))
+    for i, w1 in enumerate(hdr_sorted):
+        t1 = unicodedata.normalize('NFKC', w1.get('t') or '').strip()
+        if t1 not in ('住', '職', '備'):
+            continue
+        x1, y1 = w1['x'] / img_w, w1['y'] / img_h
+        for j in range(max(0, i - 4), min(len(hdr_sorted), i + 8)):
+            if i == j:
+                continue
+            w2 = hdr_sorted[j]
+            t2 = unicodedata.normalize('NFKC', w2.get('t') or '').strip()
+            x2, y2 = w2['x'] / img_w, w2['y'] / img_h
+            dx, dy = x2 - x1, abs(y2 - y1)
+            if dy > 0.008 or dx <= 0 or dx > 0.035:
+                continue
+            yb_pair = max((w1['y'] + w1['h']) / img_h, (w2['y'] + w2['h']) / img_h)
+            if t1 == '住' and t2 == '所' and 0.48 <= x1 <= 0.68:
+                addr_pairs.append((x1, yb_pair))
+            elif t1 == '職' and t2 == '業' and 0.70 <= x1 <= 0.86:
+                occ_pairs.append((x1, yb_pair))
+            elif t1 == '備' and t2 == '考' and x1 >= 0.85:
+                note_pairs.append((x1, yb_pair))
+
+    if addr_pairs:
+        min_ax, yb_a = min(addr_pairs, key=lambda p: p[0])
+        bounds['address'] = min(bounds['address'], max(0.445, min_ax - 0.009))
+        header_bottom = max(header_bottom, yb_a + 0.002)
+    if occ_pairs:
+        min_ox, yb_o = min(occ_pairs, key=lambda p: p[0])
+        bounds['occupation'] = min(bounds['occupation'], max(0.71, min_ox - 0.012))
+        header_bottom = max(header_bottom, yb_o + 0.002)
+    if note_pairs:
+        min_nx, yb_n = min(note_pairs, key=lambda p: p[0])
+        bounds['note'] = min(bounds['note'], max(0.86, min_nx - 0.015))
+
     found_todofuken_subheader = False
     for w in header_words:
         txt = unicodedata.normalize('NFKC', w.get('t') or '')
@@ -349,18 +394,31 @@ def _calibrate_son7_columns(words: List[Dict[str, Any]], img_w: float, img_h: fl
             bounds['date'] = max(0.385, xr - 0.015)
             header_bottom = max(header_bottom, yb + 0.002)
         elif ('住所' in txt or '所在地' in txt) and 0.50 <= xr <= 0.68:
-            bounds['address'] = min(max(0.445, xr - 0.085), 0.60)
-            header_bottom = max(header_bottom, yb + 0.002)
-        elif txt == '都' and 0.44 <= xr <= 0.54 and (w['y'] / img_h) <= 0.215:
-            # 「都道府県、郡及び市区町村」サブヘッダがある様式では住所列が左寄り (xr - 0.038)
-            bounds['address'] = min(bounds['address'], max(0.440, xr - 0.038))
-            found_todofuken_subheader = True
+            bounds['address'] = min(bounds['address'], min(max(0.445, xr - 0.085), 0.60))
             header_bottom = max(header_bottom, yb + 0.002)
         elif ('職業' in txt or '代表者' in txt) and 0.72 <= xr <= 0.86:
-            bounds['occupation'] = min(max(0.71, xr - 0.045), 0.78)
+            bounds['occupation'] = min(bounds['occupation'], min(max(0.71, xr - 0.045), 0.78))
             header_bottom = max(header_bottom, yb + 0.002)
         elif '備考' in txt and xr >= 0.87:
-            bounds['note'] = max(0.87, xr - 0.02)
+            bounds['note'] = min(bounds['note'], max(0.87, xr - 0.02))
+
+    # 「都道府県、郡及び市区町村」サブヘッダ（1文字分割の「都」+「道」/「府」/「県」が同一行にある場合のみ）
+    for w in sub_header_words:
+        txt = unicodedata.normalize('NFKC', w.get('t') or '').strip()
+        xr = w['x'] / img_w
+        yr = w['y'] / img_h
+        yb = (w['y'] + w['h']) / img_h
+        if txt == '都' and 0.44 <= xr <= 0.54:
+            has_adj_pref = any(
+                unicodedata.normalize('NFKC', w2.get('t') or '').strip() in ('道', '府', '県')
+                and abs((w2['y'] / img_h) - yr) <= 0.008
+                and 0 < ((w2['x'] / img_w) - xr) <= 0.045
+                for w2 in sub_header_words
+            )
+            if has_adj_pref:
+                bounds['address'] = min(bounds['address'], max(0.440, xr - 0.038))
+                found_todofuken_subheader = True
+                header_bottom = max(header_bottom, yb + 0.002)
 
     if found_todofuken_subheader and bounds['date'] > bounds['address'] - 0.045:
         bounds['date'] = max(0.385, bounds['address'] - 0.048)
@@ -369,7 +427,8 @@ def _calibrate_son7_columns(words: List[Dict[str, Any]], img_w: float, img_h: fl
     if bounds['address'] < bounds['date'] + 0.04:
         bounds['address'] = min(0.60, bounds['date'] + 0.045)
 
-    return bounds, min(header_bottom, 0.204)
+    max_hdr_bottom = 0.220 if found_todofuken_subheader else 0.204
+    return bounds, min(header_bottom, max_hdr_bottom)
 
 
 def _assign_word_to_col(xr: float, bounds: Dict[str, float]) -> str:
@@ -507,8 +566,8 @@ def parse_son7_ocr_page(ocr_entry: Dict[str, Any], current_donor_type: str = '�
             'transaction_date': date_joined,
             'org_transaction_date': date_raw,
             'payer_address': addr_joined,
-            'payer_occupation': occ_joined if row_donor_type == '個人' else '',
-            'org_payer_occupation': raw_occ_joined if donor_type == '個人' else '',
+            'payer_occupation': occ_joined,
+            'org_payer_occupation': raw_occ_joined,
         })
 
     return items, donor_type
@@ -517,9 +576,14 @@ def parse_son7_ocr_page(ocr_entry: Dict[str, Any], current_donor_type: str = '�
 def deduplicate_amended_son7_pages(pages_items: List[List[Dict[str, Any]]]) -> List[Dict[str, Any]]:
     """
     訂正差替（斜線抹消済みの旧ページ＋差替後の新ページが連続掲載されたケース等）を検出し、
-    (amount, transaction_date) の重複率が 60% 以上の直前ページを除外して合算する。
+    (amount, transaction_date) の重複率が 60% 以上かつ寄附者名称の文字集合一致（>= 40%）を伴う
+    重複が過半数ある場合にのみ直前ページを差替除外する。
+    同一金額・同日付で毎月納付する別寄附者ページの誤削除を防ぐ。
     """
     from collections import Counter
+
+    def _name_chars(name: str) -> set:
+        return set(re.sub(r'\s+', '', unicodedata.normalize('NFKC', name or '')))
 
     if not pages_items:
         return []
@@ -529,10 +593,33 @@ def deduplicate_amended_son7_pages(pages_items: List[List[Dict[str, Any]]]) -> L
             prev = kept_pages[-1]
             c_prev = Counter((it.get('amount'), it.get('transaction_date')) for it in prev)
             c_curr = Counter((it.get('amount'), it.get('transaction_date')) for it in curr)
-            overlap = sum((c_prev & c_curr).values())
+            common = c_prev & c_curr
+            overlap = sum(common.values())
             if overlap >= 2 and (overlap / min(len(prev), len(curr))) >= 0.60:
-                kept_pages[-1] = curr
-                continue
+                prev_by_key: Dict[Tuple[Any, Any], List[set]] = {}
+                curr_by_key: Dict[Tuple[Any, Any], List[set]] = {}
+                for it in prev:
+                    prev_by_key.setdefault((it.get('amount'), it.get('transaction_date')), []).append(
+                        _name_chars(it.get('payer_name') or '')
+                    )
+                for it in curr:
+                    curr_by_key.setdefault((it.get('amount'), it.get('transaction_date')), []).append(
+                        _name_chars(it.get('payer_name') or '')
+                    )
+                name_matched_overlap = 0
+                for key, cnt in common.items():
+                    p_sets = prev_by_key.get(key, [])
+                    c_sets = curr_by_key.get(key, [])
+                    matched_for_key = 0
+                    for s1 in p_sets:
+                        if not s1:
+                            continue
+                        if any(s2 and (len(s1 & s2) / min(len(s1), len(s2))) >= 0.40 for s2 in c_sets):
+                            matched_for_key += 1
+                    name_matched_overlap += min(cnt, matched_for_key)
+                if name_matched_overlap >= 2 and (name_matched_overlap / overlap) >= 0.50:
+                    kept_pages[-1] = curr
+                    continue
         kept_pages.append(curr)
 
     merged: List[Dict[str, Any]] = []
