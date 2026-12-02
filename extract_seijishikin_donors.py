@@ -150,6 +150,50 @@ def _clean_field(text: str) -> str:
     return s
 
 
+TRUNCATED_OCC_MAP = {
+    '社役員': '会社役員',
+    '体職員': '団体職員',
+    'ート・アルバイト': 'パート・アルバイト',
+    'ト・アルバイト': 'パート・アルバイト',
+    'の他': 'その他',
+    '職': '無職',
+    '務員': '公務員',
+    '社員': '会社員',
+}
+
+
+def normalize_donor_name_ocr(name: str) -> str:
+    """囲み文字 (株)/(有) の OCR 誤認識（膕/靨/囿）や政党名誤字を正規化する。"""
+    s = (name or '').strip()
+    s = s.replace('靨', '(株)').replace('膕', '(株)').replace('囿', '(有)')
+    s = s.replace('自山民主党', '自由民主党')
+    return s
+
+
+def normalize_truncated_occupation(occ: str) -> str:
+    """職業列境界で先頭1文字が切れた OCR 結果を正規職業名へ復元する。"""
+    s = re.sub(r'\s+', '', unicodedata.normalize('NFKC', occ or ''))
+    return TRUNCATED_OCC_MAP.get(s, (occ or '').strip())
+
+
+def infer_donor_type_from_name(name: str, current_type: str) -> str:
+    """ヘッダ読み落としで '個人' とされた法人・政治団体を名称から補正する。"""
+    if current_type != '個人':
+        return current_type
+    comp = re.sub(r'\s+', '', unicodedata.normalize('NFKC', name or ''))
+    if re.search(
+        r'(?:株式会社|有限会社|合同会社|合資会社|\(株\)|\(有\)|㈱|㈲|一般社団法人|公益財団法人|医療法人|協同組合|商工会|医師会|歯科医師会|薬剤師会|看護協会)',
+        comp,
+    ):
+        return '法人その他の団体'
+    if re.search(
+        r'(?:総?支部|後援会|政治連盟|政経|研究会|協議会|委員会|政策会|の会|を育てる会|を支援する会|を守る会)$|^政治連盟$|(?:自由民主党|立憲民主党|公明党|日本維新の会|国民民主党|日本共産党|れいわ新選組|社会民主党|参政党)',
+        comp,
+    ):
+        return '政治団体'
+    return current_type
+
+
 def _is_noise_donor_name(name: str, has_date: bool = True) -> bool:
     comp = re.sub(r'\s+', '', unicodedata.normalize('NFKC', name or ''))
     if not comp or len(comp) <= 1:
@@ -266,7 +310,7 @@ def _calibrate_son7_columns(words: List[Dict[str, Any]], img_w: float, img_h: fl
             found_todofuken_subheader = True
             header_bottom = max(header_bottom, yb + 0.002)
         elif ('職業' in txt or '代表者' in txt) and 0.72 <= xr <= 0.86:
-            bounds['occupation'] = min(max(0.73, xr - 0.025), 0.81)
+            bounds['occupation'] = min(max(0.71, xr - 0.045), 0.78)
             header_bottom = max(header_bottom, yb + 0.002)
         elif '備考' in txt and xr >= 0.87:
             bounds['note'] = max(0.87, xr - 0.02)
@@ -379,11 +423,12 @@ def parse_son7_ocr_page(ocr_entry: Dict[str, Any], current_donor_type: str = '�
                 joined_lines.append(' '.join(it.get('t') or '' for it in line_items))
             return ' '.join(joined_lines)
 
-        name_joined = _clean_field(_join_cell(cols['name']))
+        name_joined = normalize_donor_name_ocr(_clean_field(_join_cell(cols['name'])))
         amt_val = _parse_amount(''.join(it.get('t') or '' for it in sorted(cols['amount'], key=lambda x: x['x'])), donor_type=donor_type)
         date_joined = _clean_field(''.join(it.get('t') or '' for it in sorted(cols['date'], key=lambda x: x['x']))).replace(' ', '')
         addr_joined = _clean_field(_join_cell(cols['address'])).replace(' ', '')
-        occ_joined = _clean_field(_join_cell(cols['occupation']))
+        occ_joined = normalize_truncated_occupation(_clean_field(_join_cell(cols['occupation'])))
+        row_donor_type = infer_donor_type_from_name(name_joined, donor_type)
         has_date = bool(re.search(r'\d+[./]\d+', date_joined))
         has_rownum = bool(re.search(r'\d', ''.join(it.get('t') or '' for it in cols['rownum'])))
 
@@ -395,13 +440,13 @@ def parse_son7_ocr_page(ocr_entry: Dict[str, Any], current_donor_type: str = '�
             continue
 
         items.append({
-            'donor_type': donor_type,
-            'category': donor_type,
+            'donor_type': row_donor_type,
+            'category': row_donor_type,
             'payer_name': name_joined,
             'amount': amt_val,
             'transaction_date': date_joined,
             'payer_address': addr_joined,
-            'payer_occupation': occ_joined if donor_type == '個人' else '',
+            'payer_occupation': occ_joined if row_donor_type == '個人' else '',
         })
 
     return items, donor_type

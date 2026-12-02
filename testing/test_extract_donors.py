@@ -155,6 +155,19 @@ class TestExtractDonors(unittest.TestCase):
         self.assertEqual(items[0]['payer_address'], '福岡県北九州市戸畑区東大谷1-8-5')
         self.assertEqual(items[0]['payer_occupation'], '会社社長')
 
+    def test_normalize_ocr_kaku_truncated_occ_and_org_type_inference(self):
+        self.assertEqual(exd.normalize_donor_name_ocr('膕トーワエンジニアリング'), '(株)トーワエンジニアリング')
+        self.assertEqual(exd.normalize_donor_name_ocr('飯古建設囿'), '飯古建設(有)')
+        self.assertEqual(exd.normalize_donor_name_ocr('協和地建コンサルタント靨'), '協和地建コンサルタント(株)')
+        self.assertEqual(exd.normalize_truncated_occupation('ート・アルバイト'), 'パート・アルバイト')
+        self.assertEqual(exd.normalize_truncated_occupation('体職員'), '団体職員')
+        self.assertEqual(exd.normalize_truncated_occupation('の他'), 'その他')
+        self.assertEqual(exd.normalize_truncated_occupation('職'), '無職')
+        self.assertEqual(exd.normalize_truncated_occupation('社役員'), '会社役員')
+        self.assertEqual(exd.infer_donor_type_from_name('自由民主党熊本県第四選挙区支部', '個人'), '政治団体')
+        self.assertEqual(exd.infer_donor_type_from_name('政治連盟', '個人'), '政治団体')
+        self.assertEqual(exd.infer_donor_type_from_name('(株)トーワエンジニアリング', '個人'), '法人その他の団体')
+
 
 if __name__ == '__main__':
     unittest.main()
