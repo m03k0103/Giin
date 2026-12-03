@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>日本の国会議員 属性データ可視化ダッシュボード</title>
-    <link rel="stylesheet" href="style.css?v=20261203-3">
+    <link rel="stylesheet" href="style.css?v=20261203-4">
 </head>
 <body>
     <header>
@@ -343,10 +343,18 @@
                 </div>
 
                 <div class="filter-group">
+                    <label for="donor-metric-mode">集計基準:</label>
+                    <select id="donor-metric-mode">
+                        <option value="count" selected>人数ベース（寄附者数）</option>
+                        <option value="amount">金額ベース（寄附総額）</option>
+                    </select>
+                </div>
+
+                <div class="filter-group">
                     <label for="donor-party-color-mode">政党色分け:</label>
                     <select id="donor-party-color-mode">
-                        <option value="mono" selected>なし（単色）</option>
-                        <option value="color">あり（政党別色分け）</option>
+                        <option value="color" selected>あり（政党別色分け）</option>
+                        <option value="mono">なし（単色）</option>
                     </select>
                 </div>
             </div>
@@ -376,12 +384,12 @@
 
             <div class="donor-charts-grid">
                 <div class="chart-card donor-chart-card">
-                    <h3 class="donor-chart-title">職業の割合</h3>
+                    <h3 id="donor-occupation-title" class="donor-chart-title">職業の割合（人数ベース）</h3>
                     <div id="donor-occupation-chart" class="bar-chart-container donor-bar-chart"></div>
                     <div id="donor-occupation-summary" class="chart-summary"></div>
                 </div>
                 <div class="chart-card donor-chart-card">
-                    <h3 class="donor-chart-title">都道府県の割合</h3>
+                    <h3 id="donor-prefecture-title" class="donor-chart-title">都道府県の割合（人数ベース）</h3>
                     <div id="donor-prefecture-chart" class="bar-chart-container donor-bar-chart"></div>
                     <div id="donor-prefecture-summary" class="chart-summary"></div>
                 </div>
@@ -502,7 +510,7 @@
 
     <script src="data.js"></script>
     <script src="seijishikin_summary.js"></script>
-    <script src="seijishikin_donors.js?v=20261203-3"></script>
-    <script src="app.js?v=20261203-3"></script>
+    <script src="seijishikin_donors.js?v=20261203-4"></script>
+    <script src="app.js?v=20261203-4"></script>
 </body>
 </html>

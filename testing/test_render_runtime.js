@@ -506,19 +506,38 @@ if (!partyGridHtml.includes('自民') || !partyGridHtml.includes(partyComp[1].pa
 }
 
 const statsWithParty = vm.runInContext("computeDonorAnalytics(seijishikinDonors, 'all', 'all', 'all')", context);
-if (!Array.isArray(statsWithParty.partyOrder) || statsWithParty.partyOrder.length === 0 || !statsWithParty.occupations[0].byParty) {
-    throw new Error('computeDonorAnalytics must return partyOrder and per-item byParty breakdown');
+if (!Array.isArray(statsWithParty.partyOrder) || statsWithParty.partyOrder.length === 0 || !statsWithParty.occupations[0].byParty || !statsWithParty.occupations[0].amountByParty) {
+    throw new Error('computeDonorAnalytics must return partyOrder, byParty, and amountByParty breakdown');
 }
-vm.runInContext("document.getElementById('donor-party-color-mode').value = 'color'; renderDonorAnalytics();", context);
-const occColoredHtml = getElement('donor-occupation-chart').children.map(c => c.innerHTML).join('\n');
+// Default is party color mode ('color') even without explicit select change
+const occDefaultHtml = getElement('donor-occupation-chart').children.map(c => c.innerHTML).join('\n');
 const legendElMock = getElement('donor-party-color-legend');
-if (!occColoredHtml.includes('party-seg') || legendElMock.hidden !== false || !legendElMock.innerHTML.includes('donor-party-legend-dot')) {
-    throw new Error('Party color mode must render stacked party-seg bars and visible party legend');
+if (!occDefaultHtml.includes('party-seg') || legendElMock.hidden !== false || !legendElMock.innerHTML.includes('donor-party-legend-dot')) {
+    throw new Error('Default donor analytics mode must render stacked party-seg bars and visible party legend');
 }
 const coloredCardClasses = getElement('donor-party-compare-grid').children.map(c => c.className).join(' ');
 if (!coloredCardClasses.includes('is-party-colored')) {
-    throw new Error('Party color mode must add is-party-colored class to party comparison cards');
+    throw new Error('Default donor analytics mode must add is-party-colored class to party comparison cards');
 }
+
+// Switch metric mode to amount ('金額ベース')
+vm.runInContext("document.getElementById('donor-metric-mode').value = 'amount'; renderDonorAnalytics();", context);
+const occAmountHtml = getElement('donor-occupation-chart').children.map(c => c.innerHTML).join('\n');
+if (!occAmountHtml.includes('500,000円') || !getElement('donor-occupation-title').textContent.includes('金額ベース')) {
+    throw new Error('Amount metric mode must render yen values and update occupation title to 金額ベース');
+}
+const partyCompAmt = vm.runInContext("computeDonorPartyComparison(seijishikinDonors, 'all', 'total_desc', null, 'amount')", context);
+if (partyCompAmt[0].typeRatios['法人その他の団体'] !== 83.3 || partyCompAmt[0].typeRatios['個人'] !== 16.7) {
+    throw new Error(`Expected 自民 amount ratios 法人=83.3% / 個人=16.7%, got ${JSON.stringify(partyCompAmt[0].typeRatios)}`);
+}
+
+// Switch color mode to 'mono'
+vm.runInContext("document.getElementById('donor-party-color-mode').value = 'mono'; renderDonorAnalytics();", context);
+const occMonoHtml = getElement('donor-occupation-chart').children.map(c => c.innerHTML).join('\n');
+if (occMonoHtml.includes('party-seg') || legendElMock.hidden !== true) {
+    throw new Error('Mono mode must hide legend and render single-color bars');
+}
+vm.runInContext("document.getElementById('donor-party-color-mode').value = 'color'; document.getElementById('donor-metric-mode').value = 'count'; renderDonorAnalytics();", context);
 const colorChecks = [
     ['自民', '#3CA324'], ['維新', '#6FBA2C'], ['国民', '#F8BC00'],
     ['立憲', '#004098'], ['みらい', '#66FFCC'], ['いのち', '#E4027E'], ['中道', '#0073BD']
@@ -529,6 +548,6 @@ colorChecks.forEach(([p, hex]) => {
         throw new Error(`Expected getPartyColor('${p}') === '${hex}', got '${got}'`);
     }
 });
-console.log('11. Donor party side-by-side comparison & party color mode checks passed!');
+console.log('11. Donor party side-by-side comparison, metric mode & party color mode checks passed!');
 
-console.log('\nALL DROP 22, DROP 25, DROP 27, DROP 28, DROP 30, DROP 32, DROP 37, DROP 38 & TAB UNIT CHECKS PASSED SUCCESSFULLY!');
+console.log('\nALL DROP 22, DROP 25, DROP 27, DROP 28, DROP 30, DROP 32, DROP 37, DROP 38, DROP 39 & TAB UNIT CHECKS PASSED SUCCESSFULLY!');

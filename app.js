@@ -336,6 +336,8 @@ document.addEventListener('DOMContentLoaded', () => {
     if (donorPartyCompareSortEl) donorPartyCompareSortEl.addEventListener('change', renderDonorPartyComparison);
     const donorPartyColorModeEl = document.getElementById('donor-party-color-mode');
     if (donorPartyColorModeEl) donorPartyColorModeEl.addEventListener('change', renderDonorAnalytics);
+    const donorMetricModeEl = document.getElementById('donor-metric-mode');
+    if (donorMetricModeEl) donorMetricModeEl.addEventListener('change', renderDonorAnalytics);
 
     const donorSearchEl = document.getElementById('donor-search-input');
     if (donorSearchEl) {
@@ -1566,7 +1568,7 @@ function getPartyColor(party) {
 }
 
 /**
- * 政治家全体 / 政党ごと / 政治家ごと × 寄附者区分別の集計（ユニーク人数・平均・職業割合・都道府県割合・政党別内訳）
+ * 政治家全体 / 政党ごと / 政治家ごと × 寄附者区分別の集計（人数ベース・金額ベース・政党別内訳）
  */
 function computeDonorAnalytics(donors, scopeType = 'all', scopeValue = 'all', donorType = 'all', membersList = null) {
     const memberMap = buildMemberLookupMap(membersList);
@@ -1578,6 +1580,7 @@ function computeDonorAnalytics(donors, scopeType = 'all', scopeValue = 'all', do
     const occMap = {};
     const prefMap = {};
     const overallPartyCounts = {};
+    const overallPartyAmounts = {};
 
     list.forEach(d => {
         if (!d) return;
@@ -1614,22 +1617,34 @@ function computeDonorAnalytics(donors, scopeType = 'all', scopeValue = 'all', do
         uniqueCount += 1;
         totalAmount += matchedAmt;
         overallPartyCounts[primaryParty] = (overallPartyCounts[primaryParty] || 0) + 1;
+        Object.entries(donorPartyAmt).forEach(([pKey, pAmt]) => {
+            overallPartyAmounts[pKey] = (overallPartyAmounts[pKey] || 0) + pAmt;
+        });
 
         const occKey = d.o || (dType === '個人' ? 'その他・不明' : dType);
-        if (!occMap[occKey]) occMap[occKey] = { name: occKey, count: 0, amount: 0, byParty: {} };
+        if (!occMap[occKey]) occMap[occKey] = { name: occKey, count: 0, amount: 0, byParty: {}, amountByParty: {} };
         occMap[occKey].count += 1;
         occMap[occKey].amount += matchedAmt;
         occMap[occKey].byParty[primaryParty] = (occMap[occKey].byParty[primaryParty] || 0) + 1;
+        Object.entries(donorPartyAmt).forEach(([pKey, pAmt]) => {
+            occMap[occKey].amountByParty[pKey] = (occMap[occKey].amountByParty[pKey] || 0) + pAmt;
+        });
 
         const prefKey = d.p || '不明';
-        if (!prefMap[prefKey]) prefMap[prefKey] = { name: prefKey, count: 0, amount: 0, byParty: {} };
+        if (!prefMap[prefKey]) prefMap[prefKey] = { name: prefKey, count: 0, amount: 0, byParty: {}, amountByParty: {} };
         prefMap[prefKey].count += 1;
         prefMap[prefKey].amount += matchedAmt;
         prefMap[prefKey].byParty[primaryParty] = (prefMap[prefKey].byParty[primaryParty] || 0) + 1;
+        Object.entries(donorPartyAmt).forEach(([pKey, pAmt]) => {
+            prefMap[prefKey].amountByParty[pKey] = (prefMap[prefKey].amountByParty[pKey] || 0) + pAmt;
+        });
     });
 
     const avgAmount = uniqueCount > 0 ? Math.round(totalAmount / uniqueCount) : null;
     const partyOrder = Object.entries(overallPartyCounts)
+        .sort((a, b) => (b[1] - a[1]) || a[0].localeCompare(b[0], 'ja'))
+        .map(([p]) => p);
+    const partyOrderByAmount = Object.entries(overallPartyAmounts)
         .sort((a, b) => (b[1] - a[1]) || a[0].localeCompare(b[0], 'ja'))
         .map(([p]) => p);
 
@@ -1647,7 +1662,8 @@ function computeDonorAnalytics(donors, scopeType = 'all', scopeValue = 'all', do
             })
             .map(item => ({
                 ...item,
-                ratio: uniqueCount > 0 ? Math.round((item.count / uniqueCount) * 1000) / 10 : 0
+                ratio: uniqueCount > 0 ? Math.round((item.count / uniqueCount) * 1000) / 10 : 0,
+                amountRatio: totalAmount > 0 ? Math.round((item.amount / totalAmount) * 1000) / 10 : 0
             }));
     };
 
@@ -1657,60 +1673,70 @@ function computeDonorAnalytics(donors, scopeType = 'all', scopeValue = 'all', do
         avgAmount,
         memberCount: memberIdSet.size,
         partyOrder,
+        partyOrderByAmount,
         occupations: toSortedRatioList(occMap, false),
         prefectures: toSortedRatioList(prefMap, true)
     };
 }
 
 /**
- * 寄附者分析用の横棒グラフ描画（全項目 escapeHtml + DocumentFragment 一括挿入）
+ * 寄附者分析用の横棒グラフ描画（人数ベース・金額ベース・政党色分け対応、全項目 escapeHtml）
  */
-function renderDonorRatioChart(containerId, summaryId, items, uniqueCount, emptyMessage, maxRows = 15, partyColorMode = 'mono', partyOrder = []) {
+function renderDonorRatioChart(containerId, summaryId, items, totalBase, emptyMessage, maxRows = 15, partyColorMode = 'color', partyOrder = [], metricMode = 'count') {
     if (typeof document === 'undefined') return;
     const container = document.getElementById(containerId);
     const summaryEl = document.getElementById(summaryId);
     if (!container) return;
 
-    if (!items || items.length === 0 || uniqueCount === 0) {
+    if (!items || items.length === 0 || totalBase === 0) {
         container.innerHTML = `<div class="modal-finance-empty">${escapeHtml(emptyMessage)}</div>`;
         if (summaryEl) summaryEl.textContent = '';
         return;
     }
 
-    const displayItems = items.slice(0, maxRows);
-    const maxCount = Math.max(...displayItems.map(i => i.count), 1);
+    const isAmount = metricMode === 'amount';
+    const sortedItems = isAmount
+        ? [...items].sort((a, b) => (b.amount - a.amount) || (b.count - a.count) || a.name.localeCompare(b.name, 'ja'))
+        : items;
+
+    const displayItems = sortedItems.slice(0, maxRows);
+    const valOf = it => (isAmount ? (it.amount || 0) : (it.count || 0));
+    const maxVal = Math.max(...displayItems.map(valOf), 1);
 
     container.innerHTML = '';
     const fragment = document.createDocumentFragment();
     displayItems.forEach(item => {
         const row = document.createElement('div');
         row.className = 'bar-row';
-        const pct = item.ratio.toFixed(1);
+        const val = valOf(item);
+        const pct = (isAmount ? (item.amountRatio || 0) : (item.ratio || 0)).toFixed(1);
+        const formattedVal = isAmount ? formatYen(val) : `${val}者`;
         const safeName = escapeHtml(item.name);
+        const partyBreakdown = isAmount ? item.amountByParty : item.byParty;
 
         let trackHtml = '';
-        if (partyColorMode === 'color' && item.byParty) {
+        if (partyColorMode === 'color' && partyBreakdown) {
             const parties = Array.isArray(partyOrder) && partyOrder.length > 0
-                ? partyOrder
-                : Object.keys(item.byParty);
-            const activeParties = parties.filter(p => (item.byParty[p] || 0) > 0);
-            Object.keys(item.byParty).forEach(p => {
-                if ((item.byParty[p] || 0) > 0 && !activeParties.includes(p)) {
-                    activeParties.push(p);
+                ? [...partyOrder]
+                : Object.keys(partyBreakdown);
+            Object.keys(partyBreakdown).forEach(p => {
+                if ((partyBreakdown[p] || 0) > 0 && !parties.includes(p)) {
+                    parties.push(p);
                 }
             });
-            const tipParts = activeParties.map(p => `${p} ${item.byParty[p]}者`);
+            const activeParties = parties.filter(p => (partyBreakdown[p] || 0) > 0);
+            const tipParts = activeParties.map(p => `${p} ${isAmount ? formatYen(partyBreakdown[p]) : `${partyBreakdown[p]}者`}`);
             const segHtml = activeParties.map(p => {
-                const cnt = item.byParty[p] || 0;
-                const segW = Math.max(0.4, (cnt / maxCount) * 100).toFixed(2);
+                const pVal = partyBreakdown[p] || 0;
+                const segW = Math.max(0.4, (pVal / maxVal) * 100).toFixed(2);
                 const pColor = escapeHtml(getPartyColor(p));
-                const segTip = escapeHtml(`${p}: ${cnt}者`);
+                const segTip = escapeHtml(`${p}: ${isAmount ? formatYen(pVal) : `${pVal}者`}`);
                 return `<span class="bar-fill party-seg" style="width: ${escapeHtml(segW)}%; background-color: ${pColor};" title="${segTip}"></span>`;
             }).join('');
-            const rowTip = escapeHtml(`${item.name}: ${item.count}者 (${tipParts.join(', ')})`);
+            const rowTip = escapeHtml(`${item.name}: ${formattedVal} (${tipParts.join(', ')})`);
             trackHtml = `<div class="bar-track stacked" title="${rowTip}">${segHtml}</div>`;
         } else {
-            const widthPct = Math.max(2, (item.count / maxCount) * 100).toFixed(1);
+            const widthPct = Math.max(2, (val / maxVal) * 100).toFixed(1);
             trackHtml = `<div class="bar-track"><div class="bar-fill overall-bar" style="width: ${escapeHtml(widthPct)}%"></div></div>`;
         }
 
@@ -1718,7 +1744,7 @@ function renderDonorRatioChart(containerId, summaryId, items, uniqueCount, empty
             <span class="bar-label" title="${safeName}">${safeName}</span>
             ${trackHtml}
             <span class="bar-value">
-                <span class="bar-count">${escapeHtml(String(item.count))}者</span>
+                <span class="bar-count">${escapeHtml(formattedVal)}</span>
                 <span class="bar-percentage">(${escapeHtml(pct)}%)</span>
             </span>
         `;
@@ -1728,8 +1754,10 @@ function renderDonorRatioChart(containerId, summaryId, items, uniqueCount, empty
 
     if (summaryEl) {
         const top = displayItems[0];
-        const omitted = items.length > displayItems.length ? ` / 全${items.length}区分中上位${displayItems.length}件表示` : '';
-        summaryEl.textContent = `最多: ${top.name}（${top.count}者・${top.ratio.toFixed(1)}%）${omitted}`;
+        const topValStr = isAmount ? formatYen(top.amount) : `${top.count}者`;
+        const topPctStr = (isAmount ? (top.amountRatio || 0) : (top.ratio || 0)).toFixed(1);
+        const omitted = sortedItems.length > displayItems.length ? ` / 全${sortedItems.length}区分中上位${displayItems.length}件表示` : '';
+        summaryEl.textContent = `最多: ${top.name}（${topValStr}・${topPctStr}%）${omitted}`;
     }
 }
 
@@ -1816,7 +1844,9 @@ function renderDonorAnalytics() {
     const scopeValue = scopeValEl.value || 'all';
     const donorType = donorTypeEl.value || 'all';
     const partyColorEl = document.getElementById('donor-party-color-mode');
-    const partyColorMode = (partyColorEl && partyColorEl.value === 'color') ? 'color' : 'mono';
+    const partyColorMode = (partyColorEl && partyColorEl.value === 'mono') ? 'mono' : 'color';
+    const metricModeEl = document.getElementById('donor-metric-mode');
+    const metricMode = (metricModeEl && metricModeEl.value === 'amount') ? 'amount' : 'count';
 
     const stats = computeDonorAnalytics(seijishikinDonors, scopeType, scopeValue, donorType);
 
@@ -1830,12 +1860,18 @@ function renderDonorAnalytics() {
     if (kpiAvg) kpiAvg.textContent = stats.avgAmount !== null ? formatYen(stats.avgAmount) : '-';
     if (kpiMembers) kpiMembers.textContent = `${stats.memberCount.toLocaleString('ja-JP')}名`;
 
+    const occTitleEl = document.getElementById('donor-occupation-title');
+    if (occTitleEl) occTitleEl.textContent = metricMode === 'amount' ? '職業の割合（金額ベース）' : '職業の割合（人数ベース）';
+    const prefTitleEl = document.getElementById('donor-prefecture-title');
+    if (prefTitleEl) prefTitleEl.textContent = metricMode === 'amount' ? '都道府県の割合（金額ベース）' : '都道府県の割合（人数ベース）';
+
+    const legendParties = metricMode === 'amount' ? stats.partyOrderByAmount : stats.partyOrder;
     const legendEl = document.getElementById('donor-party-color-legend');
     if (legendEl) {
-        if (partyColorMode === 'color' && stats.partyOrder.length > 0) {
+        if (partyColorMode === 'color' && legendParties.length > 0) {
             legendEl.hidden = false;
             if (typeof legendEl.removeAttribute === 'function') legendEl.removeAttribute('hidden');
-            legendEl.innerHTML = stats.partyOrder.map(p => {
+            legendEl.innerHTML = legendParties.map(p => {
                 const c = escapeHtml(getPartyColor(p));
                 return `<span class="donor-party-legend-item"><span class="donor-party-legend-dot" style="background-color: ${c};"></span>${escapeHtml(p)}</span>`;
             }).join('');
@@ -1846,37 +1882,41 @@ function renderDonorAnalytics() {
         }
     }
 
+    const totalBase = metricMode === 'amount' ? stats.totalAmount : stats.uniqueCount;
     renderDonorRatioChart(
         'donor-occupation-chart',
         'donor-occupation-summary',
         stats.occupations,
-        stats.uniqueCount,
+        totalBase,
         '該当条件の寄附データがありません。',
         12,
         partyColorMode,
-        stats.partyOrder
+        legendParties,
+        metricMode
     );
     renderDonorRatioChart(
         'donor-prefecture-chart',
         'donor-prefecture-summary',
         stats.prefectures,
-        stats.uniqueCount,
+        totalBase,
         '該当条件の都道府県データがありません。',
         20,
         partyColorMode,
-        stats.partyOrder
+        legendParties,
+        metricMode
     );
 
     renderDonorPartyComparison();
 }
 
 /**
- * 政党（会派）ごとの寄附傾向を横並び比較用に集計・ソートする純粋関数
+ * 政党（会派）ごとの寄附傾向を横並び比較用に集計・ソートする純粋関数（人数ベース／金額ベース対応）
  */
-function computeDonorPartyComparison(donors, donorType = 'all', sortBy = 'total_desc', membersList = null) {
+function computeDonorPartyComparison(donors, donorType = 'all', sortBy = 'total_desc', membersList = null, metricMode = 'count') {
     const memberMap = buildMemberLookupMap(membersList);
     const list = Array.isArray(donors) ? donors : [];
     const partyBuckets = {};
+    const isAmount = metricMode === 'amount';
 
     list.forEach(d => {
         if (!d) return;
@@ -1908,6 +1948,7 @@ function computeDonorPartyComparison(donors, donorType = 'all', sortBy = 'total_
                     totalAmount: 0,
                     memberIdSet: new Set(),
                     typeCounts: { '個人': 0, '法人その他の団体': 0, '政治団体': 0 },
+                    typeAmounts: { '個人': 0, '法人その他の団体': 0, '政治団体': 0 },
                     occMap: {},
                     prefMap: {}
                 };
@@ -1920,13 +1961,20 @@ function computeDonorPartyComparison(donors, donorType = 'all', sortBy = 'total_
             }
             if (bucket.typeCounts[dType] !== undefined) {
                 bucket.typeCounts[dType] += 1;
+                bucket.typeAmounts[dType] += amt;
             } else {
                 bucket.typeCounts['法人その他の団体'] += 1;
+                bucket.typeAmounts['法人その他の団体'] += amt;
             }
             const occKey = d.o || (dType === '個人' ? 'その他・不明' : dType);
-            bucket.occMap[occKey] = (bucket.occMap[occKey] || 0) + 1;
+            if (!bucket.occMap[occKey]) bucket.occMap[occKey] = { count: 0, amount: 0 };
+            bucket.occMap[occKey].count += 1;
+            bucket.occMap[occKey].amount += amt;
+
             const prefKey = d.p || '不明';
-            bucket.prefMap[prefKey] = (bucket.prefMap[prefKey] || 0) + 1;
+            if (!bucket.prefMap[prefKey]) bucket.prefMap[prefKey] = { count: 0, amount: 0 };
+            bucket.prefMap[prefKey].count += 1;
+            bucket.prefMap[prefKey].amount += amt;
         });
     });
 
@@ -1934,25 +1982,35 @@ function computeDonorPartyComparison(donors, donorType = 'all', sortBy = 'total_
         .filter(b => b.uniqueCount > 0)
         .map(b => {
             const u = b.uniqueCount;
-            const avgAmount = Math.round(b.totalAmount / u);
-            const pct = cnt => Math.round((cnt / u) * 1000) / 10;
+            const tot = b.totalAmount;
+            const denom = isAmount ? tot : u;
+            const avgAmount = Math.round(tot / u);
+            const pct = val => (denom > 0 ? Math.round((val / denom) * 1000) / 10 : 0);
+            const metricSrc = isAmount ? b.typeAmounts : b.typeCounts;
             const toTop3 = rawMap => Object.entries(rawMap)
-                .map(([name, count]) => ({ name, count, ratio: pct(count) }))
-                .sort((x, y) => (y.count - x.count) || x.name.localeCompare(y.name, 'ja'))
+                .map(([name, obj]) => ({
+                    name,
+                    count: obj.count,
+                    amount: obj.amount,
+                    value: isAmount ? obj.amount : obj.count,
+                    ratio: pct(isAmount ? obj.amount : obj.count)
+                }))
+                .sort((x, y) => (y.value - x.value) || (y.amount - x.amount) || x.name.localeCompare(y.name, 'ja'))
                 .slice(0, 3);
             return {
                 party: b.party,
                 uniqueCount: u,
-                totalAmount: b.totalAmount,
+                totalAmount: tot,
                 avgAmount,
                 memberCount: b.memberIdSet.size,
                 typeCounts: b.typeCounts,
+                typeAmounts: b.typeAmounts,
                 typeRatios: {
-                    '個人': pct(b.typeCounts['個人']),
-                    '法人その他の団体': pct(b.typeCounts['法人その他の団体']),
-                    '政治団体': pct(b.typeCounts['政治団体'])
+                    '個人': pct(metricSrc['個人']),
+                    '法人その他の団体': pct(metricSrc['法人その他の団体']),
+                    '政治団体': pct(metricSrc['政治団体'])
                 },
-                indivRatio: pct(b.typeCounts['個人']),
+                indivRatio: pct(metricSrc['個人']),
                 topOccupations: toTop3(b.occMap),
                 topPrefectures: toTop3(b.prefMap)
             };
@@ -1987,14 +2045,17 @@ function renderDonorPartyComparison() {
     const sortEl = document.getElementById('donor-party-compare-sort');
     const scopeTypeEl = document.getElementById('donor-scope-type');
     const scopeValEl = document.getElementById('donor-scope-value');
+    const metricModeEl = document.getElementById('donor-metric-mode');
 
     const donorType = donorTypeEl ? (donorTypeEl.value || 'all') : 'all';
     const sortBy = sortEl ? (sortEl.value || 'total_desc') : 'total_desc';
     const activeParty = (scopeTypeEl && scopeTypeEl.value === 'party' && scopeValEl) ? scopeValEl.value : '';
     const partyColorEl = document.getElementById('donor-party-color-mode');
-    const isPartyColored = Boolean(partyColorEl && partyColorEl.value === 'color');
+    const isPartyColored = !(partyColorEl && partyColorEl.value === 'mono');
+    const metricMode = (metricModeEl && metricModeEl.value === 'amount') ? 'amount' : 'count';
+    const metricSuffix = metricMode === 'amount' ? '（金額比）' : '（人数比）';
 
-    const items = computeDonorPartyComparison(seijishikinDonors, donorType, sortBy);
+    const items = computeDonorPartyComparison(seijishikinDonors, donorType, sortBy, null, metricMode);
     gridEl.innerHTML = '';
 
     if (items.length === 0) {
@@ -2024,9 +2085,9 @@ function renderDonorPartyComparison() {
         const rCorp = item.typeRatios['法人その他の団体'].toFixed(1);
         const rOrg = item.typeRatios['政治団体'].toFixed(1);
 
-        const maxOcc = item.topOccupations.length > 0 ? Math.max(...item.topOccupations.map(o => o.count), 1) : 1;
+        const maxOcc = item.topOccupations.length > 0 ? Math.max(...item.topOccupations.map(o => o.value), 1) : 1;
         const occRowsHtml = item.topOccupations.map(o => {
-            const wPct = Math.max(4, (o.count / maxOcc) * 100).toFixed(1);
+            const wPct = Math.max(4, (o.value / maxOcc) * 100).toFixed(1);
             return `
                 <div class="donor-mini-bar-row">
                     <span class="donor-mini-bar-label" title="${escapeHtml(o.name)}">${escapeHtml(o.name)}</span>
@@ -2060,7 +2121,7 @@ function renderDonorPartyComparison() {
                 </div>
             </div>
             <div class="donor-party-mini-section">
-                <div class="donor-party-mini-title">寄附者区分構成</div>
+                <div class="donor-party-mini-title">${escapeHtml(`寄附者区分構成${metricSuffix}`)}</div>
                 <div class="donor-type-stack-track" aria-label="${escapeHtml(`${item.party} 寄附者区分構成`)}">
                     <div class="donor-type-seg is-individual" style="width: ${escapeHtml(rInd)}%" title="${escapeHtml(`個人 ${rInd}%`)}"></div>
                     <div class="donor-type-seg is-corp" style="width: ${escapeHtml(rCorp)}%" title="${escapeHtml(`法人その他の団体 ${rCorp}%`)}"></div>
@@ -2073,11 +2134,11 @@ function renderDonorPartyComparison() {
                 </div>
             </div>
             <div class="donor-party-mini-section">
-                <div class="donor-party-mini-title">主な職業（上位3）</div>
+                <div class="donor-party-mini-title">${escapeHtml(`主な職業 上位3${metricSuffix}`)}</div>
                 <div class="donor-mini-bars">${occRowsHtml}</div>
             </div>
             <div class="donor-party-mini-section">
-                <div class="donor-party-mini-title">主な都道府県（上位3）</div>
+                <div class="donor-party-mini-title">${escapeHtml(`主な都道府県 上位3${metricSuffix}`)}</div>
                 <div class="donor-mini-pref-tags">${prefTagsHtml}</div>
             </div>
         `;

@@ -1149,12 +1149,13 @@ select:focus {
 }
 
 .donor-bar-chart .bar-row {
-    grid-template-columns: 120px 1fr 135px;
+    grid-template-columns: 120px 1fr 185px;
     min-width: 360px;
 }
 
 .donor-bar-chart .bar-value {
     justify-content: flex-end;
+    white-space: nowrap;
 }
 
 .donor-party-comparison-wrap {
