@@ -332,6 +332,8 @@ document.addEventListener('DOMContentLoaded', () => {
     if (donorScopeValueEl) donorScopeValueEl.addEventListener('change', renderDonorAnalytics);
     const donorTypeFilterEl = document.getElementById('donor-type-filter');
     if (donorTypeFilterEl) donorTypeFilterEl.addEventListener('change', renderDonorAnalytics);
+    const donorPartyCompareSortEl = document.getElementById('donor-party-compare-sort');
+    if (donorPartyCompareSortEl) donorPartyCompareSortEl.addEventListener('change', renderDonorPartyComparison);
 
     const donorSearchEl = document.getElementById('donor-search-input');
     if (donorSearchEl) {
@@ -1758,6 +1760,232 @@ function renderDonorAnalytics() {
         '該当条件の都道府県データがありません。',
         20
     );
+
+    renderDonorPartyComparison();
+}
+
+/**
+ * 政党（会派）ごとの寄附傾向を横並び比較用に集計・ソートする純粋関数
+ */
+function computeDonorPartyComparison(donors, donorType = 'all', sortBy = 'total_desc', membersList = null) {
+    const memberMap = buildMemberLookupMap(membersList);
+    const list = Array.isArray(donors) ? donors : [];
+    const partyBuckets = {};
+
+    list.forEach(d => {
+        if (!d) return;
+        const dType = d.t || '個人';
+        if (donorType && donorType !== 'all' && dType !== donorType) return;
+
+        const perPartyAmount = {};
+        const perPartyMembers = {};
+        (d.gifts || []).forEach(g => {
+            if (!g) return;
+            const mid = String(g.mid || '');
+            const mem = memberMap[mid];
+            const partyName = (mem && mem.party) ? mem.party : (g.party || '不明');
+            const amt = Number(g.amt) || 0;
+            if (!partyName || amt <= 0) return;
+
+            perPartyAmount[partyName] = (perPartyAmount[partyName] || 0) + amt;
+            if (mid) {
+                if (!perPartyMembers[partyName]) perPartyMembers[partyName] = new Set();
+                perPartyMembers[partyName].add(mid);
+            }
+        });
+
+        Object.entries(perPartyAmount).forEach(([partyName, amt]) => {
+            if (!partyBuckets[partyName]) {
+                partyBuckets[partyName] = {
+                    party: partyName,
+                    uniqueCount: 0,
+                    totalAmount: 0,
+                    memberIdSet: new Set(),
+                    typeCounts: { '個人': 0, '法人その他の団体': 0, '政治団体': 0 },
+                    occMap: {},
+                    prefMap: {}
+                };
+            }
+            const bucket = partyBuckets[partyName];
+            bucket.uniqueCount += 1;
+            bucket.totalAmount += amt;
+            if (perPartyMembers[partyName]) {
+                perPartyMembers[partyName].forEach(mid => bucket.memberIdSet.add(mid));
+            }
+            if (bucket.typeCounts[dType] !== undefined) {
+                bucket.typeCounts[dType] += 1;
+            } else {
+                bucket.typeCounts['法人その他の団体'] += 1;
+            }
+            const occKey = d.o || (dType === '個人' ? 'その他・不明' : dType);
+            bucket.occMap[occKey] = (bucket.occMap[occKey] || 0) + 1;
+            const prefKey = d.p || '不明';
+            bucket.prefMap[prefKey] = (bucket.prefMap[prefKey] || 0) + 1;
+        });
+    });
+
+    const rows = Object.values(partyBuckets)
+        .filter(b => b.uniqueCount > 0)
+        .map(b => {
+            const u = b.uniqueCount;
+            const avgAmount = Math.round(b.totalAmount / u);
+            const pct = cnt => Math.round((cnt / u) * 1000) / 10;
+            const toTop3 = rawMap => Object.entries(rawMap)
+                .map(([name, count]) => ({ name, count, ratio: pct(count) }))
+                .sort((x, y) => (y.count - x.count) || x.name.localeCompare(y.name, 'ja'))
+                .slice(0, 3);
+            return {
+                party: b.party,
+                uniqueCount: u,
+                totalAmount: b.totalAmount,
+                avgAmount,
+                memberCount: b.memberIdSet.size,
+                typeCounts: b.typeCounts,
+                typeRatios: {
+                    '個人': pct(b.typeCounts['個人']),
+                    '法人その他の団体': pct(b.typeCounts['法人その他の団体']),
+                    '政治団体': pct(b.typeCounts['政治団体'])
+                },
+                indivRatio: pct(b.typeCounts['個人']),
+                topOccupations: toTop3(b.occMap),
+                topPrefectures: toTop3(b.prefMap)
+            };
+        });
+
+    rows.sort((a, b) => {
+        if (sortBy === 'unique_desc') {
+            return (b.uniqueCount - a.uniqueCount) || (b.totalAmount - a.totalAmount);
+        }
+        if (sortBy === 'avg_desc') {
+            return (b.avgAmount - a.avgAmount) || (b.totalAmount - a.totalAmount);
+        }
+        if (sortBy === 'indiv_ratio_desc') {
+            return (b.indivRatio - a.indivRatio) || (b.totalAmount - a.totalAmount);
+        }
+        return (b.totalAmount - a.totalAmount) || (b.uniqueCount - a.uniqueCount) || a.party.localeCompare(b.party, 'ja');
+    });
+
+    return rows;
+}
+
+/**
+ * 政党（会派）別 横並び傾向比較カードグリッドを描画
+ */
+function renderDonorPartyComparison() {
+    if (typeof document === 'undefined') return;
+    const gridEl = document.getElementById('donor-party-compare-grid');
+    if (!gridEl) return;
+
+    const summaryEl = document.getElementById('donor-party-compare-summary');
+    const donorTypeEl = document.getElementById('donor-type-filter');
+    const sortEl = document.getElementById('donor-party-compare-sort');
+    const scopeTypeEl = document.getElementById('donor-scope-type');
+    const scopeValEl = document.getElementById('donor-scope-value');
+
+    const donorType = donorTypeEl ? (donorTypeEl.value || 'all') : 'all';
+    const sortBy = sortEl ? (sortEl.value || 'total_desc') : 'total_desc';
+    const activeParty = (scopeTypeEl && scopeTypeEl.value === 'party' && scopeValEl) ? scopeValEl.value : '';
+
+    const items = computeDonorPartyComparison(seijishikinDonors, donorType, sortBy);
+    gridEl.innerHTML = '';
+
+    if (items.length === 0) {
+        gridEl.innerHTML = `<div class="modal-finance-empty">${escapeHtml('比較対象の政党データがありません。')}</div>`;
+        if (summaryEl) summaryEl.textContent = '';
+        return;
+    }
+
+    const fragment = document.createDocumentFragment();
+    items.forEach(item => {
+        const card = document.createElement('div');
+        card.className = item.party === activeParty ? 'donor-party-card is-selected' : 'donor-party-card';
+
+        const rInd = item.typeRatios['個人'].toFixed(1);
+        const rCorp = item.typeRatios['法人その他の団体'].toFixed(1);
+        const rOrg = item.typeRatios['政治団体'].toFixed(1);
+
+        const maxOcc = item.topOccupations.length > 0 ? Math.max(...item.topOccupations.map(o => o.count), 1) : 1;
+        const occRowsHtml = item.topOccupations.map(o => {
+            const wPct = Math.max(4, (o.count / maxOcc) * 100).toFixed(1);
+            return `
+                <div class="donor-mini-bar-row">
+                    <span class="donor-mini-bar-label" title="${escapeHtml(o.name)}">${escapeHtml(o.name)}</span>
+                    <div class="donor-mini-bar-track"><div class="donor-mini-bar-fill" style="width: ${escapeHtml(wPct)}%"></div></div>
+                    <span class="donor-mini-bar-pct">${escapeHtml(o.ratio.toFixed(1))}%</span>
+                </div>
+            `;
+        }).join('');
+
+        const prefTagsHtml = item.topPrefectures.map(p =>
+            `<span class="donor-mini-pref-tag">${escapeHtml(p.name)} ${escapeHtml(p.ratio.toFixed(1))}%</span>`
+        ).join('');
+
+        card.innerHTML = `
+            <div class="donor-party-card-head">
+                <button type="button" class="donor-party-card-btn" data-party="${escapeHtml(item.party)}">${escapeHtml(item.party)}</button>
+                <span class="donor-party-member-badge">${escapeHtml(String(item.memberCount))}名</span>
+            </div>
+            <div class="donor-party-metrics">
+                <div>
+                    <div class="donor-party-metric-label">寄附者数</div>
+                    <div class="donor-party-metric-val">${escapeHtml(item.uniqueCount.toLocaleString('ja-JP'))}者</div>
+                </div>
+                <div>
+                    <div class="donor-party-metric-label">寄附総額</div>
+                    <div class="donor-party-metric-val">${escapeHtml(formatYen(item.totalAmount))}</div>
+                </div>
+                <div>
+                    <div class="donor-party-metric-label">平均額</div>
+                    <div class="donor-party-metric-val">${escapeHtml(formatYen(item.avgAmount))}</div>
+                </div>
+            </div>
+            <div class="donor-party-mini-section">
+                <div class="donor-party-mini-title">寄附者区分構成</div>
+                <div class="donor-type-stack-track" aria-label="${escapeHtml(`${item.party} 寄附者区分構成`)}">
+                    <div class="donor-type-seg is-individual" style="width: ${escapeHtml(rInd)}%" title="${escapeHtml(`個人 ${rInd}%`)}"></div>
+                    <div class="donor-type-seg is-corp" style="width: ${escapeHtml(rCorp)}%" title="${escapeHtml(`法人その他の団体 ${rCorp}%`)}"></div>
+                    <div class="donor-type-seg is-party-org" style="width: ${escapeHtml(rOrg)}%" title="${escapeHtml(`政治団体 ${rOrg}%`)}"></div>
+                </div>
+                <div class="donor-type-stack-labels">
+                    <span>個人 ${escapeHtml(rInd)}%</span>
+                    <span>法人 ${escapeHtml(rCorp)}%</span>
+                    <span>政治団体 ${escapeHtml(rOrg)}%</span>
+                </div>
+            </div>
+            <div class="donor-party-mini-section">
+                <div class="donor-party-mini-title">主な職業（上位3）</div>
+                <div class="donor-mini-bars">${occRowsHtml}</div>
+            </div>
+            <div class="donor-party-mini-section">
+                <div class="donor-party-mini-title">主な都道府県（上位3）</div>
+                <div class="donor-mini-pref-tags">${prefTagsHtml}</div>
+            </div>
+        `;
+
+        fragment.appendChild(card);
+    });
+
+    if (fragment !== gridEl) gridEl.appendChild(fragment);
+    if (!gridEl._partyCompareClickBound && typeof gridEl.addEventListener === 'function') {
+        gridEl._partyCompareClickBound = true;
+        gridEl.addEventListener('click', (e) => {
+            const btn = e && e.target && typeof e.target.closest === 'function'
+                ? e.target.closest('.donor-party-card-btn')
+                : null;
+            if (!btn) return;
+            const party = btn.getAttribute('data-party') || '';
+            if (party && scopeTypeEl) {
+                scopeTypeEl.value = 'party';
+                populateDonorScopeValues();
+                if (scopeValEl) scopeValEl.value = party;
+                renderDonorAnalytics();
+            }
+        });
+    }
+    if (summaryEl) {
+        const typeNote = donorType === 'all' ? '全区分' : donorType;
+        summaryEl.textContent = `表示対象: ${items.length} 政党・会派（区分: ${typeNote} / 政党名クリックで上段の詳細グラフを該当政党に切替）`;
+    }
 }
 
 /**

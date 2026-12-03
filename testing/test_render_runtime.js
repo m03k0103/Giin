@@ -483,4 +483,27 @@ if (summaryPanel.hidden !== false || getElement('tab-btn-summary').getAttribute(
 }
 console.log('10. 4-tab switching checks passed!');
 
-console.log('\nALL DROP 22, DROP 25, DROP 27, DROP 28, DROP 30, DROP 32 & TAB UNIT CHECKS PASSED SUCCESSFULLY!');
+// 11. Donor Party Side-by-Side Comparison
+vm.runInContext("handleFiscalYearChange('令和6年')", context);
+const partyComp = vm.runInContext("computeDonorPartyComparison(seijishikinDonors, 'all', 'total_desc')", context);
+if (!Array.isArray(partyComp) || partyComp.length !== 2) {
+    throw new Error(`Expected 2 parties in comparison, got ${partyComp && partyComp.length}`);
+}
+if (partyComp[0].party !== '自民' || partyComp[0].totalAmount !== 600000 || partyComp[0].uniqueCount !== 2) {
+    throw new Error(`Unexpected top party comparison row: ${JSON.stringify(partyComp[0])}`);
+}
+if (partyComp[0].typeRatios['個人'] !== 50 || partyComp[0].typeRatios['法人その他の団体'] !== 50) {
+    throw new Error(`Unexpected party donor type ratios: ${JSON.stringify(partyComp[0].typeRatios)}`);
+}
+const partyCompByRatio = vm.runInContext("computeDonorPartyComparison(seijishikinDonors, 'all', 'indiv_ratio_desc')", context);
+if (partyCompByRatio[0].indivRatio !== 100 || partyCompByRatio[1].party !== '自民' || partyCompByRatio[1].indivRatio !== 50) {
+    throw new Error(`Expected 100%-individual party first then 自民(50%), got ${JSON.stringify(partyCompByRatio)}`);
+}
+const partyGrid = getElement('donor-party-compare-grid');
+const partyGridHtml = partyGrid.children.map(c => c.innerHTML).join('\n');
+if (!partyGridHtml.includes('自民') || !partyGridHtml.includes(partyComp[1].party) || !partyGridHtml.includes('donor-type-stack-track') || !partyGridHtml.includes('医師・医療')) {
+    throw new Error('renderDonorPartyComparison must render party cards with type stacks and top occupations');
+}
+console.log('11. Donor party side-by-side comparison checks passed!');
+
+console.log('\nALL DROP 22, DROP 25, DROP 27, DROP 28, DROP 30, DROP 32, DROP 37 & TAB UNIT CHECKS PASSED SUCCESSFULLY!');

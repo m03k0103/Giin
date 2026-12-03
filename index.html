@@ -376,6 +376,30 @@
                     <div id="donor-prefecture-summary" class="chart-summary"></div>
                 </div>
             </div>
+
+            <div id="donor-party-comparison-wrap" class="donor-party-comparison-wrap">
+                <div class="donor-party-compare-header">
+                    <h3 class="donor-chart-title">政党（会派）別 横並び傾向比較</h3>
+                    <div class="donor-party-compare-controls">
+                        <div class="filter-group">
+                            <label for="donor-party-compare-sort">並び順:</label>
+                            <select id="donor-party-compare-sort">
+                                <option value="total_desc" selected>寄附総額 順</option>
+                                <option value="unique_desc">寄附者数 順</option>
+                                <option value="avg_desc">平均寄附額 順</option>
+                                <option value="indiv_ratio_desc">個人寄附比率 順</option>
+                            </select>
+                        </div>
+                        <div class="donor-type-legend" aria-label="寄附者区分の凡例">
+                            <span class="donor-type-legend-item"><span class="donor-legend-swatch is-individual"></span>個人</span>
+                            <span class="donor-type-legend-item"><span class="donor-legend-swatch is-corp"></span>法人その他の団体</span>
+                            <span class="donor-type-legend-item"><span class="donor-legend-swatch is-party-org"></span>政治団体</span>
+                        </div>
+                    </div>
+                </div>
+                <p id="donor-party-compare-summary" class="chart-summary"></p>
+                <div id="donor-party-compare-grid" class="donor-party-compare-grid"></div>
+            </div>
         </section>
 
         <!-- 寄附者別（個人・団体）寄附先逆引きセクション -->
