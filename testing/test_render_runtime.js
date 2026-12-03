@@ -504,6 +504,31 @@ const partyGridHtml = partyGrid.children.map(c => c.innerHTML).join('\n');
 if (!partyGridHtml.includes('自民') || !partyGridHtml.includes(partyComp[1].party) || !partyGridHtml.includes('donor-type-stack-track') || !partyGridHtml.includes('医師・医療')) {
     throw new Error('renderDonorPartyComparison must render party cards with type stacks and top occupations');
 }
-console.log('11. Donor party side-by-side comparison checks passed!');
 
-console.log('\nALL DROP 22, DROP 25, DROP 27, DROP 28, DROP 30, DROP 32, DROP 37 & TAB UNIT CHECKS PASSED SUCCESSFULLY!');
+const statsWithParty = vm.runInContext("computeDonorAnalytics(seijishikinDonors, 'all', 'all', 'all')", context);
+if (!Array.isArray(statsWithParty.partyOrder) || statsWithParty.partyOrder.length === 0 || !statsWithParty.occupations[0].byParty) {
+    throw new Error('computeDonorAnalytics must return partyOrder and per-item byParty breakdown');
+}
+vm.runInContext("document.getElementById('donor-party-color-mode').value = 'color'; renderDonorAnalytics();", context);
+const occColoredHtml = getElement('donor-occupation-chart').children.map(c => c.innerHTML).join('\n');
+const legendElMock = getElement('donor-party-color-legend');
+if (!occColoredHtml.includes('party-seg') || legendElMock.hidden !== false || !legendElMock.innerHTML.includes('donor-party-legend-dot')) {
+    throw new Error('Party color mode must render stacked party-seg bars and visible party legend');
+}
+const coloredCardClasses = getElement('donor-party-compare-grid').children.map(c => c.className).join(' ');
+if (!coloredCardClasses.includes('is-party-colored')) {
+    throw new Error('Party color mode must add is-party-colored class to party comparison cards');
+}
+const colorChecks = [
+    ['自民', '#3CA324'], ['維新', '#6FBA2C'], ['国民', '#F8BC00'],
+    ['立憲', '#004098'], ['みらい', '#66FFCC'], ['いのち', '#E4027E'], ['中道', '#0073BD']
+];
+colorChecks.forEach(([p, hex]) => {
+    const got = vm.runInContext(`getPartyColor('${p}')`, context);
+    if (got !== hex) {
+        throw new Error(`Expected getPartyColor('${p}') === '${hex}', got '${got}'`);
+    }
+});
+console.log('11. Donor party side-by-side comparison & party color mode checks passed!');
+
+console.log('\nALL DROP 22, DROP 25, DROP 27, DROP 28, DROP 30, DROP 32, DROP 37, DROP 38 & TAB UNIT CHECKS PASSED SUCCESSFULLY!');

@@ -334,6 +334,8 @@ document.addEventListener('DOMContentLoaded', () => {
     if (donorTypeFilterEl) donorTypeFilterEl.addEventListener('change', renderDonorAnalytics);
     const donorPartyCompareSortEl = document.getElementById('donor-party-compare-sort');
     if (donorPartyCompareSortEl) donorPartyCompareSortEl.addEventListener('change', renderDonorPartyComparison);
+    const donorPartyColorModeEl = document.getElementById('donor-party-color-mode');
+    if (donorPartyColorModeEl) donorPartyColorModeEl.addEventListener('change', renderDonorAnalytics);
 
     const donorSearchEl = document.getElementById('donor-search-input');
     if (donorSearchEl) {
@@ -1521,8 +1523,50 @@ function buildMemberLookupMap(membersList = null) {
     return map;
 }
 
+const PARTY_COLOR_MAP = {
+    '自民': '#3CA324',
+    '自由民主党': '#3CA324',
+    '維新': '#6FBA2C',
+    '日本維新の会': '#6FBA2C',
+    '国民': '#F8BC00',
+    '国民民主党': '#F8BC00',
+    '公明': '#F55881',
+    '公明党': '#F55881',
+    '立憲': '#004098',
+    '立憲民主党': '#004098',
+    '参政': '#D85D0F',
+    '参政党': '#D85D0F',
+    '民主改革の会': '#1FACE0',
+    'みらい': '#66FFCC',
+    'チームみらい': '#66FFCC',
+    '共産': '#DB001C',
+    '日本共産党': '#DB001C',
+    'いのち': '#E4027E',
+    'いのちの党': '#E4027E',
+    'れいわ': '#E4027E',
+    'れいわ新選組': '#E4027E',
+    '社民': '#01A8EC',
+    '社会民主党': '#01A8EC',
+    '保守': '#0A82DC',
+    '日本保守党': '#0A82DC',
+    '中道': '#0073BD',
+    '中道改革連合': '#0073BD',
+    '無所属': '#64748B'
+};
+const PARTY_COLOR_FALLBACK = ['#6366f1', '#14b8a6', '#f97316', '#84cc16', '#a855f7'];
+
+function getPartyColor(party) {
+    const key = String(party || '').trim();
+    if (PARTY_COLOR_MAP[key]) return PARTY_COLOR_MAP[key];
+    let hash = 0;
+    for (let i = 0; i < key.length; i += 1) {
+        hash = ((hash * 31) + key.charCodeAt(i)) >>> 0;
+    }
+    return PARTY_COLOR_FALLBACK[hash % PARTY_COLOR_FALLBACK.length];
+}
+
 /**
- * 政治家全体 / 政党ごと / 政治家ごと × 寄附者区分別の集計（ユニーク人数・平均・職業割合・都道府県割合）
+ * 政治家全体 / 政党ごと / 政治家ごと × 寄附者区分別の集計（ユニーク人数・平均・職業割合・都道府県割合・政党別内訳）
  */
 function computeDonorAnalytics(donors, scopeType = 'all', scopeValue = 'all', donorType = 'all', membersList = null) {
     const memberMap = buildMemberLookupMap(membersList);
@@ -1533,6 +1577,7 @@ function computeDonorAnalytics(donors, scopeType = 'all', scopeValue = 'all', do
     const memberIdSet = new Set();
     const occMap = {};
     const prefMap = {};
+    const overallPartyCounts = {};
 
     list.forEach(d => {
         if (!d) return;
@@ -1542,6 +1587,7 @@ function computeDonorAnalytics(donors, scopeType = 'all', scopeValue = 'all', do
         }
         const gifts = Array.isArray(d.gifts) ? d.gifts : [];
         let matchedAmt = 0;
+        const donorPartyAmt = {};
         gifts.forEach(g => {
             if (!g) return;
             const mid = String(g.mid || '');
@@ -1553,26 +1599,39 @@ function computeDonorAnalytics(donors, scopeType = 'all', scopeValue = 'all', do
             if (amt > 0) {
                 matchedAmt += amt;
                 if (mid) memberIdSet.add(mid);
+                const pKey = partyName || '不明';
+                donorPartyAmt[pKey] = (donorPartyAmt[pKey] || 0) + amt;
             }
         });
 
         if (matchedAmt <= 0) return;
 
+        const primaryPartyEntry = Object.entries(donorPartyAmt).sort(
+            (a, b) => (b[1] - a[1]) || a[0].localeCompare(b[0], 'ja')
+        )[0];
+        const primaryParty = primaryPartyEntry ? primaryPartyEntry[0] : '不明';
+
         uniqueCount += 1;
         totalAmount += matchedAmt;
+        overallPartyCounts[primaryParty] = (overallPartyCounts[primaryParty] || 0) + 1;
 
         const occKey = d.o || (dType === '個人' ? 'その他・不明' : dType);
-        if (!occMap[occKey]) occMap[occKey] = { name: occKey, count: 0, amount: 0 };
+        if (!occMap[occKey]) occMap[occKey] = { name: occKey, count: 0, amount: 0, byParty: {} };
         occMap[occKey].count += 1;
         occMap[occKey].amount += matchedAmt;
+        occMap[occKey].byParty[primaryParty] = (occMap[occKey].byParty[primaryParty] || 0) + 1;
 
         const prefKey = d.p || '不明';
-        if (!prefMap[prefKey]) prefMap[prefKey] = { name: prefKey, count: 0, amount: 0 };
+        if (!prefMap[prefKey]) prefMap[prefKey] = { name: prefKey, count: 0, amount: 0, byParty: {} };
         prefMap[prefKey].count += 1;
         prefMap[prefKey].amount += matchedAmt;
+        prefMap[prefKey].byParty[primaryParty] = (prefMap[prefKey].byParty[primaryParty] || 0) + 1;
     });
 
     const avgAmount = uniqueCount > 0 ? Math.round(totalAmount / uniqueCount) : null;
+    const partyOrder = Object.entries(overallPartyCounts)
+        .sort((a, b) => (b[1] - a[1]) || a[0].localeCompare(b[0], 'ja'))
+        .map(([p]) => p);
 
     const toSortedRatioList = (rawMap, usePrefOrder = false) => {
         return Object.values(rawMap)
@@ -1597,6 +1656,7 @@ function computeDonorAnalytics(donors, scopeType = 'all', scopeValue = 'all', do
         totalAmount,
         avgAmount,
         memberCount: memberIdSet.size,
+        partyOrder,
         occupations: toSortedRatioList(occMap, false),
         prefectures: toSortedRatioList(prefMap, true)
     };
@@ -1605,7 +1665,7 @@ function computeDonorAnalytics(donors, scopeType = 'all', scopeValue = 'all', do
 /**
  * 寄附者分析用の横棒グラフ描画（全項目 escapeHtml + DocumentFragment 一括挿入）
  */
-function renderDonorRatioChart(containerId, summaryId, items, uniqueCount, emptyMessage, maxRows = 15) {
+function renderDonorRatioChart(containerId, summaryId, items, uniqueCount, emptyMessage, maxRows = 15, partyColorMode = 'mono', partyOrder = []) {
     if (typeof document === 'undefined') return;
     const container = document.getElementById(containerId);
     const summaryEl = document.getElementById(summaryId);
@@ -1626,13 +1686,37 @@ function renderDonorRatioChart(containerId, summaryId, items, uniqueCount, empty
         const row = document.createElement('div');
         row.className = 'bar-row';
         const pct = item.ratio.toFixed(1);
-        const widthPct = Math.max(2, (item.count / maxCount) * 100).toFixed(1);
         const safeName = escapeHtml(item.name);
+
+        let trackHtml = '';
+        if (partyColorMode === 'color' && item.byParty) {
+            const parties = Array.isArray(partyOrder) && partyOrder.length > 0
+                ? partyOrder
+                : Object.keys(item.byParty);
+            const activeParties = parties.filter(p => (item.byParty[p] || 0) > 0);
+            Object.keys(item.byParty).forEach(p => {
+                if ((item.byParty[p] || 0) > 0 && !activeParties.includes(p)) {
+                    activeParties.push(p);
+                }
+            });
+            const tipParts = activeParties.map(p => `${p} ${item.byParty[p]}者`);
+            const segHtml = activeParties.map(p => {
+                const cnt = item.byParty[p] || 0;
+                const segW = Math.max(0.4, (cnt / maxCount) * 100).toFixed(2);
+                const pColor = escapeHtml(getPartyColor(p));
+                const segTip = escapeHtml(`${p}: ${cnt}者`);
+                return `<span class="bar-fill party-seg" style="width: ${escapeHtml(segW)}%; background-color: ${pColor};" title="${segTip}"></span>`;
+            }).join('');
+            const rowTip = escapeHtml(`${item.name}: ${item.count}者 (${tipParts.join(', ')})`);
+            trackHtml = `<div class="bar-track stacked" title="${rowTip}">${segHtml}</div>`;
+        } else {
+            const widthPct = Math.max(2, (item.count / maxCount) * 100).toFixed(1);
+            trackHtml = `<div class="bar-track"><div class="bar-fill overall-bar" style="width: ${escapeHtml(widthPct)}%"></div></div>`;
+        }
+
         row.innerHTML = `
             <span class="bar-label" title="${safeName}">${safeName}</span>
-            <div class="bar-track">
-                <div class="bar-fill overall-bar" style="width: ${escapeHtml(widthPct)}%"></div>
-            </div>
+            ${trackHtml}
             <span class="bar-value">
                 <span class="bar-count">${escapeHtml(String(item.count))}者</span>
                 <span class="bar-percentage">(${escapeHtml(pct)}%)</span>
@@ -1731,6 +1815,8 @@ function renderDonorAnalytics() {
     const scopeType = (scopeTypeEl.value === 'party' || scopeTypeEl.value === 'member') ? scopeTypeEl.value : 'all';
     const scopeValue = scopeValEl.value || 'all';
     const donorType = donorTypeEl.value || 'all';
+    const partyColorEl = document.getElementById('donor-party-color-mode');
+    const partyColorMode = (partyColorEl && partyColorEl.value === 'color') ? 'color' : 'mono';
 
     const stats = computeDonorAnalytics(seijishikinDonors, scopeType, scopeValue, donorType);
 
@@ -1744,13 +1830,31 @@ function renderDonorAnalytics() {
     if (kpiAvg) kpiAvg.textContent = stats.avgAmount !== null ? formatYen(stats.avgAmount) : '-';
     if (kpiMembers) kpiMembers.textContent = `${stats.memberCount.toLocaleString('ja-JP')}名`;
 
+    const legendEl = document.getElementById('donor-party-color-legend');
+    if (legendEl) {
+        if (partyColorMode === 'color' && stats.partyOrder.length > 0) {
+            legendEl.hidden = false;
+            if (typeof legendEl.removeAttribute === 'function') legendEl.removeAttribute('hidden');
+            legendEl.innerHTML = stats.partyOrder.map(p => {
+                const c = escapeHtml(getPartyColor(p));
+                return `<span class="donor-party-legend-item"><span class="donor-party-legend-dot" style="background-color: ${c};"></span>${escapeHtml(p)}</span>`;
+            }).join('');
+        } else {
+            legendEl.hidden = true;
+            if (typeof legendEl.setAttribute === 'function') legendEl.setAttribute('hidden', '');
+            legendEl.innerHTML = '';
+        }
+    }
+
     renderDonorRatioChart(
         'donor-occupation-chart',
         'donor-occupation-summary',
         stats.occupations,
         stats.uniqueCount,
         '該当条件の寄附データがありません。',
-        12
+        12,
+        partyColorMode,
+        stats.partyOrder
     );
     renderDonorRatioChart(
         'donor-prefecture-chart',
@@ -1758,7 +1862,9 @@ function renderDonorAnalytics() {
         stats.prefectures,
         stats.uniqueCount,
         '該当条件の都道府県データがありません。',
-        20
+        20,
+        partyColorMode,
+        stats.partyOrder
     );
 
     renderDonorPartyComparison();
@@ -1885,6 +1991,8 @@ function renderDonorPartyComparison() {
     const donorType = donorTypeEl ? (donorTypeEl.value || 'all') : 'all';
     const sortBy = sortEl ? (sortEl.value || 'total_desc') : 'total_desc';
     const activeParty = (scopeTypeEl && scopeTypeEl.value === 'party' && scopeValEl) ? scopeValEl.value : '';
+    const partyColorEl = document.getElementById('donor-party-color-mode');
+    const isPartyColored = Boolean(partyColorEl && partyColorEl.value === 'color');
 
     const items = computeDonorPartyComparison(seijishikinDonors, donorType, sortBy);
     gridEl.innerHTML = '';
@@ -1898,7 +2006,19 @@ function renderDonorPartyComparison() {
     const fragment = document.createDocumentFragment();
     items.forEach(item => {
         const card = document.createElement('div');
-        card.className = item.party === activeParty ? 'donor-party-card is-selected' : 'donor-party-card';
+        const cls = ['donor-party-card'];
+        if (item.party === activeParty) cls.push('is-selected');
+        const partyColor = getPartyColor(item.party);
+        if (isPartyColored) {
+            cls.push('is-party-colored');
+            if (card.style && typeof card.style.setProperty === 'function') {
+                card.style.setProperty('--party-accent', partyColor);
+            }
+        }
+        card.className = cls.join(' ');
+        const partyDotHtml = isPartyColored
+            ? `<span class="donor-party-color-dot" style="background-color: ${escapeHtml(partyColor)};"></span>`
+            : '';
 
         const rInd = item.typeRatios['個人'].toFixed(1);
         const rCorp = item.typeRatios['法人その他の団体'].toFixed(1);
@@ -1922,7 +2042,7 @@ function renderDonorPartyComparison() {
 
         card.innerHTML = `
             <div class="donor-party-card-head">
-                <button type="button" class="donor-party-card-btn" data-party="${escapeHtml(item.party)}">${escapeHtml(item.party)}</button>
+                <button type="button" class="donor-party-card-btn" data-party="${escapeHtml(item.party)}">${partyDotHtml}${escapeHtml(item.party)}</button>
                 <span class="donor-party-member-badge">${escapeHtml(String(item.memberCount))}名</span>
             </div>
             <div class="donor-party-metrics">

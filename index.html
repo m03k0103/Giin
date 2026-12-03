@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>日本の国会議員 属性データ可視化ダッシュボード</title>
-    <link rel="stylesheet" href="style.css?v=20261203-1">
+    <link rel="stylesheet" href="style.css?v=20261203-3">
 </head>
 <body>
     <header>
@@ -341,6 +341,14 @@
                         <option value="政治団体">政治団体</option>
                     </select>
                 </div>
+
+                <div class="filter-group">
+                    <label for="donor-party-color-mode">政党色分け:</label>
+                    <select id="donor-party-color-mode">
+                        <option value="mono" selected>なし（単色）</option>
+                        <option value="color">あり（政党別色分け）</option>
+                    </select>
+                </div>
             </div>
 
             <p id="donor-analytics-note" class="source-note">※ 総務大臣届出「令和6年分 政治資金収支報告書（その7 寄附の内訳）」より集計（同一氏名・詳細住所の重複は名寄せしてユニーク人数を算出）。個人情報保護のため、詳細住所は非公開用DBのみに保持し、公開データ・Web上では都道府県と職業のみを表示しています。</p>
@@ -363,6 +371,8 @@
                     <div class="donor-kpi-value" id="donor-kpi-members">-</div>
                 </div>
             </div>
+
+            <div id="donor-party-color-legend" class="donor-party-color-legend" aria-label="政党別色分けの凡例" hidden></div>
 
             <div class="donor-charts-grid">
                 <div class="chart-card donor-chart-card">
@@ -492,7 +502,7 @@
 
     <script src="data.js"></script>
     <script src="seijishikin_summary.js"></script>
-    <script src="seijishikin_donors.js?v=20261203-1"></script>
-    <script src="app.js?v=20261203-1"></script>
+    <script src="seijishikin_donors.js?v=20261203-3"></script>
+    <script src="app.js?v=20261203-3"></script>
 </body>
 </html>
