@@ -1,6 +1,6 @@
 # 国会議員 属性データ可視化ダッシュボード 改善・機能拡充マスタードキュメント (Drops.md)
 
-> 最終更新: 2026-12-02  
+> 最終更新: 2026-12-03  
 > 運用規約は [`GLOBAL_RULES.md`](file:///C:/Users/m03k0/.gemini/antigravity/rules/GLOBAL_RULES.md) 第3章7項、および [`AGENTS.md`](file:///d:/dev/Giin/AGENTS.md) に準拠します。  
 > 未着手の将来構想テーマは **「Track（トラック）」** として管理し、着手・完了した個別施策単位にはその時点の最新連番を付与して **「Drop（ドロップ）」** としてアーカイブ化します。  
 > 本ドキュメントは、国会議員 属性データ可視化ダッシュボードの継続的改善ロードマップおよび実施記録を一元管理するマスタードキュメントです。
@@ -25,6 +25,7 @@
 | **Track [Donor-Analytics-And-Privacy-DB]** | **二層SQLite DB（非公開/公開分離）・寄附者統計分析・個人/団体別 寄附先逆引き UI** | **詳細住所非公開分離 & 全体/政党別/政治家別 寄附者分析 & 逆引き参照**<br>- `data/private/political_funds_private.db`（`.gitignore`除外・詳細住所保持）と `data/political_funds_public.db`（詳細住所カラム物理除外）＋ `seijishikin_donors.js` の二層運用確立<br>- `extract_seijishikin_donors.py` による総務省R6 441団体「(その7)寄附の内訳」抽出＆名寄せ<br>- 政治家全体/政党ごと/政治家ごとのユニーク人数・平均寄附額・職業割合・都道府県割合分析＆個人/団体別逆引き検索＆モーダル内訳表示 | 個人情報保護と政治資金の透明性の両立、寄附構造（職業・地域・大口/分散支援）の多角的可視化 | **【完了】 (Drop 30)** |
 | **Track [Search-Filter-UX]** | **フリーワード検索（漢字・ふりがな）& 出身地フィルタ拡張** | **氏名/ふりがなインクリメンタル検索 & 出身地フィルタ（グラフ連動）**<br>- 氏名・ふりがなによるリアルタイムインクリメンタル検索ボックスの実装<br>- 出身地ドロップダウンフィルタの追加および棒グラフ行クリック時の連動絞り込み | 特定議員の即時検索、出身地軸での議員探索UXの大幅向上 | 構想 |
 | **Track [Analytics-Expansion]** | **属性分析チャートの拡充（学歴・当選回数・年代別）** | **出身校上位ランキング・当選回数分布・年代別ヒストグラム**<br>- 年代別（20代〜80代）の棒グラフ可視化 & 性別色分け切替機能<br>- 出身校別（トップ20等）の棒グラフ可視化<br>- 当選回数別の構成比チャート（新人・中堅・ベテラン比率） | 多角的な議会デモグラフィックス分析ダッシュボードへの進化 | **一部完了(Drop 14)**<br>(年代別グラフ配備済) |
+| **Track [Political-Funds-OCR-Quality]** | **政治資金収支報告書 OCR精度向上・公的API照合・罫線セル分割基盤** | **ABRジオコーダー住所正規化・法人番号API照合・OpenCV罫線セル分割＆列別プロンプト（Feasibility調査）**<br>- デジタル庁「ABRジオコーダー」（`https://github.com/digital-go-jp/abr-geocoder`）によるOCR住所の自治体名・町字の誤読/表記ゆれ検証・正規化<br>- 国税庁「法人番号システム Web-API」による法人寄附者の商号・所在地照合および読み取り誤り補正<br>- OpenCVモルフォロジー変換（水平・垂直罫線抽出・`findContours` セル切り出し）によるデータの切れ目物理固定のFeasibility調査<br>- 切り出しセル単位の列別プロンプト（「氏名/法人名のみ」「職業のみ」）適用・異常値検出のFeasibility調査 | OCR誤読・隣接列文字混入の構造的抑止、公的マスタ照合による住所・法人名の高精度正規化 | 構想 |
 
 ---
 
@@ -227,10 +228,24 @@ ZAP DAST スキャンにより検出される主要なセキュリティアラ�
 
 ---
 
-## 3. 実装済 Drop一覧（Drop 1 〜 Drop 35）
+### 【Track: Political-Funds-OCR-Quality】政治資金収支報告書 OCR精度向上・公的API照合・罫線セル分割基盤
+
+政治資金収支報告書の「寄附の内訳」等において、個人は「氏名・住所・職業」、法人は「名称・主たる事務所の所在地・代表者の氏名」が表形式で記載される特性を踏まえ、公的マスタ照合（ABRジオコーダー・国税庁 法人番号システム Web-API）および OpenCV 罫線抽出による物理セル分割・列別プロンプトの適用可能性（Feasibility）を検証・実装し、OCR 読み取り誤りや隣接列への文字混入を構造的に抑止する。
+
+| CR ID | 分類 | 内容 | 対象ファイル | 状態 |
+|:---:|:---:|:---|:---|:---:|
+| **CR-OQ-01** | 住所正規化（ABRジオコーダー） | **デジタル庁「ABRジオコーダー」によるOCR住所の検証・正規化**<br>デジタル庁の住所正規化ツール「ABRジオコーダー」（`https://github.com/digital-go-jp/abr-geocoder`）を利用し、OCR結果に含まれる自治体名・町字の誤読や表記ゆれを検証・正規化する | `political_funds_db.py`<br>`extract_seijishikin_donors.py` | 構想 |
+| **CR-OQ-02** | 法人照合・補正（法人番号API） | **国税庁「法人番号システム Web-API」による商号・所在地照合と読み取り誤り補正**<br>寄附者等が法人（`法人その他の団体` 等）の場合、国税庁「法人番号システム Web-API」を通じて商号および所在地を照合し、OCRによる法人名・所在地の読み取り誤りを補正する | `donor_name_normalizer.py`<br>`political_funds_db.py` | 構想 |
+| **CR-OQ-03** | 罫線認識・セル分割【Feasibility調査】 | **OpenCV モルフォロジー変換による罫線抽出とセル切り出しの Feasibility 調査**<br>スキャンPDF（画像）に対し、以下の手順でデータの切れ目を物理的に固定できるか技術検証（Feasibility調査）を行う：<br>1. 画像をグレースケール化および二値化する<br>2. 横長の構造要素（カーネル）で収縮（`erode`）・膨張（`dilate`）を適用し水平線を抽出、縦長の構造要素で垂直線を抽出する<br>3. 抽出した罫線の交点や輪郭（`findContours`）から各セルの矩形座標を算出し、セル単位または行単位で画像を切り出して OCR または Vision モデルへ渡す | `extract_seijishikin_donors.py` | 構想（Feasibility調査予定） |
+| **CR-OQ-04** | 列別プロンプト・異常値検出【Feasibility調査】 | **列単位のコンテキスト限定プロンプト適用と異常値検出の Feasibility 調査**<br>罫線で切り出したセルごとに「氏名（または法人名）のみ」「職業のみ」と抽出対象を限定する列別プロンプトを適用して読み取らせることで、隣接列の文字や記号の混入を抑制できるか技術検証（Feasibility調査）を行う | `extract_seijishikin_donors.py` | 構想（Feasibility調査予定） |
+
+---
+
+## 3. 実装済 Drop一覧（Drop 1 〜 Drop 36）
 
 | Drop ID | 完了日 | 施策名 | 主な変更対象 | 到達成果・定量数値 | ステータス |
 |:---:|:---:|:---|:---|:---|:---:|
+| **Drop 36** | **2026-12-03** | **Track [Donor-Analytics-And-Privacy-DB]: `(その7)` OCR列境界キャリブレーション是正・法人類似度クラスタリング統合 & `office_address`/全CSV再出力** | `extract_seijishikin_donors.py`<br>`donor_name_normalizer.py`<br>`political_funds_db.py`<br>`parsers.py`<br>`testing/test_donor_name_normalizer.py`<br>`testing/test_extract_donors.py`<br>`testing/test_political_funds_db.py`<br>`data/political_funds_public.db`<br>`seijishikin_donors.js`<br>`data/csv/` | 1. **WinRT OCR 1文字トークン列校正 & 差替判定ガード**: `_calibrate_son7_columns()` にて1文字分割見出し（`'住'`+`'所'`, `'職'`+`'業'`, `'備'`+`'考'`, `y<=0.218` の `'都'`+`'道'/'府'/'県'`）を検出するよう修正し、都道府県欠落と職業先頭文字の住所混入を解消。`deduplicate_amended_son7_pages()` へ名称文字集合一致率（`>=40%`）ガードを追加し、毎月定額引落寄附の誤削除（+2,708件）を復元（全534件再パースで `income_details = 24,431` 件）。`CITY_TO_PREF`（多摩・神奈川主要市）も拡充。<br>2. **法人・政治団体の複合類似度クラスタリング & `office_address` 出力**: `cluster_and_merge_donors_by_similarity()`（Union-Find 異県ブリッジ防止＆汎用欠損名ガード付）で `409` クラスタ統合・重複 `1,142` 件削減（異県マージ 0件）。公開DB/CSVへ法人・政治団体のみの `office_address`（個人は空文字非公開維持）を追加し、`data/csv/` 全15ファイル・`data/private/csv/` 全15ファイルを更新。単体テスト56件・Gate 1〜4 全合格。 | **【完了】** |
 | **Drop 35** | **2026-12-02** | **Track [Donor-Analytics-And-Privacy-DB]: 収支報告書 表紙「(その1)」OCR による政治団体マスタ 7 区分判定・登録** | `classify_org_categories.py`<br>`political_funds_db.py`<br>`testing/test_classify_org_categories.py`<br>`data/political_funds_public.db`<br>`Drops.md` | 1. **表紙 `(その1)` 7区分判定パイプライン (`classify_org_categories.py`)**: 収支報告書表紙を `1800px` で WinRT 描画・OCR し、チェックボックス記号（`■`/`☑`/`回`/`ロ` 欠落検出）＋ Pillow チェックボックス内黒画素密度（相対比較）＋ X 空白/チェック記号による 2 段サブカラム分離を組み合わせ、指定 7 区分（`政党` / `政党の支部` / `政治資金団体` / `政治資金規正法第18条の2第1項の規定による政治団体` / `資金管理団体` / `国会議員関係政治団体` / `その他の政治団体`）を判定する仕組みを構築。<br>2. **マスタ一括登録 (`update_organization_categories`) & 実績**: 総務省 R7 全 **2,791 団体** を判定・登録（`政党: 21`, `政党の支部: 124`, `政治資金団体: 41`, `政治資金規正法第18条の2第1項の規定による政治団体: 375`, `資金管理団体: 492`, `国会議員関係政治団体: 144`, `その他の政治団体: 1,594`）し、公開 DB へ反映。全単体テスト 44 件・`Gate 1〜4` 全合格。 | **【完了】** |
 | **Drop 34** | **2026-12-02** | **Track [Donor-Analytics-And-Privacy-DB]: 寄附・交付金 収支突合DB基盤整備（`(その13)` vs `(その15)` 突合 & `v_org_fund_flows` 統合ビュー）** | `political_funds_db.py`<br>`extract_expense_grants.py`<br>`testing/test_expense_grants.py`<br>`testing/test_political_funds_db.py`<br>`data/political_funds_public.db`<br>`Drops.md` | 1. **DB スキーマ・マイグレーション＆統合ビュー整備**: `political_funds_db.py` の `reports` へ `grant_expense_total` / `grant_expense_itemized_total` / `grant_expense_other_total` / `grant_reconcile_status`、`expense_details` へ `recipient_type` / `recipient_org_id` / `is_other_aggregate` を非破壊追加（`_ensure_schema_migrations`）。突合ビュー `v_grant_reconciliation`（`grant_diff` 算出）および将来の資金フロー可視化向け `v_org_fund_flows`（収入・支出統合ビュー）を新設し、公開 DB エクスポート時も `payee_address` を物理除外。<br>2. **`(その13)` / `(その15)` 抽出・突合パイプライン (`extract_expense_grants.py`)**: 組織活動費・調査研究費等の他区分 `(その15)` を厳密除外しつつ、寄附・交付金明細および「その他の寄附・交付金（明細記載基準未満）」集約行を抽出・突合する再開可能パイプラインを実装。実 PDF スモークテスト（`日本看護連盟`）で **`556,769,720円` 完全突合（`grant_diff = 0`, `exact`）** を達成し、総務省 R7 先行 200 団体バッチから `2,769` 件の寄附・交付金明細を抽出（公開 DB `7.79 MB`）。単体テスト 37 件および `Gate 1〜4` 全合格。 | **【完了】** |
 | **Drop 33** | **2026-12-02** | **Track [UI-UX]: サマリー・個別リスト・寄附者分析・寄附先参照の4タブ統合（ヘッダー直下配置）** | `index.html`<br>`app.js`<br>`style.css`<br>`testing/test_render_runtime.js`<br>`Drops.md` | ヘッダー（「国会議員 属性データ可視化ダッシュボード」）直下へ `#data-tabs-bar`（`role="tablist"` / WAI-ARIA `aria-selected` / `ArrowLeft`/`ArrowRight` キー対応）を配置し、「サマリー・統計（`#summary-tab-panel`：年齢サマリー・会派別・出身地別・年代別）」「議員 個別リスト（`#members-section`）」「政治資金 寄附者分析（`#donor-analytics-section`）」「寄附者（個人・団体）別 寄附先参照（`#donor-lookup-section`）」を4タブで切替表示する UI を実装し、縦スクロール長を大幅圧縮。標準 Slate & Blue トークン（Light / Dark 両対応）および `Gate 1〜4` 完全合格。 | **【完了】** |
