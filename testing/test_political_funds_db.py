@@ -484,10 +484,9 @@ class TestPoliticalFundsDb(unittest.TestCase):
                 )
 
                 res = pfdb.sync_organization_party_links(conn)
-                self.assertEqual(res['politician_link'], 1)
                 self.assertEqual(res['org_category'], 1)
                 self.assertEqual(res['org_name_match'], 1)
-                self.assertEqual(res['total_links'], 3)
+                self.assertEqual(res['total_links'], 2)
 
                 links = {
                     r['org_name']: (r['party_name'], r['link_source'])
@@ -500,18 +499,20 @@ class TestPoliticalFundsDb(unittest.TestCase):
                 }
                 self.assertEqual(links['自由民主党東京都第1支部'], ('自民', 'org_category'))
                 self.assertEqual(links['国民政治協会'], ('自民', 'org_name_match'))
-                self.assertEqual(links['山田花子後援会'], ('立憲', 'politician_link'))
 
-                # v_organization_party_politician_links は未紐づけ団体も含めて全団体を返すこと
-                v_rows = {
-                    r['org_name']: r
-                    for r in conn.execute('SELECT * FROM v_organization_party_politician_links').fetchall()
-                }
+                # v_organization_party_politician_links は重複なし・3種(org_party/org_politician/unlinked)を正しく返すこと
+                v_rows = conn.execute('SELECT * FROM v_organization_party_politician_links').fetchall()
                 self.assertEqual(len(v_rows), 4)
-                self.assertEqual(v_rows['無所属市民の会']['party_name'], '')
-                self.assertEqual(v_rows['無所属市民の会']['politician_name'], '')
-                self.assertEqual(v_rows['山田花子後援会']['party_name'], '立憲')
-                self.assertEqual(v_rows['山田花子後援会']['politician_name'], '山田花子')
+                by_name = {r['org_name']: r for r in v_rows}
+                self.assertEqual(by_name['自由民主党東京都第1支部']['link_type'], 'org_party')
+                self.assertIsNone(by_name['自由民主党東京都第1支部']['politician_id'])
+                self.assertEqual(by_name['自由民主党東京都第1支部']['party_name'], '自民')
+                self.assertEqual(by_name['山田花子後援会']['link_type'], 'org_politician')
+                self.assertEqual(by_name['山田花子後援会']['party_name'], '立憲')
+                self.assertEqual(by_name['山田花子後援会']['politician_name'], '山田花子')
+                self.assertEqual(by_name['無所属市民の会']['link_type'], 'unlinked')
+                self.assertEqual(by_name['無所属市民の会']['party_name'], '')
+                self.assertEqual(by_name['無所属市民の会']['politician_name'], '')
             finally:
                 conn.close()
 

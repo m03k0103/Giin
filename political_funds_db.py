@@ -334,18 +334,17 @@ CREATE TABLE IF NOT EXISTS parties (
     color_hex TEXT DEFAULT ''
 );
 
--- 5c. 政治団体 × 政党 紐づけ管理テーブル
+-- 5c. 政治団体 × 政党 紐づけ管理テーブル（政治団体:政党 = 1:N、重複なし）
 CREATE TABLE IF NOT EXISTS organization_party_links (
     party_link_id INTEGER PRIMARY KEY AUTOINCREMENT,
     org_id INTEGER NOT NULL,
     party_id INTEGER NOT NULL,
-    fiscal_year TEXT NOT NULL DEFAULT '',
     link_source TEXT NOT NULL DEFAULT 'auto',
     confidence REAL NOT NULL DEFAULT 1.0,
     matched_rule TEXT DEFAULT '',
     is_verified INTEGER NOT NULL DEFAULT 0,
     created_at TEXT DEFAULT CURRENT_TIMESTAMP,
-    UNIQUE (org_id, party_id, fiscal_year),
+    UNIQUE (org_id, party_id),
     FOREIGN KEY (org_id) REFERENCES organizations(org_id) ON DELETE CASCADE,
     FOREIGN KEY (party_id) REFERENCES parties(party_id) ON DELETE CASCADE
 );
@@ -625,9 +624,13 @@ FROM expense_details e
 JOIN reports r ON r.report_id = e.report_id
 JOIN organizations o ON o.org_id = r.org_id;
 
--- 政治団体 × 政党 × 国会議員 紐づけ統合ビュー（政党・議員未紐づけ団体も含む）
+-- 政治団体 × 政党 × 国会議員 紐づけ統合ビュー（重複排除・未紐づけ団体も含む）
+-- 1) 政治団体:政党 (1:N, politician_id=NULL)
+-- 2) 政治団体:国会議員:政党 (1:N:N, 国会議員と政党は1:1)
+-- 3) 政党・国会議員ともに未紐づけの政治団体
 CREATE VIEW IF NOT EXISTS v_organization_party_politician_links AS
 SELECT
+    'org_party' AS link_type,
     o.org_id,
     o.org_name,
     o.org_category,
@@ -639,24 +642,78 @@ SELECT
     COALESCE(opl.link_source, '') AS party_link_source,
     opl.confidence AS party_link_confidence,
     COALESCE(opl.matched_rule, '') AS party_matched_rule,
-    COALESCE(opl.fiscal_year, '') AS party_link_fiscal_year,
     COALESCE(opl.is_verified, 0) AS party_is_verified,
+    NULL AS politician_id,
+    '' AS diet_member_id,
+    '' AS politician_name,
+    '' AS politician_house,
+    '' AS politician_party,
+    '' AS politician_match_status,
+    NULL AS is_primary,
+    o.source_pdf_name,
+    o.org_source_pdf_name
+FROM organizations o
+JOIN organization_party_links opl ON opl.org_id = o.org_id
+JOIN parties pt ON pt.party_id = opl.party_id
+LEFT JOIN prefectures pf ON pf.pref_code = o.pref_code
+UNION ALL
+SELECT
+    'org_politician' AS link_type,
+    o.org_id,
+    o.org_name,
+    o.org_category,
+    o.pref_code,
+    COALESCE(pf.pref_name, '') AS pref_name,
+    pt.party_id,
+    COALESCE(pt.party_name, pol.party, '') AS party_name,
+    COALESCE(pt.official_name, '') AS party_official_name,
+    'politician_link' AS party_link_source,
+    0.95 AS party_link_confidence,
+    'politician.party' AS party_matched_rule,
+    0 AS party_is_verified,
     pol.politician_id,
     COALESCE(pol.diet_member_id, '') AS diet_member_id,
     COALESCE(pol.name, '') AS politician_name,
     COALESCE(pol.house, '') AS politician_house,
     COALESCE(pol.party, '') AS politician_party,
-    COALESCE(opol.fiscal_year, '') AS politician_link_fiscal_year,
-    COALESCE(opol.match_status, '') AS politician_match_status,
-    opol.is_primary,
+    COALESCE(MAX(opol.match_status), '') AS politician_match_status,
+    MAX(COALESCE(opol.is_primary, 1)) AS is_primary,
+    o.source_pdf_name,
+    o.org_source_pdf_name
+FROM organizations o
+JOIN organization_politician_links opol ON opol.org_id = o.org_id
+JOIN politicians pol ON pol.politician_id = opol.politician_id
+LEFT JOIN parties pt ON pt.party_name = pol.party
+LEFT JOIN prefectures pf ON pf.pref_code = o.pref_code
+GROUP BY o.org_id, pol.politician_id
+UNION ALL
+SELECT
+    'unlinked' AS link_type,
+    o.org_id,
+    o.org_name,
+    o.org_category,
+    o.pref_code,
+    COALESCE(pf.pref_name, '') AS pref_name,
+    NULL AS party_id,
+    '' AS party_name,
+    '' AS party_official_name,
+    '' AS party_link_source,
+    NULL AS party_link_confidence,
+    '' AS party_matched_rule,
+    0 AS party_is_verified,
+    NULL AS politician_id,
+    '' AS diet_member_id,
+    '' AS politician_name,
+    '' AS politician_house,
+    '' AS politician_party,
+    '' AS politician_match_status,
+    NULL AS is_primary,
     o.source_pdf_name,
     o.org_source_pdf_name
 FROM organizations o
 LEFT JOIN prefectures pf ON pf.pref_code = o.pref_code
-LEFT JOIN organization_party_links opl ON opl.org_id = o.org_id
-LEFT JOIN parties pt ON pt.party_id = opl.party_id
-LEFT JOIN organization_politician_links opol ON opol.org_id = o.org_id
-LEFT JOIN politicians pol ON pol.politician_id = COALESCE(opol.politician_id, o.politician_id);
+WHERE o.org_id NOT IN (SELECT org_id FROM organization_party_links)
+  AND o.org_id NOT IN (SELECT org_id FROM organization_politician_links);
 '''
 
 
@@ -1030,10 +1087,10 @@ def _infer_party_from_text(text: str) -> Tuple[Optional[str], str]:
 
 def sync_organization_party_links(conn: sqlite3.Connection) -> Dict[str, int]:
     """
-    政治団体（organizations）と政党（parties）の紐づけを以下3段階で自動生成・同期する（manual/verified 保護）：
-      1) politician_link: organization_politician_links 経由の議員所属政党（無所属除外）
-      2) org_category: 表紙・一覧カテゴリ表記（例: 政党の支部（自由民主党））
-      3) org_name_match: 団体名内の政党名キーワード一致（例: 自由民主党○○支部、国民政治協会）
+    政治団体（organizations）と政党（parties）の直接紐づけ（1:N・国会議員NULL側）を生成・同期する（manual/verified 保護）：
+      1) org_category: 表紙・一覧カテゴリ表記（例: 政党の支部（自由民主党））
+      2) org_name_match: 団体名内の政党名キーワード一致（例: 自由民主党○○支部、国民政治協会）
+      ※ 国会議員経由の政党紐づけは organization_politician_links + politicians.party（1:N:N）側で管理する。
     """
     seed_parties(conn)
     party_id_map = {
@@ -1041,31 +1098,10 @@ def sync_organization_party_links(conn: sqlite3.Connection) -> Dict[str, int]:
         for r in conn.execute('SELECT party_name, party_id FROM parties').fetchall()
     }
 
-    rows_to_upsert: List[Tuple[int, int, str, str, float, str]] = []
+    rows_to_upsert: List[Tuple[int, int, str, float, str]] = []
     seen_keys = set()
-    counts = {'politician_link': 0, 'org_category': 0, 'org_name_match': 0}
+    counts = {'org_category': 0, 'org_name_match': 0}
 
-    # 1) 議員紐づけ経由
-    pol_links = conn.execute(
-        """SELECT l.org_id, l.fiscal_year, p.party
-           FROM organization_politician_links l
-           JOIN politicians p ON p.politician_id = l.politician_id
-           WHERE COALESCE(p.party, '') != '' AND p.party != '無所属'"""
-    ).fetchall()
-    for r in pol_links:
-        oid = int(r[0])
-        fy = str(r[1] or '')
-        pname = str(r[2] or '')
-        pid = party_id_map.get(pname)
-        if not pid:
-            continue
-        k = (oid, pid, fy)
-        if k not in seen_keys:
-            seen_keys.add(k)
-            rows_to_upsert.append((oid, pid, fy, 'politician_link', 0.95, f'politician.party={pname}'))
-            counts['politician_link'] += 1
-
-    # 2) カテゴリ / 3) 団体名キーワード
     org_rows = conn.execute(
         "SELECT org_id, org_name, COALESCE(org_category, '') FROM organizations"
     ).fetchall()
@@ -1074,29 +1110,30 @@ def sync_organization_party_links(conn: sqlite3.Connection) -> Dict[str, int]:
         p_cat, kw_cat = _infer_party_from_text(org_cat)
         if p_cat and p_cat in party_id_map:
             pid = party_id_map[p_cat]
-            k = (oid, pid, '')
+            k = (oid, pid)
             if k not in seen_keys:
                 seen_keys.add(k)
-                rows_to_upsert.append((oid, pid, '', 'org_category', 0.90, f'org_category:{kw_cat}'))
+                rows_to_upsert.append((oid, pid, 'org_category', 0.90, f'org_category:{kw_cat}'))
                 counts['org_category'] += 1
             continue
 
         p_nm, kw_nm = _infer_party_from_text(org_name)
         if p_nm and p_nm in party_id_map:
             pid = party_id_map[p_nm]
-            k = (oid, pid, '')
+            k = (oid, pid)
             if k not in seen_keys:
                 seen_keys.add(k)
-                rows_to_upsert.append((oid, pid, '', 'org_name_match', 0.85, f'org_name:{kw_nm}'))
+                rows_to_upsert.append((oid, pid, 'org_name_match', 0.85, f'org_name:{kw_nm}'))
                 counts['org_name_match'] += 1
 
     with conn:
+        conn.execute("DELETE FROM organization_party_links WHERE link_source = 'politician_link' AND is_verified = 0")
         if rows_to_upsert:
             conn.executemany(
                 '''INSERT INTO organization_party_links
-                       (org_id, party_id, fiscal_year, link_source, confidence, matched_rule)
-                   VALUES (?, ?, ?, ?, ?, ?)
-                   ON CONFLICT(org_id, party_id, fiscal_year) DO UPDATE SET
+                       (org_id, party_id, link_source, confidence, matched_rule)
+                   VALUES (?, ?, ?, ?, ?)
+                   ON CONFLICT(org_id, party_id) DO UPDATE SET
                        link_source = excluded.link_source,
                        confidence = excluded.confidence,
                        matched_rule = excluded.matched_rule
@@ -1849,7 +1886,7 @@ def export_public_db(
         'organizations': ['org_id', 'org_name', 'org_category', 'law_clause', 'representative_name', 'treasurer_name', 'pref_code', 'politician_id', 'source_pdf_name', 'org_source_pdf_name'],
         'organization_politician_links': ['link_id', 'org_id', 'politician_id', 'fiscal_year', 'is_primary', 'match_status', 'ocr_verified', 'source_candidate_name', 'source_pdf_name', 'org_source_pdf_name', 'created_at'],
         'parties': ['party_id', 'party_name', 'official_name', 'color_hex'],
-        'organization_party_links': ['party_link_id', 'org_id', 'party_id', 'fiscal_year', 'link_source', 'confidence', 'matched_rule', 'is_verified', 'created_at'],
+        'organization_party_links': ['party_link_id', 'org_id', 'party_id', 'link_source', 'confidence', 'matched_rule', 'is_verified', 'created_at'],
         'reports': [
             'report_id', 'org_id', 'fiscal_year', 'carry_over_prev', 'income_current_year',
             'total_income', 'total_expense', 'carry_over_next', 'pdf_url', 'local_pdf_path', 'source_pdf_name', 'org_source_pdf_name',
