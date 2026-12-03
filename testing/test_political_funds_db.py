@@ -476,6 +476,7 @@ class TestPoliticalFundsDb(unittest.TestCase):
                 conn.execute("INSERT INTO organizations (org_name, org_category, pref_code) VALUES ('自由民主党東京都第1支部', '政党の支部（自由民主党）', '13')")
                 conn.execute("INSERT INTO organizations (org_name, org_category, pref_code) VALUES ('国民政治協会', '政治資金団体', '00')")
                 conn.execute("INSERT INTO organizations (org_name, org_category, pref_code) VALUES ('山田花子後援会', '資金管理団体', '13')")
+                conn.execute("INSERT INTO organizations (org_name, org_category, pref_code) VALUES ('無所属市民の会', 'その他の政治団体', '13')")
                 oid_pol = conn.execute("SELECT org_id FROM organizations WHERE org_name='山田花子後援会'").fetchone()[0]
                 conn.execute(
                     "INSERT INTO organization_politician_links (org_id, politician_id, fiscal_year) VALUES (?, ?, 'R7')",
@@ -500,6 +501,17 @@ class TestPoliticalFundsDb(unittest.TestCase):
                 self.assertEqual(links['自由民主党東京都第1支部'], ('自民', 'org_category'))
                 self.assertEqual(links['国民政治協会'], ('自民', 'org_name_match'))
                 self.assertEqual(links['山田花子後援会'], ('立憲', 'politician_link'))
+
+                # v_organization_party_politician_links は未紐づけ団体も含めて全団体を返すこと
+                v_rows = {
+                    r['org_name']: r
+                    for r in conn.execute('SELECT * FROM v_organization_party_politician_links').fetchall()
+                }
+                self.assertEqual(len(v_rows), 4)
+                self.assertEqual(v_rows['無所属市民の会']['party_name'], '')
+                self.assertEqual(v_rows['無所属市民の会']['politician_name'], '')
+                self.assertEqual(v_rows['山田花子後援会']['party_name'], '立憲')
+                self.assertEqual(v_rows['山田花子後援会']['politician_name'], '山田花子')
             finally:
                 conn.close()
 

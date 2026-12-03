@@ -624,6 +624,39 @@ SELECT
 FROM expense_details e
 JOIN reports r ON r.report_id = e.report_id
 JOIN organizations o ON o.org_id = r.org_id;
+
+-- 政治団体 × 政党 × 国会議員 紐づけ統合ビュー（政党・議員未紐づけ団体も含む）
+CREATE VIEW IF NOT EXISTS v_organization_party_politician_links AS
+SELECT
+    o.org_id,
+    o.org_name,
+    o.org_category,
+    o.pref_code,
+    COALESCE(pf.pref_name, '') AS pref_name,
+    opl.party_id,
+    COALESCE(pt.party_name, '') AS party_name,
+    COALESCE(pt.official_name, '') AS party_official_name,
+    COALESCE(opl.link_source, '') AS party_link_source,
+    opl.confidence AS party_link_confidence,
+    COALESCE(opl.matched_rule, '') AS party_matched_rule,
+    COALESCE(opl.fiscal_year, '') AS party_link_fiscal_year,
+    COALESCE(opl.is_verified, 0) AS party_is_verified,
+    pol.politician_id,
+    COALESCE(pol.diet_member_id, '') AS diet_member_id,
+    COALESCE(pol.name, '') AS politician_name,
+    COALESCE(pol.house, '') AS politician_house,
+    COALESCE(pol.party, '') AS politician_party,
+    COALESCE(opol.fiscal_year, '') AS politician_link_fiscal_year,
+    COALESCE(opol.match_status, '') AS politician_match_status,
+    opol.is_primary,
+    o.source_pdf_name,
+    o.org_source_pdf_name
+FROM organizations o
+LEFT JOIN prefectures pf ON pf.pref_code = o.pref_code
+LEFT JOIN organization_party_links opl ON opl.org_id = o.org_id
+LEFT JOIN parties pt ON pt.party_id = opl.party_id
+LEFT JOIN organization_politician_links opol ON opol.org_id = o.org_id
+LEFT JOIN politicians pol ON pol.politician_id = COALESCE(opol.politician_id, o.politician_id);
 '''
 
 
