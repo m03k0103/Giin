@@ -99,6 +99,40 @@ PREFECTURES: List[Tuple[str, str, str]] = [
 
 PREF_NAME_TO_CODE: Dict[str, str] = {name: code for code, name, _ in PREFECTURES}
 
+PARTIES: List[Tuple[str, str, str]] = [
+    ('自民', '自由民主党', '#3CA324'),
+    ('立憲', '立憲民主党', '#004098'),
+    ('維新', '日本維新の会', '#6FBA2C'),
+    ('国民', '国民民主党', '#F8BC00'),
+    ('公明', '公明党', '#F55881'),
+    ('参政', '参政党', '#D85D0F'),
+    ('みらい', 'チームみらい', '#66FFCC'),
+    ('共産', '日本共産党', '#DB001C'),
+    ('いのち', 'いのちの党（旧・れいわ新選組）', '#E4027E'),
+    ('社民', '社会民主党', '#01A8EC'),
+    ('保守', '日本保守党', '#0A82DC'),
+    ('中道', '中道改革連合', '#0073BD'),
+    ('民主改革の会', '民主改革の会', '#1FACE0'),
+    ('沖縄', '沖縄の風', '#0284C7'),
+    ('無所属', '無所属', '#64748B'),
+]
+
+PARTY_MATCH_RULES: List[Tuple[str, Tuple[str, ...]]] = [
+    ('自民', ('自由民主党', '自民党', '国民政治協会')),
+    ('立憲', ('立憲民主党',)),
+    ('維新', ('日本維新の会', '維新の会')),
+    ('国民', ('国民民主党',)),
+    ('公明', ('公明党',)),
+    ('共産', ('日本共産党',)),
+    ('参政', ('参政党',)),
+    ('社民', ('社会民主党', '社民党')),
+    ('いのち', ('いのちの党', 'れいわ新選組')),
+    ('みらい', ('チームみらい',)),
+    ('保守', ('日本保守党',)),
+    ('中道', ('中道改革連合',)),
+    ('民主改革の会', ('民主改革の会',)),
+]
+
 _TOKYO_WARDS = (
     '千代田区', '中央区', '港区', '新宿区', '文京区', '台東区', '墨田区', '江東区',
     '品川区', '目黒区', '大田区', '世田谷区', '渋谷区', '中野区', '杉並区', '豊島区',
@@ -291,6 +325,33 @@ CREATE TABLE IF NOT EXISTS organization_politician_links (
     FOREIGN KEY (org_id) REFERENCES organizations(org_id) ON DELETE CASCADE,
     FOREIGN KEY (politician_id) REFERENCES politicians(politician_id) ON DELETE CASCADE
 );
+
+-- 5b. 政党マスタ
+CREATE TABLE IF NOT EXISTS parties (
+    party_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    party_name TEXT NOT NULL UNIQUE,
+    official_name TEXT DEFAULT '',
+    color_hex TEXT DEFAULT ''
+);
+
+-- 5c. 政治団体 × 政党 紐づけ管理テーブル
+CREATE TABLE IF NOT EXISTS organization_party_links (
+    party_link_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    org_id INTEGER NOT NULL,
+    party_id INTEGER NOT NULL,
+    fiscal_year TEXT NOT NULL DEFAULT '',
+    link_source TEXT NOT NULL DEFAULT 'auto',
+    confidence REAL NOT NULL DEFAULT 1.0,
+    matched_rule TEXT DEFAULT '',
+    is_verified INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (org_id, party_id, fiscal_year),
+    FOREIGN KEY (org_id) REFERENCES organizations(org_id) ON DELETE CASCADE,
+    FOREIGN KEY (party_id) REFERENCES parties(party_id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_org_party_links_org ON organization_party_links(org_id);
+CREATE INDEX IF NOT EXISTS idx_org_party_links_party ON organization_party_links(party_id);
 
 -- 6. 収支報告書サマリー（団体 × 年度別）
 CREATE TABLE IF NOT EXISTS reports (
@@ -896,6 +957,123 @@ def seed_prefectures(conn: sqlite3.Connection) -> int:
             PREFECTURES,
         )
     return len(PREFECTURES)
+
+
+def seed_parties(conn: sqlite3.Connection) -> int:
+    """parties テーブルへ主要政党マスタ（および politicians.party）を冪等登録する。"""
+    with conn:
+        conn.executemany(
+            '''INSERT INTO parties (party_name, official_name, color_hex)
+               VALUES (?, ?, ?)
+               ON CONFLICT(party_name) DO UPDATE SET
+                   official_name = CASE WHEN excluded.official_name != '' THEN excluded.official_name ELSE parties.official_name END,
+                   color_hex = CASE WHEN excluded.color_hex != '' THEN excluded.color_hex ELSE parties.color_hex END''',
+            PARTIES,
+        )
+        extra_parties = [
+            (r[0], r[0], '')
+            for r in conn.execute("SELECT DISTINCT party FROM politicians WHERE COALESCE(party, '') != ''").fetchall()
+        ]
+        if extra_parties:
+            conn.executemany(
+                '''INSERT INTO parties (party_name, official_name, color_hex)
+                   VALUES (?, ?, ?)
+                   ON CONFLICT(party_name) DO NOTHING''',
+                extra_parties,
+            )
+    return int(conn.execute('SELECT COUNT(*) FROM parties').fetchone()[0])
+
+
+def _infer_party_from_text(text: str) -> Tuple[Optional[str], str]:
+    s = re.sub(r'\s+', '', unicodedata.normalize('NFKC', text or ''))
+    if not s:
+        return None, ''
+    for party_name, keywords in PARTY_MATCH_RULES:
+        for kw in keywords:
+            if kw in s:
+                return party_name, kw
+    return None, ''
+
+
+def sync_organization_party_links(conn: sqlite3.Connection) -> Dict[str, int]:
+    """
+    政治団体（organizations）と政党（parties）の紐づけを以下3段階で自動生成・同期する（manual/verified 保護）：
+      1) politician_link: organization_politician_links 経由の議員所属政党（無所属除外）
+      2) org_category: 表紙・一覧カテゴリ表記（例: 政党の支部（自由民主党））
+      3) org_name_match: 団体名内の政党名キーワード一致（例: 自由民主党○○支部、国民政治協会）
+    """
+    seed_parties(conn)
+    party_id_map = {
+        r[0]: int(r[1])
+        for r in conn.execute('SELECT party_name, party_id FROM parties').fetchall()
+    }
+
+    rows_to_upsert: List[Tuple[int, int, str, str, float, str]] = []
+    seen_keys = set()
+    counts = {'politician_link': 0, 'org_category': 0, 'org_name_match': 0}
+
+    # 1) 議員紐づけ経由
+    pol_links = conn.execute(
+        """SELECT l.org_id, l.fiscal_year, p.party
+           FROM organization_politician_links l
+           JOIN politicians p ON p.politician_id = l.politician_id
+           WHERE COALESCE(p.party, '') != '' AND p.party != '無所属'"""
+    ).fetchall()
+    for r in pol_links:
+        oid = int(r[0])
+        fy = str(r[1] or '')
+        pname = str(r[2] or '')
+        pid = party_id_map.get(pname)
+        if not pid:
+            continue
+        k = (oid, pid, fy)
+        if k not in seen_keys:
+            seen_keys.add(k)
+            rows_to_upsert.append((oid, pid, fy, 'politician_link', 0.95, f'politician.party={pname}'))
+            counts['politician_link'] += 1
+
+    # 2) カテゴリ / 3) 団体名キーワード
+    org_rows = conn.execute(
+        "SELECT org_id, org_name, COALESCE(org_category, '') FROM organizations"
+    ).fetchall()
+    for oid_raw, org_name, org_cat in org_rows:
+        oid = int(oid_raw)
+        p_cat, kw_cat = _infer_party_from_text(org_cat)
+        if p_cat and p_cat in party_id_map:
+            pid = party_id_map[p_cat]
+            k = (oid, pid, '')
+            if k not in seen_keys:
+                seen_keys.add(k)
+                rows_to_upsert.append((oid, pid, '', 'org_category', 0.90, f'org_category:{kw_cat}'))
+                counts['org_category'] += 1
+            continue
+
+        p_nm, kw_nm = _infer_party_from_text(org_name)
+        if p_nm and p_nm in party_id_map:
+            pid = party_id_map[p_nm]
+            k = (oid, pid, '')
+            if k not in seen_keys:
+                seen_keys.add(k)
+                rows_to_upsert.append((oid, pid, '', 'org_name_match', 0.85, f'org_name:{kw_nm}'))
+                counts['org_name_match'] += 1
+
+    with conn:
+        if rows_to_upsert:
+            conn.executemany(
+                '''INSERT INTO organization_party_links
+                       (org_id, party_id, fiscal_year, link_source, confidence, matched_rule)
+                   VALUES (?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(org_id, party_id, fiscal_year) DO UPDATE SET
+                       link_source = excluded.link_source,
+                       confidence = excluded.confidence,
+                       matched_rule = excluded.matched_rule
+                   WHERE organization_party_links.link_source != 'manual'
+                     AND organization_party_links.is_verified = 0''',
+                rows_to_upsert,
+            )
+
+    counts['total_links'] = int(conn.execute('SELECT COUNT(*) FROM organization_party_links').fetchone()[0])
+    return counts
 
 
 def sync_politicians_from_data_js(conn: sqlite3.Connection, data_js_path: str = DEFAULT_DATA_JS) -> int:
@@ -1637,6 +1815,8 @@ def export_public_db(
         'politicians': ['politician_id', 'diet_member_id', 'name', 'furigana', 'office_type', 'house', 'constituency', 'party', 'pref_code', 'elections', 'gender', 'profile_url'],
         'organizations': ['org_id', 'org_name', 'org_category', 'law_clause', 'representative_name', 'treasurer_name', 'pref_code', 'politician_id', 'source_pdf_name', 'org_source_pdf_name'],
         'organization_politician_links': ['link_id', 'org_id', 'politician_id', 'fiscal_year', 'is_primary', 'match_status', 'ocr_verified', 'source_candidate_name', 'source_pdf_name', 'org_source_pdf_name', 'created_at'],
+        'parties': ['party_id', 'party_name', 'official_name', 'color_hex'],
+        'organization_party_links': ['party_link_id', 'org_id', 'party_id', 'fiscal_year', 'link_source', 'confidence', 'matched_rule', 'is_verified', 'created_at'],
         'reports': [
             'report_id', 'org_id', 'fiscal_year', 'carry_over_prev', 'income_current_year',
             'total_income', 'total_expense', 'carry_over_next', 'pdf_url', 'local_pdf_path', 'source_pdf_name', 'org_source_pdf_name',
@@ -1684,6 +1864,7 @@ def export_public_db(
             "OR org_id IN (SELECT org_id FROM reports WHERE parse_status = 'parsed' OR grant_reconcile_status IS NOT NULL)"
         )
         where_clauses['organizations'] = f"WHERE {linked_org_subq}"
+        where_clauses['organization_party_links'] = f"WHERE org_id IN (SELECT org_id FROM organizations WHERE {linked_org_subq})"
         where_clauses['reports'] = (
             "WHERE parse_status = 'parsed' "
             "OR grant_reconcile_status IS NOT NULL "
@@ -2100,12 +2281,13 @@ def main():
             src_cnt = sync_source_urls_from_csv(conn, args.pages_csv)
             map_res = import_seijishikin_member_map(conn, args.map_json, fiscal_year='R6') if os.path.exists(args.map_json) else {}
             r7_res = import_r7_download_list(conn, args.r7_list, fiscal_year='R7') if args.import_r7_list else None
+            party_res = sync_organization_party_links(conn)
             stats = get_db_stats(conn)
         finally:
             conn.close()
         priv_bytes = os.path.getsize(args.private_db) if os.path.exists(args.private_db) else 0
         print(f"[非公開DB更新完了] {args.private_db} ({priv_bytes:,} bytes)")
-        print(f"[同期件数] prefectures={pref_cnt}, politicians={pol_cnt}, source_urls={src_cnt}, r6_map={map_res}")
+        print(f"[同期件数] prefectures={pref_cnt}, politicians={pol_cnt}, source_urls={src_cnt}, r6_map={map_res}, party_links={party_res}")
         if r7_res is not None:
             print(f"[R7一覧取込] {r7_res}")
         print(f"[非公開DB集計] {json.dumps(stats, ensure_ascii=False)}")

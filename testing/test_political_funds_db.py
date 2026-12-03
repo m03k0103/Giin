@@ -34,6 +34,8 @@ class TestPoliticalFundsDb(unittest.TestCase):
                     'politicians',
                     'organizations',
                     'organization_politician_links',
+                    'parties',
+                    'organization_party_links',
                     'reports',
                     'income_details',
                     'expense_details',
@@ -460,6 +462,46 @@ class TestPoliticalFundsDb(unittest.TestCase):
             self.assertGreater(corp_income_addr, 0)
         finally:
             conn.close()
+
+    def test_sync_organization_party_links_and_manual_protection(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = os.path.join(tmpdir, 'party_links.db')
+            conn = pfdb.init_db(db_path, is_private=True)
+            try:
+                pfdb.seed_prefectures(conn)
+                conn.execute(
+                    "INSERT INTO politicians (diet_member_id, name, office_type, house, party, pref_code) VALUES ('101', '山田花子', '衆議院議員', '衆議院', '立憲', '13')"
+                )
+                pid_pol = conn.execute("SELECT politician_id FROM politicians WHERE diet_member_id='101'").fetchone()[0]
+                conn.execute("INSERT INTO organizations (org_name, org_category, pref_code) VALUES ('自由民主党東京都第1支部', '政党の支部（自由民主党）', '13')")
+                conn.execute("INSERT INTO organizations (org_name, org_category, pref_code) VALUES ('国民政治協会', '政治資金団体', '00')")
+                conn.execute("INSERT INTO organizations (org_name, org_category, pref_code) VALUES ('山田花子後援会', '資金管理団体', '13')")
+                oid_pol = conn.execute("SELECT org_id FROM organizations WHERE org_name='山田花子後援会'").fetchone()[0]
+                conn.execute(
+                    "INSERT INTO organization_politician_links (org_id, politician_id, fiscal_year) VALUES (?, ?, 'R7')",
+                    (oid_pol, pid_pol),
+                )
+
+                res = pfdb.sync_organization_party_links(conn)
+                self.assertEqual(res['politician_link'], 1)
+                self.assertEqual(res['org_category'], 1)
+                self.assertEqual(res['org_name_match'], 1)
+                self.assertEqual(res['total_links'], 3)
+
+                links = {
+                    r['org_name']: (r['party_name'], r['link_source'])
+                    for r in conn.execute(
+                        '''SELECT o.org_name, p.party_name, l.link_source
+                           FROM organization_party_links l
+                           JOIN organizations o ON o.org_id = l.org_id
+                           JOIN parties p ON p.party_id = l.party_id'''
+                    ).fetchall()
+                }
+                self.assertEqual(links['自由民主党東京都第1支部'], ('自民', 'org_category'))
+                self.assertEqual(links['国民政治協会'], ('自民', 'org_name_match'))
+                self.assertEqual(links['山田花子後援会'], ('立憲', 'politician_link'))
+            finally:
+                conn.close()
 
 
 if __name__ == '__main__':
