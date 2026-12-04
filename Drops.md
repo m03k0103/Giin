@@ -1,9 +1,16 @@
-# 国会議員 属性データ可視化ダッシュボード 改善・機能拡充マスタードキュメント (Drops.md)
+# Giin / FundMesh / 政治資金データ基盤 改善・開発マスタードキュメント (Drops.md)
 
-> 最終更新: 2026-12-03  
+> 最終更新: 2026-12-04  
 > 運用規約は [`GLOBAL_RULES.md`](file:///C:/Users/m03k0/.gemini/antigravity/rules/GLOBAL_RULES.md) 第3章7項、および [`AGENTS.md`](file:///d:/dev/Giin/AGENTS.md) に準拠します。  
 > 未着手の将来構想テーマは **「Track（トラック）」** として管理し、着手・完了した個別施策単位にはその時点の最新連番を付与して **「Drop（ドロップ）」** としてアーカイブ化します。  
-> 本ドキュメントは、国会議員 属性データ可視化ダッシュボードの継続的改善ロードマップおよび実施記録を一元管理するマスタードキュメントです。
+> **運用ルール**: 実装完了した Track は `3. 実装済 Drop一覧` へ記載した上で、`1. 今後の改善・開発構想` および `2. 各Trackの詳細` から削除します（Track 完了時に毎回実施）。  
+> 本ドキュメントは、**`[DP]`（政治資金データ基盤）**・**`[FM]`（FundMesh：政治資金ネットワーク可視化）**・**`[GI]`（Giin：国会議員属性ダッシュボード）** の3領域を横断管理する親マスタードキュメントです。
+
+> [!NOTE]
+> **現在の開発優先度方針（2026-12-04 策定）**:
+> - **最優先（Phase 1 / v1.0 公開目標）**: `[FM]` **FundMesh v1.0 本番公開**、およびそれを支える `[DP]` **データ基盤 Phase 1**（R7 全支出明細データ化＋総務省全件＆都道府県主要団体の整備）。
+> - **公開後拡充（Phase 2）**: `[DP]` **47都道府県全団体（約5.2万件）** への拡充、および **OCR精度向上基盤**（ABRジオコーダー・法人番号API・OpenCV罫線分割）。
+> - **低優先（保守運用）**: `[GI]` **Giin の新機能開発（検索・追加チャート等）は当面保留** とし、`[DP]` データ基盤の更新時に `seijishikin_summary.js` / `seijishikin_donors.js` 等を適宜同期反映する。
 
 ---
 
@@ -11,233 +18,98 @@
 
 | Track ID | 構想テーマ | 主な対象・内容 | 到達目標・期待価値 | ステータス |
 |:---:|:---|:---|:---|:---:|
-| **Track [Secondary-Source-Wikipedia]** | **公認二次データソース（Wikipedia/Wikidata）連携基盤** | **公式障害時フォールバック & 属性欠損自動補完**<br>- `wiki_client.py`（Wikidata SPARQL & Wikipedia MediaWiki API）の新設<br>- `scraper.py` の公式取得障害時自動フォールバックおよび欠損補完（`--wiki-enrich`）<br>- `manualLock: true` 最優先保護と補完メタデータ（`secondary_source`）の付与 | 公式サイト通信障害時の事業継続性確保、出身地・生年月日欠損レコードの客観的解決 | **【完了】 (Drop 8)** |
-| **Track [Data-Integrity]** | **データ保護・保存堅牢化・リポジトリ整理** | **`manualLock` 対応・アトミック保存・重複ファイル整理・標準ヘッダー**<br>- `scraper.py` の手動修正データ保護フラグ（`manualLock: true`）対応<br>- `data.json` 廃止と `data.js` への一本化・一時ファイル経由アトミック書き込み（`os.replace`）<br>- Git 管理対象からの重複バックアップ（`data_full.*`）除外・`.gitignore` 整備<br>- 標準ブラウザヘッダー（Chrome 128相当）およびレートリミット（0.35〜1.0秒）の厳格適用 | スクレイピング再取得時の手動修正データ保護、保存中断によるファイル破損防止、リポジトリ軽量化 | **【完了】 (Drop 7)** |
-| **Track [Testing]** | **統合テストスイート・Design Quality Gate 構築** | **`testing/run_test_suite.py` の新設・4段階品質ゲート網羅**<br>- Gate 1（静的CSS/DOM/XSS検査）、Gate 2（パーサー21件単体回帰テスト）、Gate 3（712名データ整合性検査）、Gate 4（フロントエンド描画検証）の一括自動実行 | パーサー改修時の回帰バグ防止、Design Quality Gate による品質自動保証 | **【完了】 (Drop 22)** |
-| **Track [UI-Consistency-Perf]** | **初回ソート整合・DOM最適化・XSS保護・デザインハーネス準拠** | **ソート状態のUI完全同期 & `DocumentFragment` 一括描画 & `escapeHtml` 徹底 & Slate & Blue CSS トークン・Light/Dark テーマ対応**<br>- 初回読み込み時のソート状態（`currentSort = { field: 'id', direction: 1 }`）と静的マークアップ（`ID ▲`）の100%一致<br>- 件数ステータスバーのテーブル直上配置・0件項目除外（`BAN-02`）<br>- 全テーブル描画における `escapeHtml()` の網羅適用（`BAN-10`）<br>- `Design.md` §1.1 準拠の標準 Slate & Blue CSS トークン体系および `[data-theme="dark"]` / テーマ切替ボタン | 初期表示の完全整合、一覧テーブル描画高速化、堅牢なセキュリティ、統合デザインハーネス準拠 | **【完了】 (Drop 22)** |
-| **Track [Security-ZAP-DAST]** | **脆弱性スキャン（OWASP ZAP DAST）導入 & セキュリティ強化** | **CI/CD 自動スキャン・検出脆弱性管理・ローカル安全制約・多層防御**<br>- `.github/workflows/zap-dast.yml` による DAST 自動実行（PR/push: baseline, 週次: full）<br>- `.zap/evaluate_zap_report.py`（High リスクゲート判定 & 非ローカル拒否安全ガード）<br>- `.zap/rules.tsv` による誤検知ノイズ制御および静的ホスティングヘッダー管理<br>- `docs/security-scan.md` およびローカル Docker 実行スクリプト（`scripts/`）の配備<br>- `BAN-10`（`escapeHtml` 網羅適用）と連携した DOM-based XSS 防止 | CI/CD 自動脆弱性検出、High リスク混入防止、静的ホスティング特性に応じた適切なアラート管理、安全なローカル検証環境の確立 | **【完了】 (Drop 23)** |
-| **Track [Political-Funds-Data]** | **国会議員関係政治団体 収支報告書 PDF 取得 & ID 紐づけ基盤** | **総務省公表 PDF 取得・名寄せマスター DB・PDF 1枚目 OCR 解析・管理出力**<br>- `download_seijishikin.py` による SS20251128 国会議員関係政治団体 PDF 全件取得（`seijishikin_reports/` は `.gitignore` 除外）<br>- `member_name_db.py` / `member_name_db.json` による 712 名の公式表記・異体字・通称名/ひらがなマスター管理<br>- `map_seijishikin_members.py` による PDF 1枚目画像抽出（JBIG2 フォールバック付）・WinRT OCR 読み取り・増分キャッシュ・ID 紐づけ<br>- `seijishikin_member_map.json` / `.csv` の生成と検証テスト基盤 | 政治資金収支報告書データを用いた分析基盤の構築、通称名・異体字・戸籍名の持続的な名寄せ再利用 | **【完了】 (Drop 24)** |
-| **Track [UI-Member-Modal]** | **議員詳細ポップアップモーダル & 一覧列スリム化** | **氏名クリック詳細表示・外部リンク分離・学部名列のポップアップ移行**<br>- 一覧テーブルから「学部名」列を削除（11列→10列）<br>- 氏名クリックで詳細ポップアップ（`#member-detail-modal`：ふりがな・学部名含む全10項目）を表示、公式プロフィール外部リンク（🔗）を分離維持<br>- `Design.md` 標準トークン準拠（Light / Dark 両テーマ対応、`BAN-10` サニタイズ） | テーブルの横幅圧縮と詳細情報（学部名・ふりがな）の視認性確保、一覧からの公式ページ遷移の両立 | **【完了】 (Drop 25)** |
-| **Track [UI-Birthplace-Chart]** | **出身地別グラフの地域順デフォルト化 & 日本国外表現統一** | **地域順デフォルト設定・「日本国外」表現統一・「不明」0件前提非表示化**<br>- 出身地別棒グラフのデフォルト並び順を `geo`（地域順：北海道〜沖縄・日本国外）へ変更<br>- 属性値・パーサー（`extract_birthplace`）・既存データ（4件）・UI表記を「外国」から「日本国外」へ統一（再発防止・互換正規化を含む）<br>- 棒グラフおよびフィルタから「不明」（0件）を非表示化（47都道府県＋日本国外の48区分） | 都道府県並びの視認性向上、海外出身表記の統一、0件「不明」項目の除外によるグラフ整理 | **【完了】 (Drop 26)** |
-| **Track [UI-Political-Funds-List]** | **個別リスト 政治団体名・令和6年収支額表示 & ポップアップ内訳** | **総務省公表PDF 2ページ目収支抽出・13列一覧表示・合算/団体別内訳表示**<br>- `extract_seijishikin_finance.py` による紐づけ済 441 団体すべての「本年の収入額」「支出総額」抽出・会計恒等式 100% 検算・`seijishikin_summary.js`（299名）生成<br>- 個別リストへ「政治団体」「R6収入額」「R6支出額」列追加（10列→13列、金額ソート、`null`/`-` 末尾固定）<br>- 複数団体保有議員（112名）の団体名改行並記＋合算金額表示、詳細ポップアップ内での団体別内訳・合計行・総務省PDFリンク表示 | 国会議員の政治資金収支（令和6年分）の透過的可視化と複数団体内訳の透明性確保 | **【完了】 (Drop 27)** |
-| **Track [UI-Wide-And-Annual-Funds]** | **13列見切れ解消（ワイドレイアウト）& 次年度URL連携・複数年度切替対応** | **ワイドテーブル最適化・年度切替UI・次年度URLワンストップ反映パイプライン**<br>- `.container`/`.header-container` 最大幅 `1520px` 化・13列セル余白/改行最適化により PC 表示の見切れ・縦折り返しを解消<br>- `seijishikin_summary.js` 複数年度スキーマ化（`years`・`available_years`・`default_year`）& 一覧/詳細ポップアップ双方の年度切替 UI 配備<br>- `update_seijishikin_year.py`・`seijishikin_overrides/<公開ID>.json` 外出し・未確定レビューシート自動生成・`docs/seijishikin-annual-update.md` 配備 | 13列一覧の完全可視化と、次年度公開時にURL連携だけで即座・安全にデータ反映できる継続運用基盤の確立 | **【完了】 (Drop 28)** |
-| **Track [Nationwide-Political-Funds-R7]** | **全国（総務省＋47都道府県選管）令和7年分 政治資金収支報告書収集・Giin反映** | **全国48ソース収集・年度監査・OCR名寄せ・収支抽出＆ダッシュボード反映**<br>- 全国48ソース（総務省＋47都道府県選管）URL一覧生成（`build_r7_download_list.py`）<br>- 既存 `Reports/2025` 年度精査・過年度フォルダー移動・対象外削除（`audit_existing_reports.py`）<br>- ラウンドロビン PDF 収集（`download_r7_reports.py`・`retry_on_404`/`--source`/ロック耐性）<br>- 全国 R7 データベース構築（`political_funds_db.py`・総務省 `SS20261127` 100%検算・47都道府県 `extract_prefecture_r7.py`）＆複数年度 UI 切替反映 | 総務大臣届出分に加え都道府県選管届出分を含む全国政治資金収支報告書の網羅収集と、国会議員ダッシュボードへの令和7年分データ透過的可視化 | **【完了】 (Drop 31)** |
-| **Track [Donor-Analytics-And-Privacy-DB]** | **二層SQLite DB（非公開/公開分離）・寄附者統計分析・個人/団体別 寄附先逆引き UI** | **詳細住所非公開分離 & 全体/政党別/政治家別 寄附者分析 & 逆引き参照**<br>- `data/private/political_funds_private.db`（`.gitignore`除外・詳細住所保持）と `data/political_funds_public.db`（詳細住所カラム物理除外）＋ `seijishikin_donors.js` の二層運用確立<br>- `extract_seijishikin_donors.py` による総務省R6 441団体「(その7)寄附の内訳」抽出＆名寄せ<br>- 政治家全体/政党ごと/政治家ごとのユニーク人数・平均寄附額・職業割合・都道府県割合分析＆個人/団体別逆引き検索＆モーダル内訳表示 | 個人情報保護と政治資金の透明性の両立、寄附構造（職業・地域・大口/分散支援）の多角的可視化 | **【完了】 (Drop 30)** |
-| **Track [Search-Filter-UX]** | **フリーワード検索（漢字・ふりがな）& 出身地フィルタ拡張** | **氏名/ふりがなインクリメンタル検索 & 出身地フィルタ（グラフ連動）**<br>- 氏名・ふりがなによるリアルタイムインクリメンタル検索ボックスの実装<br>- 出身地ドロップダウンフィルタの追加および棒グラフ行クリック時の連動絞り込み | 特定議員の即時検索、出身地軸での議員探索UXの大幅向上 | 構想 |
-| **Track [Analytics-Expansion]** | **属性分析チャートの拡充（学歴・当選回数・年代別）** | **出身校上位ランキング・当選回数分布・年代別ヒストグラム**<br>- 年代別（20代〜80代）の棒グラフ可視化 & 性別色分け切替機能<br>- 出身校別（トップ20等）の棒グラフ可視化<br>- 当選回数別の構成比チャート（新人・中堅・ベテラン比率） | 多角的な議会デモグラフィックス分析ダッシュボードへの進化 | **一部完了(Drop 14)**<br>(年代別グラフ配備済) |
-| **Track [Political-Funds-OCR-Quality]** | **政治資金収支報告書 OCR精度向上・公的API照合・罫線セル分割基盤** | **ABRジオコーダー住所正規化・法人番号API照合・OpenCV罫線セル分割＆列別プロンプト（Feasibility調査）**<br>- デジタル庁「ABRジオコーダー」（`https://github.com/digital-go-jp/abr-geocoder`）によるOCR住所の自治体名・町字の誤読/表記ゆれ検証・正規化<br>- 国税庁「法人番号システム Web-API」による法人寄附者の商号・所在地照合および読み取り誤り補正<br>- OpenCVモルフォロジー変換（水平・垂直罫線抽出・`findContours` セル切り出し）によるデータの切れ目物理固定のFeasibility調査<br>- 切り出しセル単位の列別プロンプト（「氏名/法人名のみ」「職業のみ」）適用・異常値検出のFeasibility調査 | OCR誤読・隣接列文字混入の構造的抑止、公的マスタ照合による住所・法人名の高精度正規化 | 構想 |
+| **Track [DP-Expense-And-Prefecture]** | **`[DP]` 全支出明細データ化（経常経費＋政治活動費）& 47都道府県データ拡充** | **R7 全費目支出抽出・支出先名寄せ・段階的都道府県拡充**<br>- **Phase 1（FM公開前）**: R7 分を最優先とし、`(その14)` 経常経費明細＋`(その15)` 政治活動費の全費目を抽出・検算（明細外は「その他の支出」集約）、ルール/類似度ベース支出先名寄せ、総務省全件＋47都道府県主要団体（国会議員関係・政党支部等）をデータ化<br>- **Phase 2（公開後拡充）**: 47都道府県全団体（約5.2万件 PDF）の寄附・全支出へ段階拡充 | 政治資金データ基盤の「収入＋全支出」および「総務省＋都道府県」の網羅化、FundMesh・Giin双方への高品質データ供給 | **最優先（Phase 1 → Phase 2）** |
+| **Track [FM-Public-Launch]** | **`[FM]` FundMesh v1.0 公開基盤（匿名化・3カラム政党縦レーン・重なり回避・全支出可視化・本番公開）** | **個人100万円基準匿名化・3カラム配置・政党縦レーン・重なり解消・D1本番デプロイ**<br>- 同一年度内の個人合算寄付額100万円以上のみ実名表示、100万円未満はノードを維持しつつ `個人（<都道府県>・<記載職業そのまま>）` へ匿名化し D1 実名非格納<br>- 左（純粋な出し手）・中（政治団体＆両面法人）・右（純粋な受け取り手：全費用支出先含む）の3カラム分類と重なり解消レイアウト<br>- 政党グループ固定＋規模順の縦レーン配置（自民→維新→国民…）＆複数政党跨ぎノードの加重重心Y配置<br>- 費目フィルタ・詳細パネル・出典/匿名化ポリシー表示・Cloudflare Workers + D1 本番公開 | プライバシー保護と政治資金（収入・全支出）の透明性を両立したネットワーク可視化アプリの一般公開 | **最優先（v1.0 公開目標）** |
+| **Track [GI-Data-Sync-Maintenance]** | **`[GI]` Giin データ基盤同期メンテナンス運用** | **データ基盤更新時の適宜反映 & 品質ゲート維持**<br>- `[DP]` データ基盤更新時に `seijishikin_summary.js` / `seijishikin_donors.js` 等を再生成・同期<br>- `testing/run_test_suite.py`（Gate 1〜4）による既存ダッシュボードの整合性維持 | 新規開発工数を抑制しつつ、データ基盤の最新化成果を Giin にも継続反映 | **低優先（随時同期）** |
+| **Track [Political-Funds-OCR-Quality]** | **`[DP]` 政治資金収支報告書 OCR精度向上・公的API照合・罫線セル分割基盤** | **ABRジオコーダー住所正規化・法人番号API照合・OpenCV罫線セル分割＆列別プロンプト（Feasibility調査）**<br>- デジタル庁「ABRジオコーダー」（`https://github.com/digital-go-jp/abr-geocoder`）によるOCR住所の自治体名・町字の誤読/表記ゆれ検証・正規化<br>- 国税庁「法人番号システム Web-API」による法人寄附者・支出先法人の商号・所在地照合および読み取り誤り補正<br>- OpenCVモルフォロジー変換（水平・垂直罫線抽出・`findContours` セル切り出し）によるデータの切れ目物理固定のFeasibility調査<br>- 切り出しセル単位の列別プロンプト（「氏名/法人名のみ」「職業のみ」）適用・異常値検出のFeasibility調査 | OCR誤読・隣接列文字混入の構造的抑止、公的マスタ照合による住所・法人名の高精度正規化 | **構想（Phase 2：公開後拡充）** |
+| **Track [Search-Filter-UX]** | **`[GI]` フリーワード検索（漢字・ふりがな）& 出身地フィルタ拡張** | **氏名/ふりがなインクリメンタル検索 & 出身地フィルタ（グラフ連動）**<br>- 氏名・ふりがなによるリアルタイムインクリメンタル検索ボックスの実装<br>- 出身地ドロップダウンフィルタの追加および棒グラフ行クリック時の連動絞り込み | 特定議員の即時検索、出身地軸での議員探索UXの大幅向上 | **低優先（保留）** |
+| **Track [Analytics-Expansion]** | **`[GI]` 属性分析チャートの拡充（学歴・当選回数・年代別）** | **出身校上位ランキング・当選回数分布・年代別ヒストグラム**<br>- 年代別（20代〜80代）の棒グラフ可視化 & 性別色分け切替機能<br>- 出身校別（トップ20等）の棒グラフ可視化<br>- 当選回数別の構成比チャート（新人・中堅・ベテラン比率） | 多角的な議会デモグラフィックス分析ダッシュボードへの進化 | **一部完了(Drop 14) / 低優先（保留）** |
 
 ---
 
 ## 2. 各Trackの詳細
 
-### 【Track: Secondary-Source-Wikipedia】公認二次データソース（Wikipedia/Wikidata）連携基盤
+### 【Track: Search-Filter-UX】`[GI]` フリーワード検索（漢字・ふりがな）& 出身地フィルタ拡張
 
-衆議院・参議院公式サイトの通信障害や公式プロフィールにおける属性記載の欠損に対し、中立かつ網羅的なオープンデータである Wikipedia / Wikidata から安全に属性をフォールバック・補完する。
-
-| CR ID | 分類 | 内容 | 対象ファイル | 状態 |
-|:---:|:---:|:---|:---|:---:|
-| **CR-SW-1** | 二次ソース連携 | **Wikipedia / Wikidata 連携クライアントモジュール（`wiki_client.py`）の新設**<br>Wikidata SPARQL クエリおよび Wikipedia MediaWiki API（Infobox/導入部）から生年月日・出身地・出身校を取得し、ドメインパーサーと連携して正規化するクライアントを実装 | `wiki_client.py`<br>`test_wiki_client.py` | **【完了】 (Drop 8)** |
-| **CR-SW-2** | フォールバック統合 & UI識別 | **`scraper.py` 欠損補完（`--wiki-enrich`）& UIフォント色分けによる出典識別**<br>公式障害時フォールバックと欠損補完コマンド新設。手動保護（`manualLock`）堅持の上、属性別メタデータ（`secondary_fields`）を記録。フロントエンドテーブルにて Wikipedia 由来データを青文字（`.source-wiki`）および凡例で明示 | `scraper.py`<br>`app.js`<br>`index.html`<br>`style.css`<br>`data.js` | **【完了】 (Drop 8)** |
-| **CR-SW-3** | 規約・ドキュメント | **公認二次データソース運用の明文化**<br>`Agent.md` の情報源原則を一次（衆参公式）＋公認二次（Wikipedia/Wikidata）に改訂し、`README.md` に CLI オプションを追記 | `Agent.md`<br>`README.md`<br>`Drops.md` | **【完了】 (Drop 8)** |
-| **CR-SW-4** | 生年月日月日補完 & 色分け | **生年月日の月日・日部分のWikipedia補完 & 生年通常色維持・月日のみ色分けUI**<br>公式プロフィールで年または年月のみ記載の議員に対し、Wikipediaから月日・日を安全補完（年・月一致バリデーション）。UI上は生年を通常色維持し、補完された月日（日）のみを青色フォント（`.source-wiki`）表示 | `wiki_client.py`<br>`scraper.py`<br>`app.js`<br>`index.html`<br>`data.js` | **【完了】 (Drop 9)** |
-
----
-
-### 【Track: Data-Integrity】データ保護・保存堅牢化・リポジトリ整理
-
-`scraper.py` による自動更新時の安全性、手動修正データの非破壊性、およびリポジトリ衛生管理を確立する。
-
-| CR ID | 分類 | 内容 | 対象ファイル | 状態 |
-|:---:|:---:|:---|:---|:---:|
-| **CR-DI-1** | データ保護 | **手動修正データ保護フラグ（`manualLock: true`）の導入**<br>個別ID更新や手動調整を行った議員レコード（33名）に `manualLock: true` を付与し、全件スクレイピング再取得時でも上書き・消失しない保護マージロジックを実装 | `scraper.py`<br>`data.js` | **【完了】 (Drop 7)** |
-| **CR-DI-5** | 自律マージ化 | **`manualLock` 完全撤廃 & クロールルールのインテリジェントマージ化**<br>パーサーの恒久進化と検証により33名の差分ゼロ（100%一致）を確認。属人的な `manualLock` を完全全廃（0件化）し、二次ソース補完属性を自動継承するインテリジェントマージルールへ昇華 | `scraper.py`<br>`data.js`<br>`Agent.md` | **完了(Drop 12)** |
-| **CR-DI-2** | アトミック保存 | **`data.js` のアトミック書き込み（`os.replace`）& `data.json` 廃止**<br>データリソースを `data.js` 1本に集約して `data.json` を廃止。一時ファイル（`.tmp`）へ全量書き出しを行ってからアトミック置換し、保存中断時の破損を防止 | `scraper.py`<br>`app.js` | **【完了】 (Drop 7)** |
-| **CR-DI-3** | リポジトリ整理 | **退避ファイル（`data_full.js`, `data_test.js`）のGit管理除外**<br>手元作業用退避ファイルを `.gitignore` に追加し、コミット対象を公開用 `data.js` のみに集約してリポジトリを軽量化 | `.gitignore` | **【完了】 (Drop 7)** |
-| **CR-DI-4** | 通信ヘッダー | **最新標準ブラウザヘッダー（Chrome 128相当）およびレートリミット厳格化**<br>`GLOBAL_RULES.md` §4 に準拠した標準ヘッダーの適用と、1.0秒以上のアクセススロットリングを維持 | `scraper.py` | **【完了】 (Drop 7)** |
-
----
-
-### 【Track: Testing】統合テストスイート・パーサー回帰テスト基盤構築
-
-正規表現パーサーの変更による既存データの破壊を防ぎ、データ整合性を自動検証する。
-
-| CR ID | 分類 | 内容 | 対象ファイル | 状態 |
-|:---:|:---:|:---|:---|:---:|
-| **CR-TS-1** | パーサー回帰テスト | **生年月日・出身地・出身校抽出パーサーの単体回帰テスト作成**<br>これまでに調整・対応した全例外パターン（ID 036, 070, 234, 315, 477, 546, 591, 594, 621, 633 等）の入力テキストと期待抽出結果を辞書化し、1コマンドで検証するテストを新設 | `testing/test_parsers.py` | 構想 |
-| **CR-TS-2** | 統合テストランナー | **統合テストスイート `testing/run_test_suite.py` の構築**<br>Python構文チェック、データ整合性検証（712名・生年月日形式・欠損チェック）、パーサー回帰テスト、HTML/JSスモークテストを一括実行するランナーを新設 | `testing/run_test_suite.py` | 構想 |
-
----
-
-### 【Track: UI-Consistency-Perf】初回ソート不整合是正・DOM描画最適化・XSS保護
-
-フロントエンド描画の初期整合性を担保し、レンダリングパフォーマンスとセキュリティを強化する。
-
-| CR ID | 分類 | 内容 | 対象ファイル | 状態 |
-|:---:|:---:|:---|:---|:---:|
-| **CR-UI-1** | ソート整合性 | **初回ソート状態とUIヘッダー表示の完全一致**<br>`currentSort`（初期値 `id` 昇順）と初期データ描画時のソート処理を統一し、ヘッダーのソートマークと実際の表示順の不整合を解消 | `app.js` | 構想 |
-| **CR-UI-2** | レンダリング最適化 | **`DocumentFragment` による全議員テーブル一括描画**<br>712件の `<tr>` 要素生成をループ内で都度 `tbody.appendChild` せず、`DocumentFragment` に蓄積して1回のDOM挿入で完了させ、リフローと再描画コストを削減 | `app.js` | 構想 |
-| **CR-UI-3** | セキュリティ | **動的文字列出力のHTMLサニタイズ・エスケープ処理徹底**<br>議員名、会派名、出身校等の動的生成箇所において XSS を防止する安全な出力処理を適用 | `app.js` | 構想 |
-
----
-
-### 【Track: Security-ZAP-DAST】脆弱性スキャン（OWASP ZAP DAST）導入 & セキュリティ強化
-
-Web アプリケーションのセキュリティ品質を客観的・継続的に担保するため、OWASP ZAP（`ghcr.io/zaproxy/zaproxy:stable`）を用いた動的アプリケーションセキュリティテスト（DAST）パイプラインを構築し、静的ホスティング環境（GitHub Pages 等）特有のアラート管理および多層防御を確立する。
-
-| CR ID | 分類 | 内容 | 対象ファイル | 状態 |
-|:---:|:---:|:---|:---|:---:|
-| **CR-SEC-01** | CI/CD パイプライン | **GitHub Actions DAST ワークフロー新設**<br>PR および `main` ブランチプッシュ時のベースラインスキャン（パッシブスキャン中心）、および日曜週次定期フルスキャン（アクティブスキャンを含む詳細診断）を自動実行。High リスク検出時のみ CI 失敗とする判定ゲートを構築 | `.github/workflows/zap-dast.yml` | **【完了】 (Drop 23)** |
-| **CR-SEC-02** | レポート判定 & 安全制約 | **判定スクリプト配備 & 非ローカルスキャン拒否ガード**<br>ZAP レポート（JSON）を集計して High / Medium / Low / Informational を分類判定する `evaluate_zap_report.py` を配備。`--validate-target` オプションにより、`127.0.0.1` / `localhost` / `host.docker.internal` 以外の外部・本番 URL に対する誤スキャンを物理的に拒否するフェイルセーフを実装 | `.zap/evaluate_zap_report.py` | **【完了】 (Drop 23)** |
-| **CR-SEC-03** | ルール制御・チューニング | **スキャンルール制御ファイル（`rules.tsv`）の策定**<br>ローカル一時サーバー特有の無害な検出（Timestamp Disclosure 等）を `IGNORE` 設定し、GitHub Pages などの本番静的ホスティング側で管理されるべきセキュリティヘッダー（CSP, X-Frame-Options, HSTS 等）を `WARN` に設定してノイズを抑制 | `.zap/rules.tsv` | **【完了】 (Drop 23)** |
-| **CR-SEC-04** | ローカル実行支援 | **ローカル Docker 再現スクリプトの配備**<br>Windows PowerShell（`scripts/run-zap-scan.ps1`）および Bash（`scripts/run-zap-scan.sh`）により、ローカル Docker 環境で ZAP スキャンを 1 コマンドで再現・検証可能化 | `scripts/run-zap-scan.ps1`<br>`scripts/run-zap-scan.sh` | **【完了】 (Drop 23)** |
-| **CR-SEC-05** | ドキュメント & ガイド | **セキュリティスキャン仕様書の整備 & README 連携**<br>パイプライン仕様、ローカル実行手順、ルール調整ガイドをまとめた `docs/security-scan.md` を作成し、`README.md` にセクションおよびリンクを追加 | `docs/security-scan.md`<br>`README.md`<br>`.zap/.gitignore` | **【完了】 (Drop 23)** |
-| **CR-SEC-06** | XSS 脆弱性防御 (`BAN-10`) | **DOM-based XSS 対策の網羅徹底（既存連携）**<br>Drop 19〜22 にて `app.js` 内の全 20 箇所の動的文字列埋め込みに `escapeHtml()` を適用済み。`testing/run_test_suite.py`（Gate 1）によりエスケープ漏れ 0 件を静的検査で常時担保 | `app.js`<br>`testing/run_test_suite.py` | **【完了】 (Drop 22)** |
-
-#### 検出アラートの分類と対応方針
-
-ZAP DAST スキャンにより検出される主要なセキュリティアラートに対し、本プロジェクトの構成（静的 HTML/JS/CSS + GitHub Pages ホスティング）を踏まえた対応方針を以下のように定義・実装している：
-
-1. **High リスク (Risk Code 3)**:
-   - **検出実績**: **0 件**。
-   - **対応方針**: High リスクが検出された場合は CI を即時失敗（`exit 1`）とし、脆弱性が解消されるまでマージをブロックする。
-2. **Medium リスク (Risk Code 2)**:
-   - **`90003` (Sub Resource Integrity Attribute Missing)**: Google Fonts 等の外部動的 CDN CSS 読み込みに対する警告。CDN 側で動的にレスポンスが生成されるためハッシュ固定の SRI 付与は行わず、`.zap/rules.tsv` にて管理。
-   - **`10038` (Content Security Policy (CSP) Header Not Set)**: HTTP レスポンスヘッダーによる CSP 未設定に対する警告。静的ホスティング（GitHub Pages）ではサーバー側ヘッダー制御が制限されるため、`.zap/rules.tsv` で `WARN` 設定とし、将来的な `<meta http-equiv="Content-Security-Policy">` タグ導入の検討項目として整理。
-   - **`10020` (Anti-clickjacking Header - X-Frame-Options)**: クリックジャッキング防止ヘッダー未設定に対する警告。GitHub Pages 基盤側で管理されるため、CI 上のローカルサーバーでは `.zap/rules.tsv` にて `WARN` 扱いとする。
-3. **Low / Informational リスク (Risk Code 0〜1)**:
-   - **`10021` (X-Content-Type-Options Header Missing)**, **`10035` (Strict-Transport-Security Header Not Set)**, **`10063` (Permissions-Policy Header Not Set)**, **`90004` (Cross-Domain Misconfiguration)**: 静的ホスティング・CDN プロキシ層で付与・管理されるべきセキュリティヘッダー。`.zap/rules.tsv` にて `WARN` 設定。
-   - **`10096` (Timestamp Disclosure)**, **`10027` (Information Disclosure - Suspicious Comments)**, **`10049` (Storable and Cacheable Content)**, **`10050` (Retrieved from Cache)**: ローカル開発・CI 検証用の Python `http.server` に起因する無害なノイズ。`.zap/rules.tsv` にて `IGNORE` 設定。
-4. **XSS 対策 (`BAN-10`)**:
-   - DAST スキャンの重要対象である Cross-Site Scripting (XSS) に対し、フロントエンド側で全動的データ埋め込み（議員名、会派名、プロフィールURL、生年月日、出身地、出身校等）を `escapeHtml()` でサニタイズ処理。DOM-based XSS の侵入経路を完全に遮断。
-
----
-
-### 【Track: Political-Funds-Data】国会議員関係政治団体 収支報告書 PDF 取得 & ID 紐づけ基盤
-
-総務省公開の政治資金収支報告書（国会議員関係政治団体）PDF をローカル環境へ収集（GitHub 非公開管理）し、PDF 1枚目の候補者情報 OCR 解析と事前構築した国会議員名寄せマスターデータベースの照合を通じて、資料と国会議員 ID の紐づけ管理データを整備する。
-
-| CR ID | 分類 | 内容 | 対象ファイル | 状態 |
-|:---:|:---:|:---|:---|:---:|
-| **CR-PF-01** | GitHub除外 | **ダウンロード資料の Git 管理除外**<br>`.gitignore` に `seijishikin_reports/` を登録し、収集した PDF 群・キャッシュが GitHub にアップロードされないよう制御 | `.gitignore` | **【完了】 (Drop 24)** |
-| **CR-PF-02** | 名寄せマスターDB | **国会議員名寄せマスター DB（`member_name_db.json`）の新設**<br>`data.js` 全 712 名の公式表記名・ふりがな・異体字・通称名・戸籍名（24名の `aliases`）を一元管理し、非破壊更新と同姓同名（議院識別）の検索インデックスを構築 | `member_name_db.py`<br>`member_name_db.json` | **【完了】 (Drop 24)** |
-| **CR-PF-03** | PDF クローラー | **総務省 SS20251128 PDF クローラーの新設**<br>利用規約・`robots.txt` 確認の上、同一ドメイン直列・0.7 秒間隔（最小 0.35 秒ガード）・最新標準ブラウザヘッダー・`403`/`429` 即時中断・アトミック保存・レジューム対応により 672 件すべてを取得 | `download_seijishikin.py` | **【完了】 (Drop 24)** |
-| **CR-PF-04** | PDF OCR・ID紐づけ | **PDF 1枚目 OCR 解析・増分キャッシュ・国会議員 ID 紐づけ出力**<br>ページ回転正規化・水平罫線除去・デュアルクロップ（+ JBIG2 用 `Windows.Data.Pdf` フォールバック）・WinRT OCR バッチ処理および公式一覧クロスチェックを実施。`seijishikin_member_map.json` / `.csv` を出力 | `map_seijishikin_members.py`<br>`seijishikin_member_map.json`<br>`seijishikin_member_map.csv` | **【完了】 (Drop 24)** |
-| **CR-PF-05** | テスト & 仕様文書 | **単体・統合テストおよび利用ガイド・出典記載**<br>クローラー・名寄せDB・OCRパーサー・`.gitignore` 除外・ID参照整合性を検証する単体テストとドキュメント整備 | `testing/test_seijishikin.py`<br>`README.md`<br>`Drops.md` | **【完了】 (Drop 24)** |
-
----
-
-### 【Track: UI-Member-Modal】議員詳細ポップアップモーダル & 一覧列スリム化
-
-一覧テーブルの可読性向上のため、学部名列を一覧テーブルから削除して議員詳細ポップアップモーダルへ集約し、氏名クリックによる詳細閲覧と外部リンクアイコンによる公式プロフィール遷移を両立させる。
-
-| CR ID | 分類 | 内容 | 対象ファイル | 状態 |
-|:---:|:---:|:---|:---|:---:|
-| **CR-MM-01** | 一覧テーブル簡素化 | **一覧テーブルからの学部名列削除（11列→10列）**<br>`#members-table` のヘッダー・行セル・ソート処理から `faculty` 列を除外 | `index.html`<br>`app.js` | **【完了】 (Drop 25)** |
-| **CR-MM-02** | 詳細ポップアップ実装 | **氏名クリック詳細モーダル（`#member-detail-modal`）& 外部リンクアイコン維持**<br>氏名ボタンクリックでふりがな・学部名含む全10項目を表示（`formatMemberAttributes` 共通化、`×`/背景/`Escape` で閉じる）。横の `🔗` で公式ページ遷移を維持 | `index.html`<br>`app.js`<br>`style.css` | **【完了】 (Drop 25)** |
-| **CR-MM-03** | テスト & 品質ゲート | **モーダル描画・列数テスト追加 & Design Quality Gate 検証**<br>`test_render_runtime.js` に 10 列検証・開閉テストを追加、`run_test_suite.py` に DOM 存在・非存在チェックを追加 | `testing/test_render_runtime.js`<br>`testing/run_test_suite.py` | **【完了】 (Drop 25)** |
-
----
-
-### 【Track: UI-Birthplace-Chart】出身地別グラフの地域順デフォルト化 & 日本国外表現統一
-
-出身地別データ（棒グラフ）および出身地表示全般において、デフォルト並び順を地域順とし、「外国」の表記を「日本国外」に統一するとともに、0件である「不明」項目を非表示とする。
-
-| CR ID | 分類 | 内容 | 対象ファイル | 状態 |
-|:---:|:---:|:---|:---|:---:|
-| **CR-BC-01** | 並び順デフォルト | **出身地別棒グラフの地域順デフォルト化**<br>`#birthplace-sort` の初期選択を `geo`（地域順：北海道〜沖縄・日本国外）へ変更 | `index.html`<br>`app.js` | **【完了】 (Drop 26)** |
-| **CR-BC-02** | 表現統一・再発防止 | **「外国」→「日本国外」への表現統一（パーサー・データ・UI）**<br>`extract_birthplace()` の返却値を `"日本国外"` に変更（再発防止）、`data.js` の既存 4 件をアトミック置換、`PREFECTURE_ORDER`・選択肢・フィルタ・詳細表示を「日本国外」へ統一し `normalizeBirthplace()` 互換正規化を実装 | `parsers.py`<br>`data.js`<br>`index.html`<br>`app.js`<br>`AGENTS.md` | **【完了】 (Drop 26)** |
-| **CR-BC-03** | 不明非表示 & テスト | **「不明」0件前提非表示化 & 回帰テスト拡充**<br>`PREFECTURE_ORDER`（47都道府県＋日本国外の48区分）および棒グラフ・フィルタ描画から「不明」を除外し、`test_parsers.py`・`test_birthplace_chart.js` で地域順・48行表示・非表示を検証 | `app.js`<br>`test_parsers.py`<br>`testing/test_birthplace_chart.js`<br>`README.md` | **【完了】 (Drop 26)** |
-
----
-
-### 【Track: UI-Political-Funds-List】個別リスト 政治団体名・令和6年収支額表示 & ポップアップ内訳
-
-総務省公表令和6年分政治資金収支報告書 PDF の2ページ目（「収支の総括表」）から「本年の収入額」「支出総額」を全件抽出し、個別リストへの政治団体名・令和6年収支額表示（複数団体は改行並記＋合算表示）および議員詳細ポップアップ内の団体別内訳表示を実現する。
-
-| CR ID | 分類 | 内容 | 対象ファイル | 状態 |
-|:---:|:---:|:---|:---|:---:|
-| **CR-PF-01** | 収支抽出・検算パイプライン | **PDF 2ページ目「収支の総括表」WinRT OCR 抽出 & 会計恒等式100%検算**<br>傾き補正・桁マス罫線除去・帯連結画像 OCR・複数バリエーション交差検証・3/4/5ページ目フォールバック・精査済オーバライド辞書により紐づけ済 441 団体（299 名）すべてを 100% 検算確定し、`seijishikin_summary.js` および `seijishikin_member_map.json` / `.csv` をアトミック生成 | `extract_seijishikin_finance.py`<br>`seijishikin_summary.js`<br>`seijishikin_member_map.json`<br>`seijishikin_member_map.csv` | **【完了】 (Drop 27)** |
-| **CR-PF-02** | 個別リスト列拡張 | **一覧テーブル 13列化（「政治団体」「R6収入額」「R6支出額」）& ソート機能**<br>一覧テーブルヘッダー・データ行へ 3 列を追加し、出典注記を掲示。複数団体保有議員（112名）は団体名を `.org-name-list` で改行並記し金額を合算表示。R6収入額/支出額ソート時は未該当 `-` (`null`) を昇順/降順問わず末尾固定 | `index.html`<br>`app.js`<br>`style.css` | **【完了】 (Drop 27)** |
-| **CR-PF-03** | ポップアップ内訳表示 | **議員詳細ポップアップ内の団体別収支テーブル & PDF 外部リンク実装**<br>`openMemberModal` / `buildModalFinanceSection()` に団体別の令和6年収入額・支出額・総務省 PDF 直リンク・2団体以上の `合計` 行（未該当時は注記）を追加。Light / Dark 両トークン対応・`escapeHtml` 適用 | `app.js`<br>`style.css` | **【完了】 (Drop 27)** |
-| **CR-PF-04** | 単体・描画回帰テスト | **数値抽出・空白誤読ガード・検算・合算・13列/ソート/モーダルテスト拡充**<br>`test_seijishikin.py` に `TestFinanceExtraction`（7ケース）、`test_render_runtime.js` に 13 列・複数団体並記・ソート・ポップアップ内訳検証を追加し、Design Quality Gate（Gate 1〜4）全合格 | `testing/test_seijishikin.py`<br>`testing/test_render_runtime.js`<br>`README.md`<br>`Drops.md` | **【完了】 (Drop 27)** |
-
----
-
-### 【Track: UI-Wide-And-Annual-Funds】13列見切れ解消（ワイドレイアウト）& 次年度URL連携・複数年度切替対応
-
-個別リスト 13 列の右端見切れ・縦文字折り返しを解消するとともに、総務省ホームページで次年度（令和7年分等）の収支報告書一覧 URL が公開された際に、既存過去年度を保持したまま URL 連携1コマンド（＋未確定 PDF の目視確認シート出力・再ビルド）で反映・年度切替閲覧できるよう整備する。
-
-| CR ID | 分類 | 内容 | 対象ファイル | 状態 |
-|:---:|:---:|:---|:---|:---:|
-| **CR-WA-01** | ワイドレイアウト・見切れ解消 | **最大幅 `1520px` 拡張 & 13列セル余白/改行最適化**<br>`.header-container`/`.container` を `1520px` へ拡張、`#members-table` のセル余白・文字サイズ・短い属性列の `white-space: nowrap`・`出身校`/`政治団体` 折り返し上限幅を調整し PC 画面の見切れ・縦折り返しを解消 | `style.css` | **【完了】 (Drop 28)** |
-| **CR-WA-02** | 次年度URL一括更新基盤 | **年度別補正 JSON 外出し & URL 連携ワンストップ CLI (`update_seijishikin_year.py`) 新設**<br>`SS20251128.json`（138件）外出し、`download_seijishikin.py`/`map_seijishikin_members.py`/`extract_seijishikin_finance.py` の公開ID・年度引数化、複数年度マージ、未確定レビューシート（`review_pending.json` / `review_sheet_*.png`）出力を実装 | `update_seijishikin_year.py`<br>`seijishikin_overrides/SS20251128.json`<br>`download_seijishikin.py`<br>`map_seijishikin_members.py`<br>`extract_seijishikin_finance.py` | **【完了】 (Drop 28)** |
-| **CR-WA-03** | 複数年度切替 UI | **複数年度 `seijishikin_summary.js` 対応 & フィルタ/モーダル内年度切替**<br>`#filter-fiscal-year`（デフォルト最新年度）および動的ヘッダー（`R○収入額`/`R○支出額`）・出典注記・詳細ポップアップ内 `.modal-finance-year-tabs` を実装 | `index.html`<br>`app.js`<br>`style.css`<br>`seijishikin_summary.js` | **【完了】 (Drop 28)** |
-| **CR-WA-04** | 手順書・回帰テスト拡充 | **次年度運用ガイド整備 & 複数年度・公開ID・レビュー出力テスト追加**<br>`docs/seijishikin-annual-update.md` 新設、`AGENTS.md` §5 追記、`test_seijishikin.py`（26件）・`test_render_runtime.js` 複数年度切替テスト拡充 | `docs/seijishikin-annual-update.md`<br>`AGENTS.md`<br>`testing/test_seijishikin.py`<br>`testing/test_render_runtime.js`<br>`README.md`<br>`Drops.md` | **【完了】 (Drop 28)** |
-
----
-
-### 【Track: Nationwide-Political-Funds-R7】全国（総務省＋47都道府県選管）令和7年分 政治資金収支報告書収集・Giin反映
-
-総務省（`SS20261127`）および全47都道府県選挙管理委員会の公式公表ページ（`R7_Pages.csv`）から令和7年（2025年）分政治資金収支報告書 PDF を負荷分散（ラウンドロビン・ホスト直列レート制御）かつ重複・過年度整理付きで網羅収集し、段階的に国会議員名寄せ・収支額抽出を経て Giin ダッシュボードへ反映する。
-
-| CR ID | 分類 | 内容 | 対象ファイル | 状態 |
-|:---:|:---:|:---|:---|:---:|
-| **CR-NPF-01** | 一覧生成・既存照合 | **全国48ソース URL一覧生成 & 既ダウンロード照合（`build_r7_download_list.py`）**<br>`DIRECT`/`HOP1`/`KVIEWER`（岩手県）・北海道14支所2ホップ・東京都 Liferay `/documents/d/senkyo/`・佐賀県部分一致に対応し、`2025_download_list.csv`（54,283件）と既存一致照合（`2025_全国_` → `2025_総務省_` 正規化含む）を実装 | `build_r7_download_list.py`<br>`R7_Pages.csv` | **【完了】 (Drop 29)** |
-| **CR-NPF-02** | 既存ファイル年度精査 | **過年度報告書退避・非報告書/破損削除（`audit_existing_reports.py`）**<br>リスト外 1,112件に対し `pypdf` テキスト抽出＋分割画像対応ページ全体 WinRT レンダリング・OCR（分冊判定含む）を実施し、過年度 383件を `Reports/<YYYY>/` へ移動、対象外・破損 125件を削除 | `audit_existing_reports.py` | **【完了】 (Drop 29)** |
-| **CR-NPF-03** | ラウンドロビン PDF収集 | **ホスト分散ダウンロード・一時404再試行・CSVロック耐性（`download_r7_reports.py`）**<br>48ソース ラウンドロビンキュー、`HostRateLimiter`（`delay >= 0.35s`）、`retry_on_404`（東京都 CloudFront 一時 404 232件を完全回収）、`--source` 絞込、CSV ロック耐性、単体テスト 9件および `.gitignore`（`Reports/` 除外）を整備 | `download_r7_reports.py`<br>`.gitignore`<br>`testing/test_r7_pipeline.py` | **【完了】 (Drop 29)** |
-| **CR-NPF-04** | OCR・名寄せ・DB化 | **全国令和7年分（総務省＋47都道府県選管）PDF の国会議員 ID 名寄せ・DB統合**<br>総務省 `SS20261127`（474団体・326名）＋47都道府県 R7 優先対象 1,720件から国会議員関係 818団体（314名）を名寄せし、非公開/公開 SQLite DB（`political_funds_db.py`）へ統合 | `extract_prefecture_r7.py`<br>`political_funds_db.py`<br>`member_name_db.json` | **【完了】 (Drop 31)** |
-| **CR-NPF-05** | 収支・寄附抽出＆UI反映 | **令和7年分 収支検算・(その7)寄附明細抽出・複数年度 JS/UI 切替反映**<br>総務省 R7 474件を `seijishikin_overrides/SS20261127.json`（136件）含む 100% 検算確定（7,965件寄附明細）、都道府県 R7 219件2P検算＋2,584件寄附明細を抽出し、`seijishikin_summary.js` / `seijishikin_donors.js` / `app.js` 複数年度切替に反映 | `extract_seijishikin_donors.py`<br>`seijishikin_overrides/SS20261127.json`<br>`seijishikin_summary.js`<br>`seijishikin_donors.js`<br>`app.js` | **【完了】 (Drop 31)** |
-
----
-
-### 【Track: Donor-Analytics-And-Privacy-DB】二層SQLite DB（非公開/公開分離）・寄附者統計分析・個人/団体別 寄附先逆引き UI
-
-政治資金収支報告書（その7 寄附の内訳）の寄附者情報を、詳細住所（市区町村以下）を保持する**非公開用 SQLite DB**（`data/private/`・Git除外）と、詳細住所カラムを物理除外した**公開用 SQLite DB**（`data/political_funds_public.db`）および Web 配信用データ（`seijishikin_donors.js`）に厳格分離し、Web 上で政治家全体／政党別／政治家別の寄附者分析（ユニーク人数・平均寄附額・職業割合・都道府県割合）および個人・団体別の寄附先逆引き参照を実現する。
-
-| CR ID | 分類 | 内容 | 対象ファイル | 状態 |
-|:---:|:---:|:---|:---|:---:|
-| **CR-DA-01** | 二層SQLite DB基盤 | **非公開DB・公開DB分離設計 & 詳細住所物理除外エクスポート**<br>`political_funds_db.py` に `donors` / `organization_politician_links` / `income_details` / `expense_details` および集計ビューを整備。詳細住所ベースの匿名名寄せキー（`donor_key`）、都道府県・職業正規化、公開用 DB 作成時における `full_address`/`payer_address`/`payee_address` 物理除外、`data/private/` の `.gitignore` 除外を実装 | `.gitignore`<br>`political_funds_db.py`<br>`data/political_funds_public.db`<br>`seijishikin_donors.js` | **【完了】 (Drop 30)** |
-| **CR-DA-02** | R6 寄附明細抽出 | **総務省 R6 441団体 PDF「(その7) 寄附の内訳」自動抽出 & 名寄せ登録**<br>`extract_seijishikin_donors.py` を新設し、`(その8)` 以降スキップのプログレッシブウィンドウ WinRT 描画・OCR（ワード座標＋2行折り返し結合＋誤認識合計/個人上限異常値除外）で `9,735` 件の寄附明細・`4,934` 名寄せ寄附者を抽出 | `extract_seijishikin_donors.py` | **【完了】 (Drop 30)** |
-| **CR-DA-03** | 寄附者分析 & 逆引きUI | **全体/政党/政治家別分析・個人/団体逆引き検索・モーダル内訳表示**<br>`index.html`/`app.js`/`style.css` に `#donor-analytics-section`（KPI4カード・職業割合/都道府県割合棒グラフ）、`#donor-lookup-section`（逆引き検索＆議員リンク）、`#member-detail-modal` 寄附者内訳を追加（`escapeHtml` 72箇所・Light/Dark両対応・詳細住所非表示） | `index.html`<br>`app.js`<br>`style.css` | **【完了】 (Drop 30)** |
-| **CR-DA-04** | 検証テスト一式 | **DB個人情報除外・抽出パーサー・描画・実ブラウザ検証**<br>`test_political_funds_db.py`（5件）、`test_extract_donors.py`（3件）、`test_render_runtime.js`、Gate 1〜4 および実ブラウザ（Light/Dark/逆引き/モーダル）で検証 | `testing/test_political_funds_db.py`<br>`testing/test_extract_donors.py`<br>`testing/test_render_runtime.js` | **【完了】 (Drop 30)** |
-
----
-
-### 【Track: Search-Filter-UX】フリーワード検索（漢字・ふりがな）& 出身地フィルタ拡張
+> [!NOTE]
+> `[GI]` Giin の新規UI機能開発は当面 **低優先（保留）** としています。
 
 議員一覧テーブルの探索性と利便性を向上させる。
 
 | CR ID | 分類 | 内容 | 対象ファイル | 状態 |
 |:---:|:---:|:---|:---|:---:|
-| **CR-SF-1** | フリーワード検索 | **氏名・ふりがなリアルタイムインクリメンタル検索の実装**<br>データ内に保持されている `furigana` および `name` を対象にした検索インプットを追加し、即時絞り込みを実現 | `index.html`<br>`app.js`<br>`style.css` | 構想 |
-| **CR-SF-2** | 出身地フィルタ | **出身地ドロップダウンフィルタ新設 & 棒グラフクリック連動**<br>47都道府県・外国・不明の出身地フィルタを選択可能にし、さらに棒グラフの地域バーをクリックした際にもテーブルが該当地域で自動絞り込まれるインタラクションを追加 | `index.html`<br>`app.js` | **一部完了(Drop 10)**<br>(フィルタ配備済) |
+| **CR-SF-1** | フリーワード検索 | **氏名・ふりがなリアルタイムインクリメンタル検索の実装**<br>データ内に保持されている `furigana` および `name` を対象にした検索インプットを追加し、即時絞り込みを実現 | `index.html`<br>`app.js`<br>`style.css` | 低優先（保留） |
+| **CR-SF-2** | 出身地フィルタ | **出身地ドロップダウンフィルタ新設 & 棒グラフクリック連動**<br>47都道府県・外国・不明の出身地フィルタを選択可能にし、さらに棒グラフの地域バーをクリックした際にもテーブルが該当地域で自動絞り込まれるインタラクションを追加 | `index.html`<br>`app.js` | **一部完了(Drop 10)**<br>(フィルタ配備済・残低優先保留) |
 | **CR-SF-3** | ソート項目拡張 | **氏名・会派・学部名のテーブルソート機能新設**<br>個別リストテーブルにおいて、氏名（五十音/漢字順）、会派名、学部名（空欄末尾制御）での昇順・降順ソートを可能にし、回遊性を向上 | `index.html`<br>`app.js` | **完了(Drop 10)** |
 | **CR-SF-4** | 性別属性拡張 | **性別（男性/女性）属性の追加 & ソート・フィルタ & サマリー比率表示**<br>Wikipedia/Wikidata より全議員の性別を100%収集し、個別リストへの性別列追加（指定順序配置）、性別フィルタ、性別ソート、サマリー女性比率表示を実装 | `wiki_client.py`<br>`scraper.py`<br>`data.js`<br>`index.html`<br>`app.js` | **完了(Drop 11)** |
 
 ---
 
-### 【Track: Analytics-Expansion】属性分析チャートの拡充（学歴・当選回数・年代別）
+### 【Track: Analytics-Expansion】`[GI]` 属性分析チャートの拡充（学歴・当選回数・年代別）
+
+> [!NOTE]
+> `[GI]` Giin の新規UI機能開発は当面 **低優先（保留）** としています。
 
 「国会議員 属性データ可視化ダッシュボード」として、より多面的な統計インサイトを提供する。
 
 | CR ID | 分類 | 内容 | 対象ファイル | 状態 |
 |:---:|:---:|:---|:---|:---:|
-| **CR-AE-1** | 学歴ランキング | **出身大学・学校別の上位ランキング棒グラフ**<br>議員数の多い出身校上位20校の分布と構成比を可視化 | `index.html`<br>`app.js` | 構想 |
-| **CR-AE-2** | 世代構成分析 | **年代別（20代〜80代）ヒストグラム & 当選回数別構成比**<br>衆参両院・会派別の世代別分布および当選回数階層（1〜3回、4〜7回、8回以上等）の構成比を表示 | `index.html`<br>`app.js` | 構想 |
+| **CR-AE-1** | 学歴ランキング | **出身大学・学校別の上位ランキング棒グラフ**<br>議員数の多い出身校上位20校の分布と構成比を可視化 | `index.html`<br>`app.js` | 低優先（保留） |
+| **CR-AE-2** | 世代構成分析 | **年代別（20代〜80代）ヒストグラム & 当選回数別構成比**<br>衆参両院・会派別の世代別分布および当選回数階層（1〜3回、4〜7回、8回以上等）の構成比を表示 | `index.html`<br>`app.js` | 低優先（保留） |
 
 ---
 
-### 【Track: Political-Funds-OCR-Quality】政治資金収支報告書 OCR精度向上・公的API照合・罫線セル分割基盤
+### 【Track: DP-Expense-And-Prefecture】`[DP]` 全支出明細データ化（経常経費＋政治活動費）& 47都道府県データ拡充
+
+FundMesh 公開および政治資金全体の透明化に向けて、これまで寄附（収入・寄附交付金）中心だったデータ抽出を全支出明細（経常経費・政治活動費の全費目）へ拡張し、あわせて総務省届出分に加えて都道府県選管届出分を段階的にデータ化する。
+
+| CR ID | 分類 | 内容 | 対象ファイル | 状態 |
+|:---:|:---:|:---|:---|:---:|
+| **CR-DP-01** | 全支出明細抽出（R7最優先） | **経常経費（その14）・政治活動費（その15）の全費目抽出 & 集約補完**<br>令和7年（R7）分を最優先とし、個別明細が記載される全費目（`(その14)` 経常経費の明細＋`(その15)` 政治活動費の全費目：組織活動費・選挙関係費・機関紙誌発行その他の事業費・調査研究費・寄附交付金・その他の経費）を WinRT OCR で抽出・検算する。明細のない人件費・光熱水費・記載基準未満支出は「その他の支出」集約レコードとして検算補完する | `extract_expense_grants.py`（拡張または新規抽出スクリプト）<br>`political_funds_db.py` | 最優先（Phase 1） |
+| **CR-DP-02** | 支出先名寄せ・統合ビュー | **支出先法人・団体の名寄せ & `expense_details` / `v_org_fund_flows` 統合**<br>Phase 1 では既存の WinRT OCR＋ルール/類似度ベースの支出先法人・団体名寄せを実装し、全費目の支出先を `expense_details` および `v_org_fund_flows` へ統合する（公開用DB・CSV・D1における `payee_address` 等の詳細住所物理除外ルールを維持） | `donor_name_normalizer.py`<br>`political_funds_db.py` | 最優先（Phase 1） |
+| **CR-DP-03** | 都道府県主要団体（Phase 1） | **47都道府県 R7 主要団体（国会議員関係・政党支部等）の寄附・全支出データ化**<br>FundMesh 初回公開（Phase 1）に間に合わせる範囲として、総務省全件に加え 47都道府県 R7 分のうち国会議員関係政治団体・政党支部等の主要団体について寄附明細および全支出明細をデータ化し、公開DB・CSVへ同期する | `extract_prefecture_r7.py`<br>`political_funds_db.py`<br>`data/political_funds_public.db` | 最優先（Phase 1） |
+| **CR-DP-04** | 全国全団体拡充（Phase 2） | **47都道府県 全団体（約5.2万件 PDF）の寄附・全支出データ化**<br>FundMesh v1.0 公開後の Phase 2 として、残余の都道府県選管届出全団体（約5.2万件）へ寄附・全支出抽出と名寄せを段階的に拡大する | `extract_prefecture_r7.py`<br>`political_funds_db.py` | 構想（Phase 2） |
+
+---
+
+### 【Track: FM-Public-Launch】`[FM]` FundMesh v1.0 公開基盤（匿名化・3カラム政党縦レーン・重なり回避・全支出可視化・本番公開）
+
+`D:\dev\Giin\data\political_funds_public.db` をソースとし、プライバシー保護（100万円未満の個人寄附者匿名化）と視認性の高いネットワークレイアウト（左＝純粋な出し手、中＝政治団体・両面法人、右＝純粋な受け取り手、政党別縦レーン配置、ノード重なり解消）を備えた上で Cloudflare Workers + D1 へ本番公開する。
+
+| CR ID | 分類 | 内容 | 対象ファイル | 状態 |
+|:---:|:---:|:---|:---|:---:|
+| **CR-FM-01** | 個人情報保護・匿名化 | **個人寄附者の100万円合算基準実名表示 & 100万円未満のD1実名非格納匿名化**<br>同一年度内の個人合算寄付額（複数団体への合計含む）が **100万円以上** の個人のみ個人名を表示し、100万円未満は個人ごとのノードを維持しつつ `個人（<都道府県>・<収支報告書記載の職業そのまま: donors.occupation_raw>）` の形式で匿名表示する。`export_from_giin.py`（D1エクスポート層）で100万円未満の個人実名を Cloudflare D1 テーブル自体に一切格納せず、検索対象からも完全に除外する | `d:\dev\FundMesh\scripts\export_from_giin.py`<br>`d:\dev\FundMesh\migrations/` | 最優先（v1.0） |
+| **CR-FM-02** | 3カラム役割配置 | **左（出し手）・中（政治団体等）・右（受け取り手）の3カラム分類**<br>政治団体以外で純粋な資金の出し手（INのみ：寄附を行う個人・法人）を左カラム、政党・政治団体および出し手と受け取り手を兼ねる法人を中央カラム、政治団体以外で純粋な資金の受け取り手（OUT先：寄附の受取先だけでなく経常経費・政治活動費を含む全費用の支出先法人等）を右カラムに配置する | `d:\dev\FundMesh\scripts\export_from_giin.py` | 最優先（v1.0） |
+| **CR-FM-03** | 政党別縦レーン配置 | **政党グループ固定順＋規模順の縦レーン配置 & 跨ぎノード加重重心Y**<br>中央の政治団体クラスタを政党ごとに固めて縦に配置する（例: 上から 自民 → 維新 → 国民 → 立憲 → 公明 → 参政 → 共産 → いのち → 保守 → 社民 → みらい → その他/無所属の固定グループ＋規模順）。複数政党にまたがる出し手・受け取り手は接続先政党レーンの金額加重重心Y（または最大金額先レーン）に配置し、政党間の視認性を確保する | `d:\dev\FundMesh\scripts\export_from_giin.py` | 最優先（v1.0） |
+| **CR-FM-04** | ノード重なり回避 | **空間グリッド／反発衝突解消によるノード完全重なり防止**<br>`export_from_giin.py` の事前座標計算にて、各カラム・政党レーン内でノード描画半径および余白を考慮した空間グリッド／反発ベースの衝突解消を実行し、ノード同士が完全に重なる状態を防止する | `d:\dev\FundMesh\scripts\export_from_giin.py` | 最優先（v1.0） |
+| **CR-FM-05** | UI機能・ポリシー明示 | **費目フィルタ・詳細パネル内訳・出典/免責/匿名化ポリシー表示**<br>費目（寄附／経常経費／政治活動費）ごとのフィルタリング、ノード/エッジ選択時の詳細パネル（支出・寄附内訳）表示、および総務省/都道府県選管の出典・免責・100万円未満個人匿名化ポリシーの明示を実装する | `d:\dev\FundMesh\src/`<br>`d:\dev\FundMesh\worker/` | 最優先（v1.0） |
+| **CR-FM-06** | 本番デプロイ・公開 | **Cloudflare Workers + D1 本番構築・シード投入・v1.0 公開**<br>Cloudflare D1 本番 DB 作成・マイグレーション・シード投入・Workers デプロイおよび本番動作・検索/匿名化/描画パフォーマンス検証を実施し、FundMesh v1.0 を公開する | `d:\dev\FundMesh\wrangler.jsonc`<br>`d:\dev\FundMesh\scripts\seed_d1.py` | 最優先（v1.0） |
+
+---
+
+### 【Track: GI-Data-Sync-Maintenance】`[GI]` Giin データ基盤同期メンテナンス運用
+
+Giin（国会議員 属性データ可視化ダッシュボード）は当面新規機能開発を行わず低優先（保守運用）とし、`[DP]` データ基盤側の更新（全支出データ・都道府県データ・次年度更新等）が行われた際に、既存の同期生成物および品質ゲートを維持する。
+
+| CR ID | 分類 | 内容 | 対象ファイル | 状態 |
+|:---:|:---:|:---|:---|:---:|
+| **CR-GI-01** | データ同期・品質維持 | **データ基盤更新時の Giin 向け JS 再生成・ゲート検証**<br>`[DP]` の更新時に `seijishikin_summary.js` / `seijishikin_donors.js` 等を適宜再生成して Giin へ反映し、`testing/run_test_suite.py`（Gate 1〜4）および `test_seijishikin.py` の全合格を維持する | `political_funds_db.py`<br>`seijishikin_summary.js`<br>`seijishikin_donors.js`<br>`testing/run_test_suite.py` | 低優先（随時同期） |
+
+---
+
+### 【Track: Political-Funds-OCR-Quality】`[DP]` 政治資金収支報告書 OCR精度向上・公的API照合・罫線セル分割基盤
+
+> [!NOTE]
+> 本 Track は **Phase 2（FundMesh v1.0 公開後の精度継続向上）** として位置づけます。Phase 1 は既存の WinRT OCR＋ルール/類似度ベースの名寄せで先行推進します。
 
 政治資金収支報告書の「寄附の内訳」等において、個人は「氏名・住所・職業」、法人は「名称・主たる事務所の所在地・代表者の氏名」が表形式で記載される特性を踏まえ、公的マスタ照合（ABRジオコーダー・国税庁 法人番号システム Web-API）および OpenCV 罫線抽出による物理セル分割・列別プロンプトの適用可能性（Feasibility）を検証・実装し、OCR 読み取り誤りや隣接列への文字混入を構造的に抑止する。
 
 | CR ID | 分類 | 内容 | 対象ファイル | 状態 |
 |:---:|:---:|:---|:---|:---:|
-| **CR-OQ-01** | 住所正規化（ABRジオコーダー） | **デジタル庁「ABRジオコーダー」によるOCR住所の検証・正規化**<br>デジタル庁の住所正規化ツール「ABRジオコーダー」（`https://github.com/digital-go-jp/abr-geocoder`）を利用し、OCR結果に含まれる自治体名・町字の誤読や表記ゆれを検証・正規化する | `political_funds_db.py`<br>`extract_seijishikin_donors.py` | 構想 |
-| **CR-OQ-02** | 法人照合・補正（法人番号API） | **国税庁「法人番号システム Web-API」による商号・所在地照合と読み取り誤り補正**<br>寄附者等が法人（`法人その他の団体` 等）の場合、国税庁「法人番号システム Web-API」を通じて商号および所在地を照合し、OCRによる法人名・所在地の読み取り誤りを補正する | `donor_name_normalizer.py`<br>`political_funds_db.py` | 構想 |
-| **CR-OQ-03** | 罫線認識・セル分割【Feasibility調査】 | **OpenCV モルフォロジー変換による罫線抽出とセル切り出しの Feasibility 調査**<br>スキャンPDF（画像）に対し、以下の手順でデータの切れ目を物理的に固定できるか技術検証（Feasibility調査）を行う：<br>1. 画像をグレースケール化および二値化する<br>2. 横長の構造要素（カーネル）で収縮（`erode`）・膨張（`dilate`）を適用し水平線を抽出、縦長の構造要素で垂直線を抽出する<br>3. 抽出した罫線の交点や輪郭（`findContours`）から各セルの矩形座標を算出し、セル単位または行単位で画像を切り出して OCR または Vision モデルへ渡す | `extract_seijishikin_donors.py` | 構想（Feasibility調査予定） |
-| **CR-OQ-04** | 列別プロンプト・異常値検出【Feasibility調査】 | **列単位のコンテキスト限定プロンプト適用と異常値検出の Feasibility 調査**<br>罫線で切り出したセルごとに「氏名（または法人名）のみ」「職業のみ」と抽出対象を限定する列別プロンプトを適用して読み取らせることで、隣接列の文字や記号の混入を抑制できるか技術検証（Feasibility調査）を行う | `extract_seijishikin_donors.py` | 構想（Feasibility調査予定） |
+| **CR-OQ-01** | 住所正規化（ABRジオコーダー） | **デジタル庁「ABRジオコーダー」によるOCR住所の検証・正規化**<br>デジタル庁の住所正規化ツール「ABRジオコーダー」（`https://github.com/digital-go-jp/abr-geocoder`）を利用し、OCR結果に含まれる自治体名・町字の誤読や表記ゆれを検証・正規化する | `political_funds_db.py`<br>`extract_seijishikin_donors.py` | 構想（Phase 2） |
+| **CR-OQ-02** | 法人照合・補正（法人番号API） | **国税庁「法人番号システム Web-API」による商号・所在地照合と読み取り誤り補正**<br>寄附者等が法人（`法人その他の団体` 等）の場合、国税庁「法人番号システム Web-API」を通じて商号および所在地を照合し、OCRによる法人名・所在地の読み取り誤りを補正する | `donor_name_normalizer.py`<br>`political_funds_db.py` | 構想（Phase 2） |
+| **CR-OQ-03** | 罫線認識・セル分割【Feasibility調査】 | **OpenCV モルフォロジー変換による罫線抽出とセル切り出しの Feasibility 調査**<br>スキャンPDF（画像）に対し、以下の手順でデータの切れ目を物理的に固定できるか技術検証（Feasibility調査）を行う：<br>1. 画像をグレースケール化および二値化する<br>2. 横長の構造要素（カーネル）で収縮（`erode`）・膨張（`dilate`）を適用し水平線を抽出、縦長の構造要素で垂直線を抽出する<br>3. 抽出した罫線の交点や輪郭（`findContours`）から各セルの矩形座標を算出し、セル単位または行単位で画像を切り出して OCR または Vision モデルへ渡す | `extract_seijishikin_donors.py` | 構想（Phase 2・Feasibility調査予定） |
+| **CR-OQ-04** | 列別プロンプト・異常値検出【Feasibility調査】 | **列単位のコンテキスト限定プロンプト適用と異常値検出の Feasibility 調査**<br>罫線で切り出したセルごとに「氏名（または法人名）のみ」「職業のみ」と抽出対象を限定する列別プロンプトを適用して読み取らせることで、隣接列の文字や記号の混入を抑制できるか技術検証（Feasibility調査）を行う | `extract_seijishikin_donors.py` | 構想（Phase 2・Feasibility調査予定） |
 
 ---
 
