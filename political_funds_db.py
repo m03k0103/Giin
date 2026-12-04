@@ -99,22 +99,42 @@ PREFECTURES: List[Tuple[str, str, str]] = [
 
 PREF_NAME_TO_CODE: Dict[str, str] = {name: code for code, name, _ in PREFECTURES}
 
+def load_party_colors(palette_path: Optional[str] = None) -> Dict[str, str]:
+    """party_colors.js（唯一のカラーパレット定義）から政党別 HEX カラーを読み込む。"""
+    target = palette_path or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'party_colors.js')
+    if not os.path.exists(target):
+        return {}
+    try:
+        with open(target, 'r', encoding='utf-8') as f:
+            raw = f.read()
+        m = re.search(r'window\.PARTY_COLOR_MAP\s*=\s*(\{.*?\})\s*;', raw, re.DOTALL)
+        if m:
+            data = json.loads(m.group(1))
+            if isinstance(data, dict):
+                return {str(k): str(v) for k, v in data.items()}
+    except Exception:
+        pass
+    return {}
+
+
+_PARTY_COLOR_MAP: Dict[str, str] = load_party_colors()
+
 PARTIES: List[Tuple[str, str, str]] = [
-    ('自民', '自由民主党', '#3CA324'),
-    ('立憲', '立憲民主党', '#004098'),
-    ('維新', '日本維新の会', '#6FBA2C'),
-    ('国民', '国民民主党', '#F8BC00'),
-    ('公明', '公明党', '#F55881'),
-    ('参政', '参政党', '#D85D0F'),
-    ('みらい', 'チームみらい', '#66FFCC'),
-    ('共産', '日本共産党', '#DB001C'),
-    ('いのち', 'いのちの党（旧・れいわ新選組）', '#E4027E'),
-    ('社民', '社会民主党', '#01A8EC'),
-    ('保守', '日本保守党', '#0A82DC'),
-    ('中道', '中道改革連合', '#0073BD'),
-    ('民主改革の会', '民主改革の会', '#1FACE0'),
-    ('沖縄', '沖縄の風', '#0284C7'),
-    ('無所属', '無所属', '#64748B'),
+    ('自民', '自由民主党', _PARTY_COLOR_MAP.get('自民', '#64748B')),
+    ('立憲', '立憲民主党', _PARTY_COLOR_MAP.get('立憲', '#64748B')),
+    ('維新', '日本維新の会', _PARTY_COLOR_MAP.get('維新', '#64748B')),
+    ('国民', '国民民主党', _PARTY_COLOR_MAP.get('国民', '#64748B')),
+    ('公明', '公明党', _PARTY_COLOR_MAP.get('公明', '#64748B')),
+    ('参政', '参政党', _PARTY_COLOR_MAP.get('参政', '#64748B')),
+    ('みらい', 'チームみらい', _PARTY_COLOR_MAP.get('みらい', '#64748B')),
+    ('共産', '日本共産党', _PARTY_COLOR_MAP.get('共産', '#64748B')),
+    ('いのち', 'いのちの党（旧・れいわ新選組）', _PARTY_COLOR_MAP.get('いのち', '#64748B')),
+    ('社民', '社会民主党', _PARTY_COLOR_MAP.get('社民', '#64748B')),
+    ('保守', '日本保守党', _PARTY_COLOR_MAP.get('保守', '#64748B')),
+    ('中道', '中道改革連合', _PARTY_COLOR_MAP.get('中道', '#64748B')),
+    ('民主改革の会', '民主改革の会', _PARTY_COLOR_MAP.get('民主改革の会', '#64748B')),
+    ('沖縄', '沖縄の風', _PARTY_COLOR_MAP.get('沖縄', '#0284C7')),
+    ('無所属', '無所属', _PARTY_COLOR_MAP.get('無所属', '#64748B')),
 ]
 
 PARTY_MATCH_RULES: List[Tuple[str, Tuple[str, ...]]] = [

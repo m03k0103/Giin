@@ -1,6 +1,6 @@
 # Giin / FundMesh / 政治資金データ基盤 改善・開発マスタードキュメント (Drops.md)
 
-> 最終更新: 2026-12-04  
+> 最終更新: 2026-12-05  
 > 運用規約は [`GLOBAL_RULES.md`](file:///C:/Users/m03k0/.gemini/antigravity/rules/GLOBAL_RULES.md) 第3章7項、および [`AGENTS.md`](file:///d:/dev/Giin/AGENTS.md) に準拠します。  
 > 未着手の将来構想テーマは **「Track（トラック）」** として管理し、着手・完了した個別施策単位にはその時点の最新連番を付与して **「Drop（ドロップ）」** としてアーカイブ化します。  
 > **運用ルール**: 実装完了した Track は `3. 実装済 Drop一覧` へ記載した上で、`1. 今後の改善・開発構想` および `2. 各Trackの詳細` から削除します（Track 完了時に毎回実施）。  
@@ -131,10 +131,11 @@ Giin（国会議員 属性データ可視化ダッシュボード）は当面新
 
 ---
 
-## 3. 実装済 Drop一覧（Drop 1 〜 Drop 42）
+## 3. 実装済 Drop一覧（Drop 1 〜 Drop 43）
 
 | Drop ID | 完了日 | 施策名 | 主な変更対象 | 到達成果・定量数値 | ステータス |
 |:---:|:---:|:---|:---|:---|:---:|
+| **Drop 43** | **2026-12-05** | **`[GI]` / `[FM]` 政党別カラーパレット一元管理（`party_colors.js` 1箇所定義）＆視認性向上アップデート** | `party_colors.js` (新規)<br>`index.html`<br>`app.js`<br>`political_funds_db.py`<br>`testing/test_render_runtime.js`<br>`data/political_funds_public.db`<br>`FundMesh/scripts/export_from_giin.py`<br>`Drops.md` | 従来 `Giin/app.js`・`Giin/political_funds_db.py`・`FundMesh/scripts/export_from_giin.py` の3箇所に重複定義されていた政党カラーを [`party_colors.js`](file:///D:/dev/Giin/party_colors.js)（`window.PARTY_COLOR_MAP`）の1箇所へ統合し、Giin（フロントエンド・SQLite DB `parties.color_hex`）および FundMesh のすべてがそこから自動引き継ぎする構成へ統一。13政党（自民 `#D32F2F`、維新 `#6FBA2C`、国民 `#FBC02D`、公明 `#F48FB1`、立憲 `#1565C0`、参政 `#EF6C00`、民主改革の会 `#5C6BC0`、チームみらい `#00BFA5`、共産 `#8E24AA`、いのち `#D81B60`、社民 `#29B6F6`、日本保守党 `#1A237E`、中道改革連合 `#607D8B`）へ更新。`test_render_runtime.js`（全13政党カラー検証）、`run_test_suite.py`（Gate 1〜4）、`test_political_funds_db.py`（8件）、FundMesh `test_export_from_giin.py`（6件）・`npm test`・`npm run build` 全合格。 | **【完了】** |
 | **Drop 42** | **2026-12-03** | **Track [Donor-Analytics-And-Privacy-DB]: `v_organization_party_politician_links` 重複排除・関係別分離（1:N / 1:N:N）** | `political_funds_db.py`<br>`testing/test_political_funds_db.py`<br>`data/political_funds_public.db`<br>`data/csv/organization_party_links.csv`<br>`data/csv/v_organization_party_politician_links.csv`<br>`Drops.md` | `organization_party_links` から `fiscal_year` を撤去して `UNIQUE (org_id, party_id)` 化（`party_link_fiscal_year` 列削除）。`v_organization_party_politician_links` を①`org_party`（`政治団体:政党 = 1:N`・国会議員 `NULL`）、②`org_politician`（`政治団体:国会議員:政党 = 1:N:N`・国会議員と政党 1:1・`GROUP BY org_id, politician_id`）、③`unlinked`（未紐づけ団体）の3系統 `UNION ALL` へ再設計し重複を完全に排除（非公開DB重複 **0件**）。公開CSV `v_organization_party_politician_links.csv` は `2,866行 → 1,555行`（`org_party: 228`, `org_politician: 1,324`, `unlinked: 3`）、非公開CSVは `53,903行`、公開・非公開全18CSVをスキップなしで出力。単体テスト57件・Gate 1〜4 全合格。 | **【完了】** |
 | **Drop 41** | **2026-12-03** | **Track [Donor-Analytics-And-Privacy-DB]: 政治団体×政党×国会議員 統合ビュー（`v_organization_party_politician_links`）& CSV出力** | `political_funds_db.py`<br>`testing/test_political_funds_db.py`<br>`data/political_funds_public.db`<br>`data/csv/v_organization_party_politician_links.csv`<br>`Drops.md` | 政党・国会議員が未紐づけの政治団体も含めて一望できる統合ビュー `v_organization_party_politician_links`（`organizations` を起点に `organization_party_links`/`parties`・`organization_politician_links`/`politicians` を `LEFT JOIN`）を追加。`data/csv/v_organization_party_politician_links.csv`（2,866行・公開全18ファイル完全出力）およびローカル全件 `data/private/csv/v_organization_party_politician_links.csv`（55,214行・うち未紐づけ43,683行含む）を生成。単体テスト57件・Gate 1〜4 全合格。 | **【完了】** |
 | **Drop 40** | **2026-12-03** | **Track [Donor-Analytics-And-Privacy-DB]: 政党マスタ（`parties`）& 政治団体×政党 紐づけ管理テーブル（`organization_party_links`）新設** | `political_funds_db.py`<br>`testing/test_political_funds_db.py`<br>`data/political_funds_public.db`<br>`data/csv/parties.csv`<br>`data/csv/organization_party_links.csv`<br>`Drops.md` | 従来存在しなかった「政治団体 ↔ 政党」の紐づけ管理用テーブルとして、`parties`（政党マスタ・公式名・公式HEXカラー保持）および `organization_party_links`（`org_id`, `party_id`, `fiscal_year`, `link_source`, `confidence`, `matched_rule`, `is_verified`）を新設。`sync_organization_party_links()` により①議員紐づけ経由（`politician_link`: 1,713件）、②団体カテゴリ表記（`org_category`: 712件）、③団体名キーワード（`org_name_match`: 8,184件）の3段階で自動紐づけし（`manual`/`is_verified` 保護付）、非公開DBへ **10,609件**、公開DBへ **1,941件**（`parties: 15`）および `data/csv/`（`parties.csv` / `organization_party_links.csv`）を出力。単体テスト57件・Gate 1〜4 全合格。 | **【完了】** |

@@ -1525,41 +1525,17 @@ function buildMemberLookupMap(membersList = null) {
     return map;
 }
 
-const PARTY_COLOR_MAP = {
-    '自民': '#3CA324',
-    '自由民主党': '#3CA324',
-    '維新': '#6FBA2C',
-    '日本維新の会': '#6FBA2C',
-    '国民': '#F8BC00',
-    '国民民主党': '#F8BC00',
-    '公明': '#F55881',
-    '公明党': '#F55881',
-    '立憲': '#004098',
-    '立憲民主党': '#004098',
-    '参政': '#D85D0F',
-    '参政党': '#D85D0F',
-    '民主改革の会': '#1FACE0',
-    'みらい': '#66FFCC',
-    'チームみらい': '#66FFCC',
-    '共産': '#DB001C',
-    '日本共産党': '#DB001C',
-    'いのち': '#E4027E',
-    'いのちの党': '#E4027E',
-    'れいわ': '#E4027E',
-    'れいわ新選組': '#E4027E',
-    '社民': '#01A8EC',
-    '社会民主党': '#01A8EC',
-    '保守': '#0A82DC',
-    '日本保守党': '#0A82DC',
-    '中道': '#0073BD',
-    '中道改革連合': '#0073BD',
-    '無所属': '#64748B'
-};
+// カラーパレットは party_colors.js (window.PARTY_COLOR_MAP) で一元定義
 const PARTY_COLOR_FALLBACK = ['#6366f1', '#14b8a6', '#f97316', '#84cc16', '#a855f7'];
+
+function getPartyColorMap() {
+    return (typeof window !== 'undefined' && window.PARTY_COLOR_MAP) ? window.PARTY_COLOR_MAP : {};
+}
 
 function getPartyColor(party) {
     const key = String(party || '').trim();
-    if (PARTY_COLOR_MAP[key]) return PARTY_COLOR_MAP[key];
+    const colorMap = getPartyColorMap();
+    if (colorMap[key]) return colorMap[key];
     let hash = 0;
     for (let i = 0; i < key.length; i += 1) {
         hash = ((hash * 31) + key.charCodeAt(i)) >>> 0;

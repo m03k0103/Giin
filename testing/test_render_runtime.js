@@ -121,6 +121,9 @@ const context = vm.createContext(globalMock);
 const dataJs = fs.readFileSync('data.js', 'utf8');
 vm.runInContext(dataJs, context);
 
+const partyColorsJs = fs.readFileSync('party_colors.js', 'utf8');
+vm.runInContext(partyColorsJs, context);
+
 const summaryJs = fs.readFileSync('seijishikin_summary.js', 'utf8');
 vm.runInContext(summaryJs, context);
 
@@ -539,8 +542,11 @@ if (occMonoHtml.includes('party-seg') || legendElMock.hidden !== true) {
 }
 vm.runInContext("document.getElementById('donor-party-color-mode').value = 'color'; document.getElementById('donor-metric-mode').value = 'count'; renderDonorAnalytics();", context);
 const colorChecks = [
-    ['自民', '#3CA324'], ['維新', '#6FBA2C'], ['国民', '#F8BC00'],
-    ['立憲', '#004098'], ['みらい', '#66FFCC'], ['いのち', '#E4027E'], ['中道', '#0073BD']
+    ['自民', '#D32F2F'], ['維新', '#6FBA2C'], ['国民', '#FBC02D'],
+    ['公明', '#F48FB1'], ['立憲', '#1565C0'], ['参政', '#EF6C00'],
+    ['民主改革の会', '#5C6BC0'], ['みらい', '#00BFA5'], ['共産', '#8E24AA'],
+    ['いのち', '#D81B60'], ['社民', '#29B6F6'], ['保守', '#1A237E'],
+    ['中道', '#607D8B']
 ];
 colorChecks.forEach(([p, hex]) => {
     const got = vm.runInContext(`getPartyColor('${p}')`, context);
