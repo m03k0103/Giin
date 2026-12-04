@@ -939,6 +939,12 @@ def extract_all_expenses_from_reports(
     elif scope == 'soumu_priority':
         where_clauses.append("o.pref_code = '00'")
         where_clauses.append("(r.parse_status = 'parsed' OR r.grant_reconcile_status IS NOT NULL)")
+    elif scope == 'pref_politician':
+        where_clauses.append("o.pref_code != '00'")
+        where_clauses.append(
+            "(r.parse_status = 'parsed' "
+            "OR EXISTS (SELECT 1 FROM organization_politician_links l WHERE l.org_id = o.org_id))"
+        )
     elif scope == 'pref_priority':
         where_clauses.append("o.pref_code != '00'")
         where_clauses.append(
@@ -963,8 +969,9 @@ def extract_all_expenses_from_reports(
         ORDER BY
             CASE
                 WHEN r.parse_status = 'parsed' THEN 0
-                WHEN r.grant_reconcile_status IS NOT NULL THEN 1
-                ELSE 2
+                WHEN EXISTS (SELECT 1 FROM organization_politician_links l WHERE l.org_id = o.org_id) THEN 1
+                WHEN r.grant_reconcile_status IS NOT NULL THEN 2
+                ELSE 3
             END,
             r.report_id
     """
@@ -1256,9 +1263,9 @@ def main():
     parser.add_argument('--fiscal-year', default='R7', help='対象年度 (例: R7)')
     parser.add_argument(
         '--scope',
-        choices=['soumu', 'soumu_priority', 'pref_priority', 'pref', 'all'],
+        choices=['soumu', 'soumu_priority', 'pref_politician', 'pref_priority', 'pref', 'all'],
         default='soumu',
-        help='対象範囲 (soumu=総務省全件, soumu_priority=総務省主要団体, pref_priority=都道府県主要団体, pref=都道府県全件, all=全国)',
+        help='対象範囲 (soumu=総務省全件, soumu_priority=総務省主要団体, pref_politician=都道府県議員紐づけ団体, pref_priority=都道府県主要団体, pref=都道府県全件, all=全国)',
     )
     parser.add_argument('--org', default=None, help='団体名部分一致フィルタ')
     parser.add_argument('--limit', type=int, default=None, help='最大処理件数')
