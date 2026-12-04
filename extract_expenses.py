@@ -13,6 +13,7 @@ extract_expenses.py - 政治資金収支報告書 PDF「(その13) 支出項目�
 """
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import re
@@ -917,6 +918,59 @@ def _is_post_detail_section(text: str) -> bool:
     return is_post_son15_section(text)
 
 
+def _run_parallel_render_and_ocr(
+    manifest: List[Dict[str, Any]],
+    work_dir: str,
+    tag: str,
+    highres: bool = False,
+    workers: int = 1,
+) -> List[Tuple[int, int, Dict[str, Any]]]:
+    """
+    PDF ページ画像レンダリングと WinRT OCR をワーカー別の一時ディレクトリで最大 `workers` 並列実行する。
+    """
+    if not manifest:
+        return []
+    n_workers = min(max(1, int(workers)), len(manifest))
+    if len(manifest) <= 2:
+        n_workers = 1
+
+    def _run_slice(w_idx: int, items: List[Dict[str, Any]]) -> List[Tuple[int, int, Dict[str, Any]]]:
+        sub_work = os.path.join(work_dir, f'{tag}_w{w_idx}')
+        sub_imgs = os.path.join(sub_work, 'imgs')
+        os.makedirs(sub_imgs, exist_ok=True)
+        local_manifest = []
+        for m in items:
+            item = dict(m)
+            item['png'] = os.path.join(sub_imgs, os.path.basename(m['png']))
+            local_manifest.append(item)
+        try:
+            if highres:
+                _render_pages_winrt_highres(local_manifest, sub_work)
+            else:
+                _render_pages_winrt(local_manifest, sub_work)
+            ocr_out = os.path.join(sub_work, 'ocr.json')
+            ocr_res = run_winrt_ocr_batch(sub_imgs, ocr_out, sub_work)
+            out: List[Tuple[int, int, Dict[str, Any]]] = []
+            for m in local_manifest:
+                entry = ocr_res.get(os.path.basename(m['png']))
+                if entry:
+                    out.append((int(m['rid']), int(m['p_idx']), entry))
+            return out
+        finally:
+            shutil.rmtree(sub_work, ignore_errors=True)
+
+    if n_workers == 1:
+        return _run_slice(0, manifest)
+
+    slices = [manifest[i::n_workers] for i in range(n_workers)]
+    results: List[Tuple[int, int, Dict[str, Any]]] = []
+    with ThreadPoolExecutor(max_workers=n_workers) as executor:
+        futures = [executor.submit(_run_slice, idx, sl) for idx, sl in enumerate(slices) if sl]
+        for fut in futures:
+            results.extend(fut.result())
+    return results
+
+
 def extract_all_expenses_from_reports(
     conn,
     fiscal_year: str = 'R7',
@@ -926,6 +980,7 @@ def extract_all_expenses_from_reports(
     cache_path: str = DEFAULT_ALL_EXPENSES_OCR_CACHE_DIR,
     force_reparse: bool = False,
     batch_size: int = 30,
+    workers: int = 1,
 ) -> Dict[str, Any]:
     """
     SQLite DB 内の指定年度レポート PDF から (その13) と (その14)/(その15) 全支出明細を抽出し、
@@ -1083,25 +1138,20 @@ def extract_all_expenses_from_reports(
                             son13_ocr_manifest.append({'rid': rid, 'p_idx': p_idx, 'pdf': pdf_path, 'page_index': p_idx, 'png': png_path})
 
             if son13_ocr_manifest:
-                _render_pages_winrt_highres(son13_ocr_manifest, work_dir)
-                ocr_out = os.path.join(work_dir, f'son13_ocr_b{b_idx}.json')
-                ocr_res = run_winrt_ocr_batch(son13_img_dir, ocr_out, work_dir)
-                for m in son13_ocr_manifest:
-                    rid = m['rid']
-                    p_idx = m['p_idx']
-                    entry = ocr_res.get(os.path.basename(m['png']))
-                    if entry:
-                        rep_caches.setdefault(rid, {})[str(p_idx)] = entry
-                        dirty_rids.add(rid)
-                        if pdf_meta[rid]['summary'] is None:
-                            s = parse_son13_all_summary(
-                                entry.get('text', ''),
-                                words=entry.get('words'),
-                                img_w=entry.get('img_w'),
-                                img_h=entry.get('img_h'),
-                            )
-                            if s is not None:
-                                pdf_meta[rid]['summary'] = s
+                for rid, p_idx, entry in _run_parallel_render_and_ocr(
+                    son13_ocr_manifest, work_dir, f'son13_b{b_idx}', highres=True, workers=workers
+                ):
+                    rep_caches.setdefault(rid, {})[str(p_idx)] = entry
+                    dirty_rids.add(rid)
+                    if pdf_meta[rid]['summary'] is None:
+                        s = parse_son13_all_summary(
+                            entry.get('text', ''),
+                            words=entry.get('words'),
+                            img_w=entry.get('img_w'),
+                            img_h=entry.get('img_h'),
+                        )
+                        if s is not None:
+                            pdf_meta[rid]['summary'] = s
 
             # Stage B: プログレッシブウィンドウ OCR（(その16) 以降到達で以後のページを打ち切る）
             def _effective_grand_total(s_obj: Optional[Dict[str, Any]], rep_exp: Any) -> Optional[int]:
@@ -1141,22 +1191,13 @@ def extract_all_expenses_from_reports(
                         wave_manifest.append({'rid': rid, 'p_idx': p_idx, 'pdf': pdf_meta[rid]['pdf_path'], 'page_index': p_idx, 'png': png_path})
 
                 if wave_manifest:
-                    for old_f in os.listdir(detail_img_dir):
-                        try:
-                            os.remove(os.path.join(detail_img_dir, old_f))
-                        except OSError:
-                            pass
-                    _render_pages_winrt(wave_manifest, work_dir)
-                    ocr_out = os.path.join(work_dir, f'detail_ocr_b{b_idx}_w{w_start}.json')
-                    ocr_res = run_winrt_ocr_batch(detail_img_dir, ocr_out, work_dir)
-                    for m in wave_manifest:
-                        rid = m['rid']
-                        entry = ocr_res.get(os.path.basename(m['png']))
-                        if entry:
-                            rep_caches.setdefault(rid, {})[str(m['p_idx'])] = entry
-                            dirty_rids.add(rid)
-                            if _is_post_detail_section(entry.get('text', '')):
-                                stopped_rids.add(rid)
+                    for rid, p_idx, entry in _run_parallel_render_and_ocr(
+                        wave_manifest, work_dir, f'det_b{b_idx}_w{w_start}', highres=False, workers=workers
+                    ):
+                        rep_caches.setdefault(rid, {})[str(p_idx)] = entry
+                        dirty_rids.add(rid)
+                        if _is_post_detail_section(entry.get('text', '')):
+                            stopped_rids.add(rid)
 
             for rid in dirty_rids:
                 _save_report_ocr_cache(cache_dir, rid, rep_caches[rid])
@@ -1270,6 +1311,7 @@ def main():
     parser.add_argument('--org', default=None, help='団体名部分一致フィルタ')
     parser.add_argument('--limit', type=int, default=None, help='最大処理件数')
     parser.add_argument('--batch-size', type=int, default=30, help='バッチあたりの件数（逐次DBコミット単位）')
+    parser.add_argument('--workers', type=int, default=1, help='並列 OCR ワーカー数 (例: 4)')
     parser.add_argument('--cache', default=DEFAULT_ALL_EXPENSES_OCR_CACHE_DIR, help='OCR キャッシュディレクトリ')
     parser.add_argument('--force', action='store_true', help='既解析レコードも再解析する')
     parser.add_argument('--skip-db-export', action='store_true', help='公開用 DB へのエクスポートをスキップ')
@@ -1287,6 +1329,7 @@ def main():
             cache_path=args.cache,
             force_reparse=args.force,
             batch_size=args.batch_size,
+            workers=args.workers,
         )
     finally:
         conn.close()
