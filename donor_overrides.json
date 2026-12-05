@@ -1,0 +1,12 @@
+{
+  "overrides": [
+    {
+      "source_pdf_name": "2025_熊本県_税理士による木原稔後援会.pdf",
+      "match_name": "士政治連盟",
+      "donor_name": "熊本県税理士政治連盟",
+      "donor_type": "政治団体",
+      "prefecture": "熊本県",
+      "note": "目視確認済: 左端「熊本県税理」OCR欠損＋「、車盟」誤読"
+    }
+  ]
+}

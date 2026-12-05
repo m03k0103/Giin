@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>日本の国会議員 属性データ可視化ダッシュボード</title>
-    <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="style.css?v=20261203-4">
 </head>
 <body>
     <header>
@@ -18,6 +18,16 @@
     </header>
 
     <main class="container">
+        <!-- メイン4タブ切替（サマリー・統計 / 個別リスト / 寄附者分析 / 寄附先参照） -->
+        <div id="data-tabs-container" class="data-tabs-container">
+            <div id="data-tabs-bar" class="data-tabs-bar" role="tablist" aria-label="データ表示切替">
+                <button type="button" id="tab-btn-summary" class="data-tab-btn is-active" role="tab" aria-selected="true" aria-controls="summary-tab-panel" data-tab-target="summary-tab-panel">サマリー・統計</button>
+                <button type="button" id="tab-btn-members" class="data-tab-btn" role="tab" aria-selected="false" aria-controls="members-section" data-tab-target="members-section">議員 個別リスト</button>
+                <button type="button" id="tab-btn-donor-analytics" class="data-tab-btn" role="tab" aria-selected="false" aria-controls="donor-analytics-section" data-tab-target="donor-analytics-section">政治資金 寄附者分析</button>
+                <button type="button" id="tab-btn-donor-lookup" class="data-tab-btn" role="tab" aria-selected="false" aria-controls="donor-lookup-section" data-tab-target="donor-lookup-section">寄附者（個人・団体）別 寄附先参照</button>
+            </div>
+
+            <div id="summary-tab-panel" class="data-tab-panel" role="tabpanel" aria-labelledby="tab-btn-summary">
         <!-- サマリーセクション -->
         <section id="summary-section" class="section">
             <h2>年齢サマリー</h2>
@@ -209,9 +219,10 @@
                 <div id="generation-chart-summary" class="chart-summary"></div>
             </div>
         </section>
+            </div>
 
-        <!-- 個別リストセクション -->
-        <section id="members-section" class="section">
+            <!-- 個別リストセクション -->
+            <section id="members-section" class="section data-tab-panel" role="tabpanel" aria-labelledby="tab-btn-members" hidden>
             <h2>議員 個別リスト</h2>
 
             <div class="controls">
@@ -300,6 +311,171 @@
                 </table>
             </div>
         </section>
+
+        <!-- 政治資金 寄附者分析セクション -->
+        <section id="donor-analytics-section" class="section data-tab-panel" role="tabpanel" aria-labelledby="tab-btn-donor-analytics" hidden>
+            <h2>政治資金 寄附者分析</h2>
+            <div class="controls">
+                <div class="filter-group">
+                    <label for="donor-scope-type">集計単位:</label>
+                    <select id="donor-scope-type">
+                        <option value="all" selected>政治家全体</option>
+                        <option value="party">政党（会派）ごと</option>
+                        <option value="member">政治家ごと</option>
+                    </select>
+                </div>
+
+                <div class="filter-group" id="donor-scope-value-group">
+                    <label for="donor-scope-value">対象:</label>
+                    <select id="donor-scope-value" disabled>
+                        <option value="all">全体（全政党・全議員）</option>
+                    </select>
+                </div>
+
+                <div class="filter-group">
+                    <label for="donor-type-filter">寄附者区分:</label>
+                    <select id="donor-type-filter">
+                        <option value="all" selected>すべて</option>
+                        <option value="個人">個人</option>
+                        <option value="法人その他の団体">法人その他の団体</option>
+                        <option value="政治団体">政治団体</option>
+                    </select>
+                </div>
+
+                <div class="filter-group">
+                    <label for="donor-metric-mode">集計基準:</label>
+                    <select id="donor-metric-mode">
+                        <option value="count" selected>人数ベース（寄附者数）</option>
+                        <option value="amount">金額ベース（寄附総額）</option>
+                    </select>
+                </div>
+
+                <div class="filter-group">
+                    <label for="donor-party-color-mode">政党色分け:</label>
+                    <select id="donor-party-color-mode">
+                        <option value="color" selected>あり（政党別色分け）</option>
+                        <option value="mono">なし（単色）</option>
+                    </select>
+                </div>
+            </div>
+
+            <p id="donor-analytics-note" class="source-note">※ 総務大臣届出「令和6年分 政治資金収支報告書（その7 寄附の内訳）」より集計（同一氏名・詳細住所の重複は名寄せしてユニーク人数を算出）。個人情報保護のため、詳細住所は非公開用DBのみに保持し、公開データ・Web上では都道府県と職業のみを表示しています。</p>
+
+            <div class="donor-kpi-grid">
+                <div class="card">
+                    <div class="stat-label">寄附者数（ユニーク）</div>
+                    <div class="donor-kpi-value" id="donor-kpi-unique">-</div>
+                </div>
+                <div class="card">
+                    <div class="stat-label">寄附総額</div>
+                    <div class="donor-kpi-value" id="donor-kpi-total">-</div>
+                </div>
+                <div class="card">
+                    <div class="stat-label">平均寄附額（1者あたり）</div>
+                    <div class="donor-kpi-value" id="donor-kpi-avg">-</div>
+                </div>
+                <div class="card">
+                    <div class="stat-label">対象議員数</div>
+                    <div class="donor-kpi-value" id="donor-kpi-members">-</div>
+                </div>
+            </div>
+
+            <div id="donor-party-color-legend" class="donor-party-color-legend" aria-label="政党別色分けの凡例" hidden></div>
+
+            <div class="donor-charts-grid">
+                <div class="chart-card donor-chart-card">
+                    <h3 id="donor-occupation-title" class="donor-chart-title">職業の割合（人数ベース）</h3>
+                    <div id="donor-occupation-chart" class="bar-chart-container donor-bar-chart"></div>
+                    <div id="donor-occupation-summary" class="chart-summary"></div>
+                </div>
+                <div class="chart-card donor-chart-card">
+                    <h3 id="donor-prefecture-title" class="donor-chart-title">都道府県の割合（人数ベース）</h3>
+                    <div id="donor-prefecture-chart" class="bar-chart-container donor-bar-chart"></div>
+                    <div id="donor-prefecture-summary" class="chart-summary"></div>
+                </div>
+            </div>
+
+            <div id="donor-party-comparison-wrap" class="donor-party-comparison-wrap">
+                <div class="donor-party-compare-header">
+                    <h3 class="donor-chart-title">政党（会派）別 横並び傾向比較</h3>
+                    <div class="donor-party-compare-controls">
+                        <div class="filter-group">
+                            <label for="donor-party-compare-sort">並び順:</label>
+                            <select id="donor-party-compare-sort">
+                                <option value="total_desc" selected>寄附総額 順</option>
+                                <option value="unique_desc">寄附者数 順</option>
+                                <option value="avg_desc">平均寄附額 順</option>
+                                <option value="indiv_ratio_desc">個人寄附比率 順</option>
+                            </select>
+                        </div>
+                        <div class="donor-type-legend" aria-label="寄附者区分の凡例">
+                            <span class="donor-type-legend-item"><span class="donor-legend-swatch is-individual"></span>個人</span>
+                            <span class="donor-type-legend-item"><span class="donor-legend-swatch is-corp"></span>法人その他の団体</span>
+                            <span class="donor-type-legend-item"><span class="donor-legend-swatch is-party-org"></span>政治団体</span>
+                        </div>
+                    </div>
+                </div>
+                <p id="donor-party-compare-summary" class="chart-summary"></p>
+                <div id="donor-party-compare-grid" class="donor-party-compare-grid"></div>
+            </div>
+        </section>
+
+        <!-- 寄附者別（個人・団体）寄附先逆引きセクション -->
+        <section id="donor-lookup-section" class="section data-tab-panel" role="tabpanel" aria-labelledby="tab-btn-donor-lookup" hidden>
+            <h2>寄附者（個人・団体）別 寄附先参照</h2>
+            <div class="controls">
+                <div class="filter-group donor-search-group">
+                    <label for="donor-search-input">検索:</label>
+                    <input type="text" id="donor-search-input" placeholder="寄附者名・都道府県・職業・政党・議員名で検索">
+                </div>
+
+                <div class="filter-group">
+                    <label for="donor-lookup-type">区分:</label>
+                    <select id="donor-lookup-type">
+                        <option value="all" selected>すべて</option>
+                        <option value="個人">個人</option>
+                        <option value="法人その他の団体">法人その他の団体</option>
+                        <option value="政治団体">政治団体</option>
+                    </select>
+                </div>
+
+                <div class="filter-group">
+                    <label for="donor-lookup-sort">並び順:</label>
+                    <select id="donor-lookup-sort">
+                        <option value="total_desc" selected>寄附総額が高い順</option>
+                        <option value="members_desc">寄附先議員数が多い順</option>
+                        <option value="name_asc">氏名・名称順</option>
+                    </select>
+                </div>
+            </div>
+
+            <div id="donor-lookup-status-bar" class="status-bar">
+                <span id="donor-lookup-info" class="pagination-info">表示: - 件 / 全 - 件</span>
+            </div>
+
+            <div class="table-container">
+                <table id="donor-lookup-table">
+                    <thead>
+                        <tr>
+                            <th>寄附者名（個人・団体）</th>
+                            <th>区分</th>
+                            <th>都道府県</th>
+                            <th>職業・種別</th>
+                            <th>寄附総額</th>
+                            <th>寄附先政党数</th>
+                            <th>寄附先議員数</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <!-- JavaScriptで挿入 -->
+                    </tbody>
+                </table>
+            </div>
+            <div class="donor-load-more-wrap">
+                <button type="button" id="donor-load-more-btn" class="donor-load-more-btn" hidden>さらに100件表示</button>
+            </div>
+        </section>
+        </div>
     </main>
 
     <!-- 議員詳細ポップアップモーダル -->
@@ -317,8 +493,25 @@
         </div>
     </div>
 
+    <!-- 寄附者詳細（寄附先一覧）ポップアップモーダル -->
+    <div id="donor-detail-modal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="modal-donor-name" hidden>
+        <div class="modal-dialog">
+            <div class="modal-header">
+                <div class="modal-title-group">
+                    <h3 id="modal-donor-name"></h3>
+                    <span id="modal-donor-meta" class="modal-furigana"></span>
+                </div>
+                <button type="button" id="donor-modal-close-btn" class="modal-close-btn" aria-label="閉じる" title="閉じる">×</button>
+            </div>
+            <div id="modal-donor-body" class="modal-body"></div>
+            <div id="modal-donor-footer" class="modal-footer"></div>
+        </div>
+    </div>
+
     <script src="data.js"></script>
+    <script src="party_colors.js?v=20261205-1"></script>
     <script src="seijishikin_summary.js"></script>
-    <script src="app.js"></script>
+    <script src="seijishikin_donors.js?v=20261203-4"></script>
+    <script src="app.js?v=20261205-1"></script>
 </body>
 </html>

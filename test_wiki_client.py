@@ -3,7 +3,7 @@
 test_wiki_client.py - Wikipedia / Wikidata 二次データソース連携テスト
 """
 
-import sys
+import os
 import unittest
 import wiki_client
 import scraper
@@ -53,6 +53,10 @@ class TestWikiClient(unittest.TestCase):
         self.assertNotIn("<ref>", cleaned)
         self.assertNotIn("[[", cleaned)
 
+    @unittest.skipUnless(
+        os.environ.get("RUN_LIVE_WIKI_TESTS") == "1",
+        "Live Wikipedia/Wikidata tests are opt-in (set RUN_LIVE_WIKI_TESTS=1)",
+    )
     def test_get_secondary_member_data(self):
         test_cases = [
             ("逢沢一郎", "衆議院", "1954年6月10日", "岡山県", ["慶應義塾大学"]),
@@ -80,6 +84,10 @@ class TestWikiClient(unittest.TestCase):
                 if expected_schools:
                     self.assertIn(data.get('school'), expected_schools)
 
+    @unittest.skipUnless(
+        os.environ.get("RUN_LIVE_WIKI_TESTS") == "1",
+        "Live Wikipedia/Wikidata tests are opt-in (set RUN_LIVE_WIKI_TESTS=1)",
+    )
     def test_resolve_all_members_gender(self):
         sample_members = [
             {"id": "001", "name": "逢沢  一郎"},

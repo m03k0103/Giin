@@ -1,0 +1,238 @@
+年度,都道府県,区分,備考,URL,遷移ルール
+令和7年分,北海道,政党の支部（札幌市）,札幌市分（PDF直接掲載）,https://www.pref.hokkaido.lg.jp/hs/seijishikinkouhyou/273359.html,DIRECT
+令和7年分,北海道,14支所入口（札幌市以外）,14支所別ページへの分岐元（事務局・R7以外除外）,https://www.pref.hokkaido.lg.jp/hs/seijishikinkouhyou/273336.html,"HOP1 | exclude_url:273338.html,273341.html"
+令和7年分,北海道,国会議員関係政治団体（札幌市）,札幌市分（PDF直接掲載・50音順）,https://www.pref.hokkaido.lg.jp/hs/seijishikinkouhyou/273339.html,DIRECT
+令和7年分,北海道,資金管理団体（札幌市）,札幌市分（PDF直接掲載・50音順）,https://www.pref.hokkaido.lg.jp/hs/seijishikinkouhyou/273340.html,DIRECT
+令和7年分,北海道,その他の政治団体（札幌市）,札幌市分（PDF直接掲載・50音順）,https://www.pref.hokkaido.lg.jp/hs/seijishikinkouhyou/273363.html,DIRECT
+令和7年分,青森県,政党の支部（参政党）,PDF直接掲載（現存団体のみ）,https://www.pref.aomori.lg.jp/soshiki/senkan/07_Sanseito.html,DIRECT | section:現存団体
+令和7年分,青森県,政党の支部（社会民主党）,PDF直接掲載（現存団体のみ）,https://www.pref.aomori.lg.jp/soshiki/senkan/07_syaminto.html,DIRECT | section:現存団体
+令和7年分,青森県,政党の支部（自由民主党）,PDF直接掲載（現存団体のみ）,https://www.pref.aomori.lg.jp/soshiki/senkan/07_jiyuuminsyutou.html,DIRECT | section:現存団体
+令和7年分,青森県,政党の支部（日本共産党）,PDF直接掲載（現存団体のみ）,https://www.pref.aomori.lg.jp/soshiki/senkan/07_nihonkyosanto.html,DIRECT | section:現存団体
+令和7年分,青森県,政党の支部（立憲民主党）,PDF直接掲載（現存団体のみ）※公明・国民は現在404,https://www.pref.aomori.lg.jp/soshiki/senkan/07_rikkenminsyu.html,DIRECT | section:現存団体
+令和7年分,青森県,国会議員関係政治団体,PDF直接掲載（再掲・現存団体のみ）,https://www.pref.aomori.lg.jp/soshiki/senkan/07_kokkaikenkei.html,DIRECT | section:現存団体
+令和7年分,青森県,資金管理団体,PDF直接掲載（現存団体のみ）,https://www.pref.aomori.lg.jp/soshiki/senkan/07_shikinkanri.html,DIRECT | section:現存団体
+令和7年分,青森県,その他の政治団体,PDF直接掲載（現存団体のみ）,https://www.pref.aomori.lg.jp/soshiki/senkan/07_sonota.html,DIRECT | section:現存団体
+令和7年分,岩手県,政党の支部,kViewer一覧ページ（国会議員関係政治団体混在）,https://3886ab23.viewer.kintoneapp.com/public/2a680eebda26ba73f6f952915c44b3199d4047fc8caed38bd3f3e4d7e54a5e32,KVIEWER
+令和7年分,岩手県,資金管理団体,kViewer一覧ページ（国会議員関係政治団体混在）,https://3886ab23.viewer.kintoneapp.com/public/2fff9bd4d47736df7f8b89223712e738b9126ea1fc73cd1d0d1842e45da0275e,KVIEWER
+令和7年分,岩手県,その他の政治団体,kViewer一覧ページ（国会議員関係政治団体混在）,https://3886ab23.viewer.kintoneapp.com/public/c65a675883b8895c1a3d300bde51508111b8755117f6c1d967a5df6ba5582b0a,KVIEWER
+令和7年分,宮城県,政党の支部,PDF直接掲載,https://www.pref.miyagi.jp/soshiki/senkyo/r7syushi/r7shibusyushi.html,DIRECT
+令和7年分,宮城県,国会議員関係政治団体,PDF直接掲載,https://www.pref.miyagi.jp/soshiki/senkyo/r7syushi/r7kokkaigiinnkankei.html,DIRECT
+令和7年分,宮城県,資金管理団体,PDF直接掲載,https://www.pref.miyagi.jp/soshiki/senkyo/r7syushi/r7shikinkanridantai.html,DIRECT
+令和7年分,宮城県,その他の政治団体（あ行）,PDF直接掲載,https://www.pref.miyagi.jp/soshiki/senkyo/r7syushi/r7sonotaa.html,DIRECT
+令和7年分,宮城県,その他の政治団体（か行）,PDF直接掲載,https://www.pref.miyagi.jp/soshiki/senkyo/r7syushi/r7sonotaka.html,DIRECT
+令和7年分,宮城県,その他の政治団体（さ行）,PDF直接掲載,https://www.pref.miyagi.jp/soshiki/senkyo/r7syushi/r7sonotasa.html,DIRECT
+令和7年分,宮城県,その他の政治団体（た行）,PDF直接掲載,https://www.pref.miyagi.jp/soshiki/senkyo/r7syushi/r7sonotata.html,DIRECT
+令和7年分,宮城県,その他の政治団体（な行）,PDF直接掲載,https://www.pref.miyagi.jp/soshiki/senkyo/r7syushi/r7sonotana.html,DIRECT
+令和7年分,宮城県,その他の政治団体（は行）,PDF直接掲載,https://www.pref.miyagi.jp/soshiki/senkyo/r7syushi/r7sonotaha.html,DIRECT
+令和7年分,宮城県,その他の政治団体（ま行）,PDF直接掲載,https://www.pref.miyagi.jp/soshiki/senkyo/r7syushi/r7sonotama.html,DIRECT
+令和7年分,宮城県,その他の政治団体（や～わ行）,PDF直接掲載,https://www.pref.miyagi.jp/soshiki/senkyo/r7syushi/r7sonotaya-wa.html,DIRECT
+令和7年分,秋田県,全4区分（政党・国会議員・資金管理・その他）,単一ページに全4区分のPDF直接掲載,https://www.pref.akita.lg.jp/pages/archive/100192,DIRECT
+令和7年分,山形県,全4区分（政党・国会議員・資金管理・その他）,単一ページに全4区分のPDF直接掲載,https://www.pref.yamagata.jp/910001/kensei/senkyo/dantai/seijidantai/shushihokoku/kohyo/r7_teiki/r7_teiki.html,DIRECT
+令和7年分,福島県,全4区分入口（サブページへ分岐）,政党別・五十音別分岐元入口,https://www.pref.fukushima.lg.jp/sec/62010a/syushihoukokusyo-7teiki.html,HOP1 | prefix:syushihoukokusyo-7teiki-
+令和7年分,福島県,資金管理団体（は行）,確認済みサブページ（PDF直接掲載）,https://www.pref.fukushima.lg.jp/sec/62010a/syushihoukokusyo-7teiki-shikin-hagyou.html,DIRECT
+令和7年分,福島県,その他の政治団体（わ行）,確認済みサブページ（PDF直接掲載）,https://www.pref.fukushima.lg.jp/sec/62010a/syushihoukokusyo-7teiki-sonota-wagyou.html,DIRECT
+令和7年分,茨城県,全4区分入口（サブページへ分岐）,政党別・五十音1文字別分岐元入口,https://www.pref.ibaraki.jp/somu/shichoson/senkyo/seijishikin_syushi_kohyo/r7_11release/r7_syushi.html,HOP1 | prefix:/r7_11release/
+令和7年分,栃木県,全4区分入口（サブページへ分岐）,政党別・行別・文字別分岐元入口,https://www.pref.tochigi.lg.jp/k05/pref/senkyo/jyouhou/houkokusho03/r08houkokusyo.html,HOP1 | prefix:/houkokusho03/ | area:main
+令和7年分,栃木県,資金管理団体（し）,確認済みサブページ（PDF直接掲載）,https://www.pref.tochigi.lg.jp/k05/pref/senkyo/jyouhou/houkokusho03/r8shikin_si.html,DIRECT
+令和7年分,栃木県,その他の政治団体（け）,確認済みサブページ（PDF直接掲載）,https://www.pref.tochigi.lg.jp/k05/pref/senkyo/jyouhou/houkokusho03/r8sonota_ke.html,DIRECT
+令和7年分,群馬県,全4区分入口（サブページへ分岐）,政党別・五十音別分岐元入口,https://www.pref.gunma.jp/page/760227.html,HOP1 | section:令和7年定期分..解散分
+令和7年分,長野県,全4区分入口（サブページへ分岐）,政党別・文字別分岐元入口,https://www.pref.nagano.lg.jp/senkan/syuushihoukoku/r07/081130.html,HOP1 | prefix:/syuushihoukoku/r07/ | area:main
+令和7年分,長野県,政党の支部（自由民主党）,確認済みサブページ（PDF直接掲載）,https://www.pref.nagano.lg.jp/senkan/syuushihoukoku/r07/jiyuuminnsyu.html,DIRECT
+令和7年分,長野県,国会議員関係政治団体,PDF直接掲載（再掲・重複排除対象）,https://www.pref.nagano.lg.jp/senkan/syuushihoukoku/r07/kokkaigiin.html,DIRECT
+令和7年分,長野県,資金管理団体（か）,確認済みサブページ（PDF直接掲載）,https://www.pref.nagano.lg.jp/senkan/syuushihoukoku/r07/shikinkanri/ka.html,DIRECT
+令和7年分,長野県,その他の政治団体（ふ）,確認済みサブページ（PDF直接掲載）,https://www.pref.nagano.lg.jp/senkan/syuushihoukoku/r07/sonota/hu.html,DIRECT
+令和7年分,新潟県,全4区分入口（サブページへ分岐）,政党別・五十音別分岐元入口,https://www.pref.niigata.lg.jp/sec/senkyo/r7-syusihoukokusyo-teiki.html,HOP1 | prefix:/sec/senkyo/r7-syusihoukokusyo-teiki
+令和7年分,新潟県,政党の支部（立憲民主党）,確認済みサブページ（PDF直接掲載）,https://www.pref.niigata.lg.jp/sec/senkyo/r7-syusihoukokusyo-teiki-rikken.html,DIRECT
+令和7年分,新潟県,資金管理団体（な行）,確認済みサブページ（PDF直接掲載）,https://www.pref.niigata.lg.jp/sec/senkyo/r7-syusihoukokusyo-teiki-shikin-na.html,DIRECT
+令和7年分,埼玉県,全4区分入口（サブページへ分岐）,政党別・五十音別分岐元入口,https://www.pref.saitama.lg.jp/e1701/seijishikin/shushi/r7/shuusi07.html,HOP1 | prefix:/shushi/r7/shuusi07-
+令和7年分,埼玉県,政党の支部（自由民主党）,確認済みサブページ（PDF直接掲載）,https://www.pref.saitama.lg.jp/e1701/seijishikin/shushi/r7/shuusi07-jimin.html,DIRECT
+令和7年分,埼玉県,国会議員関係政治団体（あ）,確認済みサブページ（PDF直接掲載）,https://www.pref.saitama.lg.jp/e1701/seijishikin/shushi/r7/shuusi07-kokkai_a.html,DIRECT
+令和7年分,埼玉県,資金管理団体（あ）,確認済みサブページ（PDF直接掲載）,https://www.pref.saitama.lg.jp/e1701/seijishikin/shushi/r7/shuusi07-shikin_a.html,DIRECT
+令和7年分,埼玉県,その他の政治団体（あ）,確認済みサブページ（PDF直接掲載）,https://www.pref.saitama.lg.jp/e1701/seijishikin/shushi/r7/shuusi07-seiji_a.html,DIRECT
+令和7年分,千葉県,全4区分入口（サブページへ分岐）,政党別・五十音別分岐元入口,https://www.pref.chiba.lg.jp/senkan/20261130.html,HOP1 | prefix:/senkan/shikin/ichiran/20261130/
+令和7年分,千葉県,政党の支部（自由民主党）,確認済みサブページ（PDF直接掲載）,https://www.pref.chiba.lg.jp/senkan/shikin/ichiran/20261130/jimin.html,DIRECT
+令和7年分,千葉県,政党の支部（立憲民主党）,確認済みサブページ（PDF直接掲載）,https://www.pref.chiba.lg.jp/senkan/shikin/ichiran/20261130/rikken.html,DIRECT
+令和7年分,千葉県,政党の支部（参政党）,確認済みサブページ（PDF直接掲載）,https://www.pref.chiba.lg.jp/senkan/shikin/ichiran/20261130/sansei.html,DIRECT
+令和7年分,千葉県,政党の支部（社会民主党）,確認済みサブページ（PDF直接掲載）,https://www.pref.chiba.lg.jp/senkan/shikin/ichiran/20261130/syakai.html,DIRECT
+令和7年分,千葉県,国会議員関係政治団体（は行）,確認済みサブページ（PDF直接掲載）,https://www.pref.chiba.lg.jp/senkan/shikin/ichiran/20261130/kokkan-ha.html,DIRECT
+令和7年分,千葉県,資金管理団体（ち行）,確認済みサブページ（PDF直接掲載）,https://www.pref.chiba.lg.jp/senkan/shikin/ichiran/20261130/shikin-chi.html,DIRECT
+令和7年分,千葉県,資金管理団体（よ行）,確認済みサブページ（PDF直接掲載）,https://www.pref.chiba.lg.jp/senkan/shikin/ichiran/20261130/shikin-yo.html,DIRECT
+令和7年分,千葉県,その他の政治団体（あ行）,確認済みサブページ（PDF直接掲載）,https://www.pref.chiba.lg.jp/senkan/shikin/ichiran/20261130/etc-a.html,DIRECT
+令和7年分,千葉県,その他の政治団体（い行）,確認済みサブページ（PDF直接掲載）,https://www.pref.chiba.lg.jp/senkan/shikin/ichiran/20261130/etc-i.html,DIRECT
+令和7年分,千葉県,その他の政治団体（こ行）,確認済みサブページ（PDF直接掲載）,https://www.pref.chiba.lg.jp/senkan/shikin/ichiran/20261130/etc-ko.html,DIRECT
+令和7年分,東京都,全4区分入口（サブページへ分岐）,政党別・五十音別分岐元入口,https://www.senkyo.metro.tokyo.lg.jp/organization/shuushihoukoku-syokan/shikin20261118,HOP1 | prefix:/shikin20261118/
+令和7年分,東京都,国会議員関係政治団体,PDF直接掲載（再掲・重複排除対象）,https://www.senkyo.metro.tokyo.lg.jp/organization/shuushihoukoku-syokan/shikin20261118/kokkai20261118,DIRECT
+令和7年分,東京都,政党の支部（自由民主党）,確認済みサブページ（PDF直接掲載）,https://www.senkyo.metro.tokyo.lg.jp/organization/shuushihoukoku-syokan/shikin20261118/jimin20261118,DIRECT
+令和7年分,東京都,政党の支部（公明党）,確認済みサブページ（PDF直接掲載）,https://www.senkyo.metro.tokyo.lg.jp/organization/shuushihoukoku-syokan/shikin20261118/komei20261118,DIRECT
+令和7年分,東京都,資金管理団体（あ・い）,確認済みサブページ（PDF直接掲載）,https://www.senkyo.metro.tokyo.lg.jp/organization/shuushihoukoku-syokan/shikin20261118/shikin-a-20261118,DIRECT
+令和7年分,東京都,その他の政治団体（く・し）,確認済みサブページ（PDF直接掲載）,https://www.senkyo.metro.tokyo.lg.jp/organization/shuushihoukoku-syokan/shikin20261118/sonota-ku-20261118,DIRECT
+令和7年分,神奈川県,全4区分入口（サブページへ分岐）,政党別・五十音別分岐元入口,https://www.pref.kanagawa.jp/osirase/9400/r81126/index.html,HOP1 | prefix:/osirase/9400/r81126/
+令和7年分,神奈川県,国会議員関係政治団体（せ）,確認済みサブページ（PDF直接掲載）,https://www.pref.kanagawa.jp/osirase/9400/r81126/0114kuni_se/index.html,DIRECT
+令和7年分,神奈川県,国会議員関係政治団体（り）,確認済みサブページ（PDF直接掲載）,https://www.pref.kanagawa.jp/osirase/9400/r81126/0140kuni_ri/index.html,DIRECT
+令和7年分,神奈川県,資金管理団体（く）,確認済みサブページ（PDF直接掲載）,https://www.pref.kanagawa.jp/osirase/9400/r81126/0208kanri_ku/index.html,DIRECT
+令和7年分,神奈川県,資金管理団体（そ）,確認済みサブページ（PDF直接掲載）,https://www.pref.kanagawa.lg.jp/osirase/9400/r81126/0215kanri_so/index.html,DIRECT
+令和7年分,神奈川県,その他の政治団体（か）,確認済みサブページ（PDF直接掲載）,https://www.pref.kanagawa.jp/osirase/9400/r81126/0306sonota_ka/index.html,DIRECT
+令和7年分,神奈川県,その他の政治団体（は）,確認済みサブページ（PDF直接掲載）,https://www.pref.kanagawa.jp/osirase/9400/r81126/0326sonota_ha/index.html,DIRECT
+令和7年分,富山県,全4区分入口（サブページへ分岐）,政党別・行別分岐元入口,https://www.pref.toyama.jp/500/kensei/kenseiunei/senkyo/iinkai/seijidantai-syushi/r7pdf-syushi/index.html,HOP1 | prefix:/r7pdf-syushi/
+令和7年分,富山県,政党の支部（公明党）,確認済みサブページ（PDF直接掲載）,https://www.pref.toyama.jp/500/kensei/kenseiunei/senkyo/iinkai/seijidantai-syushi/r7pdf-syushi/r7-koumeitou.html,DIRECT
+令和7年分,富山県,国会議員関係政治団体,PDF直接掲載（再掲・重複排除対象）,https://www.pref.toyama.jp/500/kensei/kenseiunei/senkyo/iinkai/seijidantai-syushi/r7pdf-syushi/r7-kokkaigiinnkainnkeidanntai.html,DIRECT
+令和7年分,富山県,資金管理団体,PDF直接掲載,https://www.pref.toyama.jp/500/kensei/kenseiunei/senkyo/iinkai/seijidantai-syushi/r7pdf-syushi/r7-shikinnkannridanntai.html,DIRECT
+令和7年分,富山県,その他の政治団体（ら行）,確認済みサブページ（PDF直接掲載）,https://www.pref.toyama.jp/500/kensei/kenseiunei/senkyo/iinkai/seijidantai-syushi/r7pdf-syushi/r7-teiki-sonotaseijidanntai-ra.html,DIRECT
+令和7年分,石川県,全4区分入口（サブページへ分岐）,政党別・五十音別分岐元入口（2026-11-30公表）,https://www.pref.ishikawa.lg.jp/senkan/syuushihoukoku_r07/index.html,"HOP1 | prefix:/senkan/syuushihoukoku_r07/ | exclude_text:解散,17条"
+令和7年分,山梨県,全4区分入口（サブページへ分岐）,政党別・五十音別分岐元入口（2026-11-30公表）,https://www.pref.yamanashi.jp/senkyo/r8kouhyou.html,HOP1 | area:main | exclude_text:解散
+令和7年分,福井県,全4区分入口（サブページへ分岐）,政党別・五十音別分岐元入口,https://www.pref.fukui.lg.jp/doc/senkan/r7shuushi/r7shuushiteiki.html,HOP1 | prefix:/doc/senkan/r7shuushi/
+令和7年分,福井県,政党の支部（公明党）,確認済みサブページ（PDF直接掲載）,https://www.pref.fukui.lg.jp/doc/senkan/r7shuushi/koumeitou.html,DIRECT
+令和7年分,福井県,資金管理団体（あ行）,確認済みサブページ（PDF直接掲載）,https://www.pref.fukui.lg.jp/doc/senkan/r7shuushi/shikinkanri-a.html,DIRECT
+令和7年分,福井県,その他の政治団体（あ）,確認済みサブページ（PDF直接掲載）,https://www.pref.fukui.lg.jp/doc/senkan/r7shuushi/sonota-a.html,DIRECT
+令和7年分,岐阜県,政党の支部,PDF直接掲載（国会議員関係混在）,https://www.pref.gifu.lg.jp/page/524566.html,DIRECT
+令和7年分,岐阜県,資金管理団体,PDF直接掲載（国会議員関係混在）,https://www.pref.gifu.lg.jp/page/524177.html,DIRECT
+令和7年分,岐阜県,その他の政治団体（国会議員関係・ア〜タ行）,PDF直接掲載,https://www.pref.gifu.lg.jp/page/525460.html,DIRECT
+令和7年分,岐阜県,その他の政治団体（ナ〜ワ行）,PDF直接掲載,https://www.pref.gifu.lg.jp/page/527055.html,DIRECT
+令和7年分,静岡県,政党・資金管理・その他入口,政党別・文字別分岐元入口,https://www.pref.shizuoka.jp/kensei/senkyo/seijishikinshushi/1086357/index.html,HOP1 | prefix:/1086357/ | exclude_text:解散
+令和7年分,静岡県,国会議員関係政治団体（政党の支部）,PDF直接掲載,https://www.pref.shizuoka.jp/kensei/senkyo/seijishikinshushi/1086357/1086358/1086359.html,DIRECT
+令和7年分,静岡県,国会議員関係政治団体（資金管理団体）,PDF直接掲載,https://www.pref.shizuoka.jp/kensei/senkyo/seijishikinshushi/1086357/1086358/1086360.html,DIRECT
+令和7年分,静岡県,国会議員関係政治団体（その他の政治団体）,PDF直接掲載,https://www.pref.shizuoka.jp/kensei/senkyo/seijishikinshushi/1086357/1086358/1086361.html,DIRECT
+令和7年分,愛知県,全4区分入口（サブページへ分岐）,政党別・五十音別分岐元入口,https://www.pref.aichi.jp/soshiki/senkyo/081127.html,HOP1 | prefix:/soshiki/senkyo/081127
+令和7年分,愛知県,その他の政治団体（ア）,確認済みサブページ（PDF直接掲載・資金管理団体含む）,https://www.pref.aichi.jp/soshiki/senkyo/081127a.html,DIRECT
+令和7年分,三重県,政党の支部,PDF直接掲載,https://www.pref.mie.lg.jp/SENKAN/HP/m0003000101.htm,DIRECT
+令和7年分,三重県,国会議員関係政治団体,PDF直接掲載,https://www.pref.mie.lg.jp/SENKAN/HP/m0003000102.htm,DIRECT
+令和7年分,三重県,資金管理団体,PDF直接掲載（※タイトルR6誤記、本文R7）,https://www.pref.mie.lg.jp/SENKAN/HP/m0003000112.htm,DIRECT
+令和7年分,三重県,その他の政治団体（ア・カ行）,PDF直接掲載,https://www.pref.mie.lg.jp/SENKAN/HP/m0003000103.htm,DIRECT
+令和7年分,三重県,その他の政治団体（サ〜ナ行）,PDF直接掲載,https://www.pref.mie.lg.jp/SENKAN/HP/m0003000107.htm,DIRECT
+令和7年分,三重県,その他の政治団体（ハ〜ワ行）,PDF直接掲載,https://www.pref.mie.lg.jp/SENKAN/HP/m0003000108.htm,DIRECT
+令和7年分,滋賀県,政党・その他入口（サブページへ分岐）,政党別・その他行別分岐元入口,https://www.pref.shiga.lg.jp/senkyo/34773.html,"HOP1 | area:main | exclude_url:33243.html,33255.html"
+令和7年分,滋賀県,国会議員関係政治団体,PDF直接掲載,https://www.pref.shiga.lg.jp/senkyo/33243.html,DIRECT
+令和7年分,滋賀県,資金管理団体,PDF直接掲載,https://www.pref.shiga.lg.jp/senkyo/33255.html,DIRECT
+令和7年分,京都府,全4区分入口（サブページへ分岐）,政党別・頭文字別分岐元入口,https://www.pref.kyoto.jp/senkan/r8teikikouhyou.html,HOP1 | area:main
+令和7年分,大阪府,政党の支部入口（政党別9ページへ分岐）,政党別分岐元入口,https://www.pref.osaka.lg.jp/o190010/senkan/syuushikouhyou/r7teiki/r7teiki_r8.html,HOP1 | prefix:/r7teiki/
+令和7年分,大阪府,国会議員関係政治団体,PDF直接掲載,https://www.pref.osaka.lg.jp/o190010/senkan/syuushikouhyou/r7teiki/r7kokkai.html,DIRECT
+令和7年分,大阪府,資金管理団体,PDF直接掲載,https://www.pref.osaka.lg.jp/o190010/senkan/syuushikouhyou/r7teiki/r7shikin.html,DIRECT
+令和7年分,大阪府,その他の政治団体,PDF直接掲載,https://www.pref.osaka.lg.jp/o190010/senkan/syuushikouhyou/r7teiki/r7sonota.html,DIRECT
+令和7年分,兵庫県,政党・資金管理・その他入口,政党別・行別・文字別分岐元入口,https://web.pref.hyogo.lg.jp/si01/senkyo/r7shuushihoukoku.html,HOP1 | prefix:/r7shuushihoukoku
+令和7年分,兵庫県,国会議員関係政治団体,PDF直接掲載,https://web.pref.hyogo.lg.jp/si01/senkyo/r7shuushihoukoku/kokkaikankei.html,DIRECT
+令和7年分,奈良県,全4区分入口（サブページへ分岐）,政党別・五十音別分岐元入口（国会議員関係混在）,https://www.pref.nara.lg.jp/n173/p029061.html,HOP1 | area:main
+令和7年分,和歌山県,政党・資金管理・その他入口,政党別・五十音別分岐元入口（r4teikiパスだがR7分）,https://www.pref.wakayama.lg.jp/prefg/010600/wsenkan/kouhyou/r4teiki/d00223253.html,HOP1 | area:main | exclude_url:d00223317.html
+令和7年分,和歌山県,国会議員関係政治団体,PDF直接掲載（再掲・重複排除対象）,https://www.pref.wakayama.lg.jp/prefg/010600/wsenkan/kouhyou/r4teiki/d00223317.html,DIRECT
+令和7年分,鳥取県,全区分入口（3区分27ページへ分岐）,政党別・五十音別分岐元入口（国会議員関係混在）,https://www.pref.tottori.lg.jp/330124.htm,HOP1 | depth:1 | area:main
+令和7年分,鳥取県,政党の支部（自由民主党）,確認済みサブページ（PDF直接掲載）,https://www.pref.tottori.lg.jp/330159.htm,DIRECT
+令和7年分,鳥取県,資金管理団体（あ～お）,確認済みサブページ（PDF直接掲載）,https://www.pref.tottori.lg.jp/330164.htm,DIRECT
+令和7年分,鳥取県,その他の政治団体（あ～お）,確認済みサブページ（PDF直接掲載）,https://www.pref.tottori.lg.jp/330174.htm,DIRECT
+令和7年分,島根県,全区分入口（3区分24ページへ分岐）,政党別・五十音別分岐元入口（国会議員関係混在）,https://www.pref.shimane.lg.jp/admin/commission/senkyo/shimane_senkyo/sikin/R7teiki/R07_teiki_top.html,HOP1 | prefix:/sikin/R7teiki/ | exclude_url:R07_kaisan.html
+令和7年分,岡山県,政党の支部,PDF直接掲載（国会議員関係混在）,https://www.pref.okayama.lg.jp/page/1063320.html,DIRECT
+令和7年分,岡山県,資金管理団体,PDF直接掲載（国会議員関係混在）,https://www.pref.okayama.lg.jp/page/1063321.html,DIRECT
+令和7年分,岡山県,その他の政治団体（あ行）,PDF直接掲載（国会議員関係混在）,https://www.pref.okayama.lg.jp/page/1063322.html,DIRECT
+令和7年分,岡山県,その他の政治団体（か～さ行）,PDF直接掲載（国会議員関係混在）,https://www.pref.okayama.lg.jp/page/1063323.html,DIRECT
+令和7年分,岡山県,その他の政治団体（た～わ行）,PDF直接掲載（国会議員関係混在）,https://www.pref.okayama.lg.jp/page/1063325.html,DIRECT
+令和7年分,広島県,政党の支部,PDF直接掲載,https://www.pref.hiroshima.lg.jp/site/sennkyokannriiinkai/shushihoukokusho-08teiki-seitoushibu.html,DIRECT
+令和7年分,広島県,国会議員関係政治団体,PDF直接掲載,https://www.pref.hiroshima.lg.jp/site/sennkyokannriiinkai/shushihoukokusho-08teiki-kokkaigiin.html,DIRECT
+令和7年分,広島県,資金管理団体,PDF直接掲載,https://www.pref.hiroshima.lg.jp/site/sennkyokannriiinkai/shushihoukokusho-08teiki-shikinkanri.html,DIRECT
+令和7年分,広島県,その他の政治団体,PDF直接掲載,https://www.pref.hiroshima.lg.jp/site/sennkyokannriiinkai/shushihoukokusho-08teiki-sonota.html,DIRECT
+令和7年分,山口県,政党の支部,PDF直接掲載,https://www.pref.yamaguchi.lg.jp/site/senkyo/350333.html,DIRECT
+令和7年分,山口県,国会議員関係政治団体,PDF直接掲載（国会議員関係PDF本体集約）,https://www.pref.yamaguchi.lg.jp/site/senkyo/350348.html,DIRECT
+令和7年分,山口県,資金管理団体,PDF直接掲載,https://www.pref.yamaguchi.lg.jp/site/senkyo/350343.html,DIRECT
+令和7年分,山口県,その他の政治団体,PDF直接掲載,https://www.pref.yamaguchi.lg.jp/site/senkyo/350407.html,DIRECT
+令和7年分,徳島県,政党の支部（公明党）,PDF直接掲載（国会議員関係混在）,https://www.pref.tokushima.lg.jp/kenseijoho/senkyo/7316299/,DIRECT
+令和7年分,徳島県,政党の支部（国民民主党）,PDF直接掲載（国会議員関係混在）,https://www.pref.tokushima.lg.jp/kenseijoho/senkyo/7316300/,DIRECT
+令和7年分,徳島県,政党の支部（参政党）,PDF直接掲載（国会議員関係混在）,https://www.pref.tokushima.lg.jp/kenseijoho/senkyo/7316302/,DIRECT
+令和7年分,徳島県,政党の支部（自由民主党）,PDF直接掲載（国会議員関係混在）,https://www.pref.tokushima.lg.jp/kenseijoho/senkyo/7316303/,DIRECT
+令和7年分,徳島県,政党の支部（日本維新の会）,PDF直接掲載（国会議員関係混在）,https://www.pref.tokushima.lg.jp/kenseijoho/senkyo/7316306/,DIRECT
+令和7年分,徳島県,政党の支部（日本共産党）,PDF直接掲載（国会議員関係混在）,https://www.pref.tokushima.lg.jp/kenseijoho/senkyo/7316307/,DIRECT
+令和7年分,徳島県,政党の支部（立憲民主党）,PDF直接掲載（国会議員関係混在）,https://www.pref.tokushima.lg.jp/kenseijoho/senkyo/7316363/,DIRECT
+令和7年分,徳島県,資金管理団体,PDF直接掲載（国会議員関係混在）,https://www.pref.tokushima.lg.jp/kenseijoho/senkyo/7316364/,DIRECT
+令和7年分,徳島県,その他の政治団体（あ～お）,PDF直接掲載（国会議員関係混在）,https://www.pref.tokushima.lg.jp/kenseijoho/senkyo/7316368/,DIRECT
+令和7年分,徳島県,その他の政治団体（か～こ）,PDF直接掲載（国会議員関係混在）,https://www.pref.tokushima.lg.jp/kenseijoho/senkyo/7316373/,DIRECT
+令和7年分,徳島県,その他の政治団体（さ～そ）,PDF直接掲載（国会議員関係混在）,https://www.pref.tokushima.lg.jp/kenseijoho/senkyo/7316374/,DIRECT
+令和7年分,徳島県,その他の政治団体（た～と）,PDF直接掲載（国会議員関係混在）,https://www.pref.tokushima.lg.jp/kenseijoho/senkyo/7316375/,DIRECT
+令和7年分,徳島県,その他の政治団体（な～の）,PDF直接掲載（国会議員関係混在）,https://www.pref.tokushima.lg.jp/kenseijoho/senkyo/7316377/,DIRECT
+令和7年分,徳島県,その他の政治団体（は～ほ）,PDF直接掲載（国会議員関係混在）,https://www.pref.tokushima.lg.jp/kenseijoho/senkyo/7316378/,DIRECT
+令和7年分,徳島県,その他の政治団体（ま～も）,PDF直接掲載（国会議員関係混在）,https://www.pref.tokushima.lg.jp/kenseijoho/senkyo/7316379/,DIRECT
+令和7年分,徳島県,その他の政治団体（や～よ）,PDF直接掲載（国会議員関係混在）,https://www.pref.tokushima.lg.jp/kenseijoho/senkyo/7316382/,DIRECT
+令和7年分,徳島県,その他の政治団体（ら～ろ）,PDF直接掲載（国会議員関係混在）,https://www.pref.tokushima.lg.jp/kenseijoho/senkyo/7316383/,DIRECT
+令和7年分,徳島県,その他の政治団体（わ～ん）,PDF直接掲載（国会議員関係混在）,https://www.pref.tokushima.lg.jp/kenseijoho/senkyo/7316384/,DIRECT
+令和7年分,香川県,政党の支部（公明党）,PDF直接掲載（国会議員関係混在）,https://www.pref.kagawa.lg.jp/senkyoi/seijishikin/teiki8/shibu_koumei.html,DIRECT
+令和7年分,香川県,政党の支部（国民民主党）,PDF直接掲載（国会議員関係混在）,https://www.pref.kagawa.lg.jp/senkyoi/seijishikin/teiki8/shibu_kokumin.html,DIRECT
+令和7年分,香川県,政党の支部（参政党）,PDF直接掲載（国会議員関係混在）,https://www.pref.kagawa.lg.jp/senkyoi/seijishikin/teiki8/shibu_sansei.html,DIRECT
+令和7年分,香川県,政党の支部（社会民主党）,PDF直接掲載（国会議員関係混在）,https://www.pref.kagawa.lg.jp/senkyoi/seijishikin/teiki8/shibu_syamin.html,DIRECT
+令和7年分,香川県,政党の支部（自由民主党 ア～カ行）,PDF直接掲載（国会議員関係混在）,https://www.pref.kagawa.lg.jp/senkyoi/seijishikin/teiki8/shibu_jimin1.html,DIRECT
+令和7年分,香川県,政党の支部（自由民主党 サ～ラ行）,PDF直接掲載（国会議員関係混在）,https://www.pref.kagawa.lg.jp/senkyoi/seijishikin/teiki8/shibu_jimin2.html,DIRECT
+令和7年分,香川県,政党の支部（日本維新の会）,PDF直接掲載（国会議員関係混在）,https://www.pref.kagawa.lg.jp/senkyoi/seijishikin/teiki8/shibu_isin.html,DIRECT
+令和7年分,香川県,政党の支部（日本共産党）,PDF直接掲載（国会議員関係混在）,https://www.pref.kagawa.lg.jp/senkyoi/seijishikin/teiki8/shibu_kyosan.html,DIRECT
+令和7年分,香川県,政党の支部（立憲民主党）,PDF直接掲載（国会議員関係混在）,https://www.pref.kagawa.lg.jp/senkyoi/seijishikin/teiki8/shibu_rikken.html,DIRECT
+令和7年分,香川県,資金管理団体（ア～サ行）,PDF直接掲載（国会議員関係混在）,https://www.pref.kagawa.lg.jp/senkyoi/seijishikin/teiki8/shikin_1.html,DIRECT
+令和7年分,香川県,資金管理団体（タ～ワ行）,PDF直接掲載（国会議員関係混在）,https://www.pref.kagawa.lg.jp/senkyoi/seijishikin/teiki8/shikin_2.html,DIRECT
+令和7年分,香川県,その他の政治団体（ア行）,PDF直接掲載（国会議員関係混在）,https://www.pref.kagawa.lg.jp/senkyoi/seijishikin/teiki8/sonota_a.html,DIRECT
+令和7年分,香川県,その他の政治団体（カ行）,PDF直接掲載（国会議員関係混在）,https://www.pref.kagawa.lg.jp/senkyoi/seijishikin/teiki8/sonota_ka.html,DIRECT
+令和7年分,香川県,その他の政治団体（サ行）,PDF直接掲載（国会議員関係混在）,https://www.pref.kagawa.lg.jp/senkyoi/seijishikin/teiki8/sonota_sa.html,DIRECT
+令和7年分,香川県,その他の政治団体（タ行）,PDF直接掲載（国会議員関係混在）,https://www.pref.kagawa.lg.jp/senkyoi/seijishikin/teiki8/sonota_ta.html,DIRECT
+令和7年分,香川県,その他の政治団体（ナ行）,PDF直接掲載（国会議員関係混在）,https://www.pref.kagawa.lg.jp/senkyoi/seijishikin/teiki8/sonota_na.html,DIRECT
+令和7年分,香川県,その他の政治団体（ハ行）,PDF直接掲載（国会議員関係混在）,https://www.pref.kagawa.lg.jp/senkyoi/seijishikin/teiki8/sonota_ha.html,DIRECT
+令和7年分,香川県,その他の政治団体（マ行）,PDF直接掲載（国会議員関係混在）,https://www.pref.kagawa.lg.jp/senkyoi/seijishikin/teiki8/sonota_ma.html,DIRECT
+令和7年分,香川県,その他の政治団体（ヤ行）,PDF直接掲載（国会議員関係混在）,https://www.pref.kagawa.lg.jp/senkyoi/seijishikin/teiki8/sonota_ya.html,DIRECT
+令和7年分,香川県,その他の政治団体（ワ行）,PDF直接掲載（国会議員関係混在・ラ行該当なし）,https://www.pref.kagawa.lg.jp/senkyoi/seijishikin/teiki8/sonota_wa.html,DIRECT
+令和7年分,愛媛県,政党の支部（公明党）,PDF直接掲載,https://www.pref.ehime.jp/page/146743.html,DIRECT
+令和7年分,愛媛県,政党の支部（国民民主党）,PDF直接掲載,https://www.pref.ehime.jp/page/146747.html,DIRECT
+令和7年分,愛媛県,政党の支部（参政党）,PDF直接掲載,https://www.pref.ehime.jp/page/146748.html,DIRECT
+令和7年分,愛媛県,政党の支部（社会民主党）,PDF直接掲載,https://www.pref.ehime.jp/page/146744.html,DIRECT
+令和7年分,愛媛県,政党の支部（自由民主党）,PDF直接掲載,https://www.pref.ehime.jp/page/146742.html,DIRECT
+令和7年分,愛媛県,政党の支部（日本共産党）,PDF直接掲載,https://www.pref.ehime.jp/page/146745.html,DIRECT
+令和7年分,愛媛県,政党の支部（立憲民主党）,PDF直接掲載,https://www.pref.ehime.jp/page/146746.html,DIRECT
+令和7年分,愛媛県,国会議員関係政治団体,PDF直接掲載,https://www.pref.ehime.jp/page/146731.html,DIRECT
+令和7年分,愛媛県,資金管理団体,PDF直接掲載,https://www.pref.ehime.jp/page/146730.html,DIRECT
+令和7年分,愛媛県,その他の政治団体（あ～お）,PDF直接掲載,https://www.pref.ehime.jp/page/146729.html,DIRECT
+令和7年分,愛媛県,その他の政治団体（か～こ）,PDF直接掲載,https://www.pref.ehime.jp/page/146732.html,DIRECT
+令和7年分,愛媛県,その他の政治団体（さ～そ）,PDF直接掲載,https://www.pref.ehime.jp/page/146736.html,DIRECT
+令和7年分,愛媛県,その他の政治団体（た～と）,PDF直接掲載,https://www.pref.ehime.jp/page/146739.html,DIRECT
+令和7年分,愛媛県,その他の政治団体（な～の）,PDF直接掲載,https://www.pref.ehime.jp/page/146740.html,DIRECT
+令和7年分,愛媛県,その他の政治団体（は～ほ）,PDF直接掲載,https://www.pref.ehime.jp/page/146738.html,DIRECT
+令和7年分,愛媛県,その他の政治団体（ま～も）,PDF直接掲載,https://www.pref.ehime.jp/page/146737.html,DIRECT
+令和7年分,愛媛県,その他の政治団体（や～よ）,PDF直接掲載,https://www.pref.ehime.jp/page/146735.html,DIRECT
+令和7年分,愛媛県,その他の政治団体（ら～ろ）,PDF直接掲載,https://www.pref.ehime.jp/page/146734.html,DIRECT
+令和7年分,愛媛県,その他の政治団体（わ～ん）,PDF直接掲載,https://www.pref.ehime.jp/page/146733.html,DIRECT
+令和7年分,高知県,政党の支部（公明党）,PDF直接掲載,https://www.pref.kochi.lg.jp/doc/2026111800023/,DIRECT
+令和7年分,高知県,政党の支部（国民民主党）,PDF直接掲載,https://www.pref.kochi.lg.jp/doc/2026111800047/,DIRECT
+令和7年分,高知県,政党の支部（参政党）,PDF直接掲載,https://www.pref.kochi.lg.jp/doc/2026111800054/,DIRECT
+令和7年分,高知県,政党の支部（社会民主党）,PDF直接掲載,https://www.pref.kochi.lg.jp/doc/2026111800061/,DIRECT
+令和7年分,高知県,政党の支部（自由民主党）,PDF直接掲載,https://www.pref.kochi.lg.jp/doc/2026111800092/,DIRECT
+令和7年分,高知県,政党の支部（日本共産党）,PDF直接掲載,https://www.pref.kochi.lg.jp/doc/2026111800108/,DIRECT
+令和7年分,高知県,政党の支部（立憲民主党）,PDF直接掲載,https://www.pref.kochi.lg.jp/doc/2026111800115/,DIRECT
+令和7年分,高知県,国会議員関係政治団体,PDF直接掲載,https://www.pref.kochi.lg.jp/doc/2026111700149/,DIRECT
+令和7年分,高知県,資金管理団体,PDF直接掲載,https://www.pref.kochi.lg.jp/doc/2026111700156/,DIRECT
+令和7年分,高知県,その他の政治団体（ア行）,PDF直接掲載,https://www.pref.kochi.lg.jp/doc/2026112000071/,DIRECT
+令和7年分,高知県,その他の政治団体（カ行）,PDF直接掲載,https://www.pref.kochi.lg.jp/doc/2026111900280/,DIRECT
+令和7年分,高知県,その他の政治団体（サ行）,PDF直接掲載,https://www.pref.kochi.lg.jp/doc/2026111900266/,DIRECT
+令和7年分,高知県,その他の政治団体（タ行）,PDF直接掲載,https://www.pref.kochi.lg.jp/doc/2026111900143/,DIRECT
+令和7年分,高知県,その他の政治団体（ナ行）,PDF直接掲載,https://www.pref.kochi.lg.jp/doc/2026111900129/,DIRECT
+令和7年分,高知県,その他の政治団体（ハ行）,PDF直接掲載,https://www.pref.kochi.lg.jp/doc/2026111900099/,DIRECT
+令和7年分,高知県,その他の政治団体（マ行）,PDF直接掲載,https://www.pref.kochi.lg.jp/doc/2026111900051/,DIRECT
+令和7年分,高知県,その他の政治団体（ヤ行）,PDF直接掲載,https://www.pref.kochi.lg.jp/doc/2026111900044/,DIRECT
+令和7年分,高知県,その他の政治団体（ラ行）,PDF直接掲載,https://www.pref.kochi.lg.jp/doc/2026111800139/,DIRECT
+令和7年分,高知県,その他の政治団体（ワ行）,PDF直接掲載,https://www.pref.kochi.lg.jp/doc/2026111800122/,DIRECT
+令和7年分,福岡県,政党の支部,PDF直接掲載,https://www.pref.fukuoka.lg.jp/contents/seizishikinkouhyou-r81127-seitoushibu.html,DIRECT
+令和7年分,福岡県,国会議員関係政治団体,PDF直接掲載（再掲・重複排除対象）,https://www.pref.fukuoka.lg.jp/contents/seizishikinkouhyou-r81127-kokkaigiin.html,DIRECT
+令和7年分,福岡県,資金管理団体,PDF直接掲載,https://www.pref.fukuoka.lg.jp/contents/seizishikinkouhyou-r81127-shikinkanri.html,DIRECT
+令和7年分,福岡県,その他の政治団体,PDF直接掲載,https://www.pref.fukuoka.lg.jp/contents/seizishikinkouhyou-r81127-sonota.html,DIRECT
+令和7年分,佐賀県,政党の支部（自由民主党R7記事）,確認済みサブページ（PDF直接掲載）,https://www.pref.saga.lg.jp/kiji003122044/index.html,DIRECT
+令和7年分,佐賀県,政党の支部（参政党R7記事）,確認済みサブページ（PDF直接掲載）,https://www.pref.saga.lg.jp/kiji003122042/index.html,DIRECT
+令和7年分,佐賀県,資金管理団体（あ行R7記事）,確認済みサブページ（PDF直接掲載）,https://www.pref.saga.lg.jp/kiji003122047/index.html,DIRECT
+令和7年分,佐賀県,その他の政治団体（あ行一覧）,五十音別一覧（各記事への分岐元）,https://www.pref.saga.lg.jp/list02702.html,HOP1 | title_prefix:令和7年分（政治資金報告書：
+令和7年分,佐賀県,その他の政治団体（わ行R7記事）,確認済みサブページ（PDF直接掲載）,https://www.pref.saga.lg.jp/kiji003122066/index.html,DIRECT
+令和7年分,長崎県,政党の支部,PDF直接掲載,https://www.pref.nagasaki.jp/doc/55550.html,DIRECT
+令和7年分,長崎県,国会議員関係政治団体・資金管理団体,PDF直接掲載（前半資金管理・後半国会議員関係）,https://www.pref.nagasaki.jp/doc/55560.html,DIRECT
+令和7年分,長崎県,その他の政治団体（あ行～な行）,PDF直接掲載,https://www.pref.nagasaki.jp/doc/55557.html,DIRECT
+令和7年分,長崎県,その他の政治団体（は行～わ行）,PDF直接掲載,https://www.pref.nagasaki.jp/doc/55558.html,DIRECT
+令和7年分,熊本県,全区分（政党・資金管理・その他）,単一ページに全区分のPDF直接掲載（国会議員関係混在）,https://www.pref.kumamoto.jp/soshiki/147/282189.html,DIRECT
+令和7年分,大分県,政党の支部,PDF直接掲載,https://www.pref.oita.jp/soshiki/25000/r8seitounosibu.html,DIRECT
+令和7年分,大分県,国会議員関係政治団体,PDF直接掲載（再掲・重複排除対象）,https://www.pref.oita.jp/soshiki/25000/r8kokkaigiinn.html,DIRECT
+令和7年分,大分県,その他の政治団体（資金管理団体含む）,PDF直接掲載（資金管理団体含む・「(資)」付記）,https://www.pref.oita.jp/soshiki/25000/r8sontanoseijidantai.html,DIRECT
+令和7年分,宮崎県,全4区分入口（18サブページへ分岐）,政党別・五十音別分岐元入口,https://www.pref.miyazaki.lg.jp/senkyo/kense/senkyo/seijishikin/public/teiki/2025/index.html,HOP1 | prefix:/public/teiki/2025/
+令和7年分,宮崎県,政党の支部（公明党）,確認済みサブページ（PDF直接掲載）,https://www.pref.miyazaki.lg.jp/senkyo/kense/senkyo/seijishikin/public/teiki/2025/seitou/01koumeitou.html,DIRECT
+令和7年分,宮崎県,政党の支部（国民民主党）,確認済みサブページ（PDF直接掲載）,https://www.pref.miyazaki.lg.jp/senkyo/kense/senkyo/seijishikin/public/teiki/2025/seitou/02kokuminminsyutou.html,DIRECT
+令和7年分,宮崎県,政党の支部（参政党）,確認済みサブページ（PDF直接掲載）,https://www.pref.miyazaki.lg.jp/senkyo/kense/senkyo/seijishikin/public/teiki/2025/seitou/03sanseitou.html,DIRECT
+令和7年分,宮崎県,政党の支部（社会民主党）,確認済みサブページ（PDF直接掲載）,https://www.pref.miyazaki.lg.jp/senkyo/kense/senkyo/seijishikin/public/teiki/2025/seitou/04shakaiminshutou.html,DIRECT
+令和7年分,宮崎県,政党の支部（自由民主党）,確認済みサブページ（PDF直接掲載）,https://www.pref.miyazaki.lg.jp/senkyo/kense/senkyo/seijishikin/public/teiki/2025/seitou/05jiyuuminshutou.html,DIRECT
+令和7年分,宮崎県,政党の支部（日本維新の会）,確認済みサブページ（PDF直接掲載）,https://www.pref.miyazaki.lg.jp/senkyo/kense/senkyo/seijishikin/public/teiki/2025/seitou/06nipponishinnokai.html,DIRECT
+令和7年分,宮崎県,政党の支部（日本共産党）,確認済みサブページ（PDF直接掲載）,https://www.pref.miyazaki.lg.jp/senkyo/kense/senkyo/seijishikin/public/teiki/2025/seitou/07nihonkyousantou.html,DIRECT
+令和7年分,宮崎県,国会議員関係政治団体,PDF直接掲載,https://www.pref.miyazaki.lg.jp/senkyo/kense/senkyo/seijishikin/public/teiki/2025/sonota/02sonotanoseijidantai_kokkaigiinkankeidantai.html,DIRECT
+令和7年分,鹿児島県,全4区分（政党・国会議員・資金管理・その他）,単一ページに全区分のPDF直接掲載,http://www.pref.kagoshima.jp/ka01/kensei/senkyo/shikin/seijishikin-r7.html,DIRECT
+令和7年分,沖縄県,政党の支部（第12条関係・政党）,PDF直接掲載,https://www.pref.okinawa.jp/kensei/senkyo/1004929/1042143.html,DIRECT
+令和7年分,沖縄県,その他の政治団体等（政党以外入口）,政党以外4子ページ分岐元入口（国会議員関係混在）,https://www.pref.okinawa.jp/kensei/senkyo/1004929/1042144.html,HOP1 | prefix:/kensei/senkyo/1004929/ | area:main

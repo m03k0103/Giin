@@ -1,3 +1,15 @@
+# 基本スクレイパー / HTMLパーサー依存
 requests
 beautifulsoup4
 lxml
+
+# 政治資金収支報告書 PDF 解析・OCR パイプライン依存
+pypdf
+Pillow
+numpy
+pandas
+pypdfium2
+pdfplumber
+opencv-python-headless
+rapidocr-onnxruntime
+reportlab

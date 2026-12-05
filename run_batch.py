@@ -1,0 +1,233 @@
+# -*- coding: utf-8 -*-
+"""Resumable SQLite-managed batch extractor CLI for political funds PDFs."""
+
+import argparse
+import ctypes
+import signal
+import sys
+import threading
+import traceback
+from typing import Dict, Optional
+
+from pipeline.db import (
+    claim_next_pending_job,
+    commit_page_result,
+    consolidate_cross_page_groups,
+    connect_db,
+    get_progress_summary,
+    init_schema,
+    mark_job_error,
+    recover_zombie_jobs,
+    register_pdf_files,
+    requeue_error_jobs,
+    requeue_review_jobs,
+)
+from pipeline.extractor import (
+    NdlOcrEngine,
+    OcrEngineProtocol,
+    PdfDocumentCache,
+    RapidOcrEngine,
+    extract_page_raw,
+)
+from pipeline.validator import validate_page_rows
+
+
+ES_CONTINUOUS = 0x80000000
+ES_SYSTEM_REQUIRED = 0x00000001
+ES_DISPLAY_REQUIRED = 0x00000002
+ES_KEEP_AWAKE = ES_CONTINUOUS | ES_DISPLAY_REQUIRED  # 0x80000002 per spec
+
+
+class WindowsSleepPreventer:
+    """Prevent Windows automatic sleep during batch execution and restore in finally."""
+
+    def __init__(self) -> None:
+        self._active = False
+
+    def __enter__(self) -> "WindowsSleepPreventer":
+        if sys.platform == "win32":
+            try:
+                ctypes.windll.kernel32.SetThreadExecutionState(ES_KEEP_AWAKE)
+                self._active = True
+            except Exception:
+                self._active = False
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb) -> None:
+        if self._active and sys.platform == "win32":
+            try:
+                ctypes.windll.kernel32.SetThreadExecutionState(ES_CONTINUOUS)
+            except Exception:
+                pass
+            self._active = False
+
+
+def run_batch(
+    pdf_dir: str,
+    db_path: str,
+    retry_errors: bool = False,
+    retry_review: bool = False,
+    limit: Optional[int] = None,
+    min_confidence: float = 0.65,
+    dpi: int = 300,
+    ocr_engine: Optional[OcrEngineProtocol] = None,
+    ocr_engine_name: str = "ndlocr",
+    stop_event: Optional[threading.Event] = None,
+    install_signal_handlers: bool = True,
+) -> Dict[str, int]:
+    """Execute resumable per-page PDF extraction batch with graceful shutdown."""
+    local_stop = stop_event or threading.Event()
+    prev_sigint = None
+    prev_sigterm = None
+
+    def _handle_signal(signum, _frame):
+        if not local_stop.is_set():
+            print(f"\n[SIGNAL {signum}] Graceful shutdown requested. Finishing current page...", file=sys.stderr, flush=True)
+            local_stop.set()
+
+    if install_signal_handlers:
+        prev_sigint = signal.getsignal(signal.SIGINT)
+        signal.signal(signal.SIGINT, _handle_signal)
+        if hasattr(signal, "SIGTERM"):
+            prev_sigterm = signal.getsignal(signal.SIGTERM)
+            signal.signal(signal.SIGTERM, _handle_signal)
+
+    conn = connect_db(db_path)
+    doc_cache = PdfDocumentCache()
+    if ocr_engine is not None:
+        engine = ocr_engine
+    elif ocr_engine_name == "rapidocr":
+        engine = RapidOcrEngine()
+    else:
+        engine = NdlOcrEngine(device="cpu")
+    processed_in_run = 0
+    touched_file_ids = set()
+
+    try:
+        with WindowsSleepPreventer():
+            init_schema(conn)
+            zombies = recover_zombie_jobs(conn)
+            if zombies:
+                print(f"[RESUME] Recovered {zombies} zombie job(s) ('processing' -> 'pending').", flush=True)
+
+            reg_files, new_jobs = register_pdf_files(conn, pdf_dir)
+            print(f"[SCAN] Registered/updated files={reg_files}, new page jobs={new_jobs}.", flush=True)
+
+            if retry_errors:
+                re_err = requeue_error_jobs(conn)
+                print(f"[REQUEUE] Re-queued {re_err} error job(s).", flush=True)
+            if retry_review:
+                re_rev = requeue_review_jobs(conn)
+                print(f"[REQUEUE] Re-queued {re_rev} needs_review job(s).", flush=True)
+
+            while not local_stop.is_set():
+                if limit is not None and processed_in_run >= limit:
+                    print(f"[LIMIT] Reached page limit ({limit}). Stopping cleanly.", flush=True)
+                    break
+
+                job = claim_next_pending_job(conn)
+                if job is None:
+                    break
+
+                job_id = int(job["job_id"])
+                file_id = int(job["file_id"])
+                page_no = int(job["page_no"])
+                total_pages = int(job["total_pages"])
+                file_path = str(job["file_path"])
+
+                try:
+                    ext_res = extract_page_raw(
+                        doc_cache=doc_cache,
+                        ocr_engine=engine,
+                        file_id=file_id,
+                        file_path=file_path,
+                        page_no=page_no,
+                        dpi=dpi,
+                    )
+                    final_rows, needs_review = validate_page_rows(
+                        raw_rows=ext_res.raw_rows,
+                        page_total=ext_res.page_total,
+                        has_red_stamp=ext_res.has_red_stamp,
+                        min_confidence=min_confidence,
+                    )
+                    saved_cnt = commit_page_result(
+                        conn=conn,
+                        job_id=job_id,
+                        file_id=file_id,
+                        page_no=page_no,
+                        rows=final_rows,
+                        needs_review=needs_review,
+                    )
+                    touched_file_ids.add(file_id)
+                    processed_in_run += 1
+                    print(
+                        f"[OK] job={job_id} file_id={file_id} page={page_no}/{total_pages} "
+                        f"src={ext_res.source_type} rows={saved_cnt} review={needs_review}",
+                        flush=True,
+                    )
+                except Exception as exc:
+                    err_msg = f"{type(exc).__name__}: {exc}\n{traceback.format_exc()}"
+                    mark_job_error(conn, job_id, err_msg)
+                    processed_in_run += 1
+                    print(
+                        f"[ERR] job={job_id} file_id={file_id} page={page_no}/{total_pages}: {exc}",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+
+            for fid in sorted(touched_file_ids):
+                merged_cnt = consolidate_cross_page_groups(conn, fid)
+                if merged_cnt:
+                    print(f"[CONSOLIDATE] file_id={fid} unified {merged_cnt} cross-page row(s).", flush=True)
+
+            summary = get_progress_summary(conn)
+            summary["processed_in_run"] = processed_in_run
+            summary["interrupted"] = 1 if local_stop.is_set() else 0
+            print(
+                f"[SUMMARY] files={summary['files']} total={summary['total']} "
+                f"done={summary['done']} pending={summary['pending']} "
+                f"error={summary['error']} needs_review={summary['needs_review']} "
+                f"extracted_rows={summary['extracted_rows']} processed_now={processed_in_run}",
+                flush=True,
+            )
+            return summary
+    finally:
+        doc_cache.close()
+        conn.close()
+        if install_signal_handlers:
+            if prev_sigint is not None:
+                signal.signal(signal.SIGINT, prev_sigint)
+            if prev_sigterm is not None and hasattr(signal, "SIGTERM"):
+                signal.signal(signal.SIGTERM, prev_sigterm)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="Resumable SQLite-managed batch extractor for political funds PDFs"
+    )
+    parser.add_argument("--pdf-dir", required=True, help="Directory containing PDF files")
+    parser.add_argument("--db-path", default="data/pdf_batch_jobs.db", help="SQLite job/output DB path")
+    parser.add_argument("--retry-errors", action="store_true", help="Re-queue jobs with status='error'")
+    parser.add_argument("--retry-review", action="store_true", help="Re-queue jobs with needs_review=1")
+    parser.add_argument("--limit", type=int, default=None, help="Maximum pages to process in this run")
+    parser.add_argument("--min-confidence", type=float, default=0.65, help="Minimum OCR confidence threshold")
+    parser.add_argument("--dpi", type=int, default=300, help="Render DPI for scanned PDF pages")
+    parser.add_argument("--ocr-engine", choices=["ndlocr", "rapidocr"], default="ndlocr", help="OCR engine backend")
+    args = parser.parse_args()
+
+    summary = run_batch(
+        pdf_dir=args.pdf_dir,
+        db_path=args.db_path,
+        retry_errors=args.retry_errors,
+        retry_review=args.retry_review,
+        limit=args.limit,
+        min_confidence=args.min_confidence,
+        dpi=args.dpi,
+        ocr_engine_name=args.ocr_engine,
+    )
+    if summary.get("interrupted"):
+        sys.exit(130)
+
+
+if __name__ == "__main__":
+    main()
