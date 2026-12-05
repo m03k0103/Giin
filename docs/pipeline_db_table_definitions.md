@@ -238,7 +238,142 @@ PDF の各ページから様式パーサー（[`pipeline/forms.py`](file:///d:/d
 
 パイプラインの抽出結果や報告書一覧は、[`political_funds_db.py`](file:///d:/dev/Giin/political_funds_db.py) により二層 SQLite DB（個人情報含む `political_funds_private.db` と、個人詳細住所を物理除外した `political_funds_public.db`）へ統合され、Giin および FundMesh のデータソースとして利用されます。
 
-### 3.1 公開統合 DB（`data/political_funds_public.db`）の主要テーブル一覧
+### 3.1 統合マスター DB（`political_funds_private.db`）ER 図
+
+> [!NOTE]
+> `political_funds_private.db`（全 11 テーブル）は **`donors.full_address`**・**`income_details.payer_address`**・**`expense_details.payee_address`** の個人詳細住所列を保持します。公開 DB（`data/political_funds_public.db`）ではこれら 3 列を物理的に除外しています。
+
+```mermaid
+erDiagram
+    prefectures ||--o{ source_urls : "pref_code"
+    prefectures ||--o{ politicians : "pref_code"
+    prefectures ||--o{ organizations : "pref_code"
+    politicians ||--o{ organizations : "politician_id"
+    politicians ||--o{ organization_politician_links : "politician_id"
+    organizations ||--o{ organization_politician_links : "org_id"
+    organizations ||--o{ organization_party_links : "org_id"
+    parties ||--o{ organization_party_links : "party_id"
+    organizations ||--o{ reports : "org_id"
+    organizations |o--o{ expense_details : "recipient_org_id"
+    reports ||--o{ income_details : "report_id"
+    donors |o--o{ income_details : "donor_id"
+    reports ||--o{ expense_details : "report_id"
+
+    prefectures {
+        TEXT pref_code PK
+        TEXT pref_name
+        TEXT region
+    }
+    source_urls {
+        INTEGER source_url_id PK
+        TEXT pref_code FK
+        TEXT fiscal_year
+        TEXT category
+        TEXT status
+        TEXT target_url
+    }
+    parties {
+        INTEGER party_id PK
+        TEXT party_name UK
+        TEXT official_name
+        TEXT color_hex
+    }
+    politicians {
+        INTEGER politician_id PK
+        TEXT diet_member_id UK
+        TEXT name
+        TEXT house
+        TEXT party
+        TEXT pref_code FK
+        INTEGER elections
+        TEXT gender
+    }
+    organizations {
+        INTEGER org_id PK
+        TEXT org_name
+        TEXT org_category
+        TEXT law_clause
+        TEXT representative_name
+        TEXT treasurer_name
+        TEXT pref_code FK
+        INTEGER politician_id FK
+        TEXT org_source_pdf_name
+    }
+    organization_party_links {
+        INTEGER party_link_id PK
+        INTEGER org_id FK
+        INTEGER party_id FK
+        TEXT link_source
+        REAL confidence
+        INTEGER is_verified
+    }
+    organization_politician_links {
+        INTEGER link_id PK
+        INTEGER org_id FK
+        INTEGER politician_id FK
+        TEXT fiscal_year
+        INTEGER is_primary
+        TEXT match_status
+    }
+    reports {
+        INTEGER report_id PK
+        INTEGER org_id FK
+        TEXT fiscal_year
+        INTEGER carry_over_prev
+        INTEGER income_current_year
+        INTEGER total_income
+        INTEGER total_expense
+        INTEGER carry_over_next
+        TEXT pdf_url
+        TEXT org_source_pdf_name
+        TEXT parse_status
+        TEXT verified_status
+    }
+    donors {
+        INTEGER donor_id PK
+        TEXT donor_key UK
+        TEXT donor_type
+        TEXT donor_name
+        TEXT full_address
+        TEXT office_address
+        TEXT prefecture
+        TEXT occupation_raw
+        TEXT occupation_category
+    }
+    income_details {
+        INTEGER income_id PK
+        INTEGER report_id FK
+        INTEGER donor_id FK
+        TEXT donor_type
+        TEXT category
+        TEXT payer_name
+        TEXT payer_address
+        TEXT office_address
+        TEXT payer_prefecture
+        TEXT payer_occupation
+        INTEGER amount
+        TEXT transaction_date
+    }
+    expense_details {
+        INTEGER expense_id PK
+        INTEGER report_id FK
+        TEXT expense_group
+        TEXT category
+        TEXT sub_category
+        TEXT purpose
+        TEXT payee_name
+        TEXT payee_address
+        TEXT office_address
+        TEXT payee_prefecture
+        TEXT recipient_type
+        INTEGER recipient_org_id
+        INTEGER is_other_aggregate
+        INTEGER amount
+        TEXT transaction_date
+    }
+```
+
+### 3.2 公開統合 DB（`data/political_funds_public.db`）の主要テーブル一覧
 
 | テーブル名 | 役割・主な格納内容 | 公開 DB における個人情報保護ルール |
 |:---|:---|:---|
@@ -250,11 +385,11 @@ PDF の各ページから様式パーサー（[`pipeline/forms.py`](file:///d:/d
 | `organization_party_links` | 政治団体 ↔ 政党 紐づけ管理（`party_link_id` PK, `org_id`, `party_id`, `link_source`, `confidence`, `matched_rule`, `is_verified`） | — |
 | `organization_politician_links` | 政治団体 ↔ 国会議員 紐づけ管理（`link_id` PK, `org_id`, `politician_id`, `fiscal_year`, `is_primary`, `match_status`, `ocr_verified`, `source_candidate_name`, `source_pdf_name`, `org_source_pdf_name`） | — |
 | `reports` | 年度別収支報告書総括（`report_id` PK, `org_id`, `fiscal_year`, `carry_over_prev`, `income_current_year`, `total_income`, `total_expense`, `carry_over_next`, `pdf_url`, `local_pdf_path`, `source_pdf_name`, `org_source_pdf_name`, `parse_status`, `verified_status`, `grant_*`, `*_reconcile_status`） | — |
-| `donors` | 名寄せ済み寄附者マスタ（`donor_id` PK, `donor_key` UNIQUE, `donor_type`, `donor_name`, `office_address`, `prefecture`, `occupation_raw`, `occupation_category`, `source_pdf_name`, `org_source_pdf_name`） | 公開 DB では個人の `office_address` 等詳細住所を空文字・非格納とし `prefecture` のみ保持 |
-| `income_details` | 収入明細（`income_id` PK, `report_id` FK, `donor_id` FK, `donor_type`, `category`, `payer_name`, `office_address`, `payer_prefecture`, `payer_occupation`, `occupation_category`, `amount`, `transaction_date`, `source_pdf_name`, `org_source_pdf_name`） | 公開 DB では個人寄附者の詳細住所を非格納 |
-| `expense_details` | 全支出明細（`expense_id` PK, `report_id` FK, `expense_group`, `category`, `sub_category`, `purpose`, `payee_name`, `office_address`, `payee_prefecture`, `recipient_type`, `recipient_org_id`, `is_other_aggregate`, `amount`, `transaction_date`, `source_pdf_name`, `org_source_pdf_name`） | 公開 DB では個人支出先の詳細住所を非格納 |
+| `donors` | 名寄せ済み寄附者マスタ（`donor_id` PK, `donor_key` UNIQUE, `donor_type`, `donor_name`, `office_address`, `prefecture`, `occupation_raw`, `occupation_category`, `source_pdf_name`, `org_source_pdf_name`） | `full_address` 列を物理除外し、`office_address` も個人は空文字、`prefecture` のみ保持 |
+| `income_details` | 収入明細（`income_id` PK, `report_id` FK, `donor_id` FK, `donor_type`, `category`, `payer_name`, `office_address`, `payer_prefecture`, `payer_occupation`, `occupation_category`, `amount`, `transaction_date`, `source_pdf_name`, `org_source_pdf_name`） | `payer_address` 列を物理除外し、個人の詳細住所は非格納 |
+| `expense_details` | 全支出明細（`expense_id` PK, `report_id` FK, `expense_group`, `category`, `sub_category`, `purpose`, `payee_name`, `office_address`, `payee_prefecture`, `recipient_type`, `recipient_org_id`, `is_other_aggregate`, `amount`, `transaction_date`, `source_pdf_name`, `org_source_pdf_name`） | `payee_address` 列を物理除外し、個人の詳細住所は非格納 |
 
-### 3.2 主要分析ビュー（`political_funds_public.db`）
+### 3.3 主要分析ビュー（`political_funds_public.db`）
 
 | ビュー名 | 概要 |
 |:---|:---|
