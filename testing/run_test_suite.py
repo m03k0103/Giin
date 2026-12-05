@@ -225,7 +225,7 @@ def run_gate2_backend_and_parser_tests():
 
     for test_path in root_tests + testing_tests:
         rel_name = os.path.relpath(test_path, ROOT_DIR)
-        if os.path.basename(test_path) == 'test_pipeline_batch.py':
+        if os.path.basename(test_path) in ('test_pipeline_batch.py', 'test_pipeline_integration.py'):
             # cv2 / pypdfium2 等が .venv 側に導入されている場合を優先利用
             try:
                 import cv2  # noqa: F401

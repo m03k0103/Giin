@@ -38,7 +38,9 @@ def connect_db(db_path: str) -> sqlite3.Connection:
 
 
 def init_schema(conn: sqlite3.Connection) -> None:
-    """Initialize pdf_files, page_jobs, and extracted_rows tables."""
+    """Initialize pdf_files, page_jobs, extracted_rows (with cleansing/ID cols), and entity registry tables."""
+    from .entity_id.registry import init_entity_schema
+
     with conn:
         conn.executescript(
             """
@@ -83,7 +85,15 @@ def init_schema(conn: sqlite3.Connection) -> None:
                 occupation TEXT,
                 remarks TEXT,
                 raw_text TEXT,
-                confidence REAL
+                confidence REAL,
+                cleaned_payer_or_payee TEXT DEFAULT '',
+                payer_entity_key TEXT DEFAULT '',
+                cleaned_address TEXT DEFAULT '',
+                address_entity_key TEXT DEFAULT '',
+                postal_code TEXT DEFAULT '',
+                cleaned_occupation TEXT DEFAULT '',
+                entity_id TEXT DEFAULT '',
+                confidence_flags TEXT DEFAULT '[]'
             );
 
             CREATE INDEX IF NOT EXISTS idx_extracted_rows_job
@@ -93,6 +103,24 @@ def init_schema(conn: sqlite3.Connection) -> None:
                 ON extracted_rows (file_id, page_no);
             """
         )
+
+        # Non-destructive ALTER TABLE migrations for pre-existing DBs created before extension cols
+        existing_cols = {r[1] for r in conn.execute("PRAGMA table_info(extracted_rows)").fetchall()}
+        for col_name, col_def in (
+            ("cleaned_payer_or_payee", "TEXT DEFAULT ''"),
+            ("payer_entity_key", "TEXT DEFAULT ''"),
+            ("cleaned_address", "TEXT DEFAULT ''"),
+            ("address_entity_key", "TEXT DEFAULT ''"),
+            ("postal_code", "TEXT DEFAULT ''"),
+            ("cleaned_occupation", "TEXT DEFAULT ''"),
+            ("entity_id", "TEXT DEFAULT ''"),
+            ("confidence_flags", "TEXT DEFAULT '[]'"),
+        ):
+            if col_name not in existing_cols:
+                conn.execute(f"ALTER TABLE extracted_rows ADD COLUMN {col_name} {col_def}")
+
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_extracted_rows_entity_id ON extracted_rows (entity_id)")
+    init_entity_schema(conn, is_private=True)
 
 
 def recover_zombie_jobs(conn: sqlite3.Connection) -> int:

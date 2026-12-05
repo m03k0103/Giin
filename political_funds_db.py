@@ -21,6 +21,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from build_r7_download_list import strip_pdf_noise
 import donor_name_normalizer as dnn
 from parsers import CITY_TO_PREF, FOREIGN_COUNTRIES, PREFECTURES as PARSER_PREFECTURES
+from pipeline.entity_id.registry import init_entity_schema
 
 # Windows環境におけるコンソール文字化け（CP932 / UTF-8）対策
 if sys.platform == 'win32':
@@ -307,6 +308,7 @@ CREATE TABLE IF NOT EXISTS politicians (
     elections INTEGER,
     gender TEXT,
     profile_url TEXT,
+    entity_id TEXT DEFAULT '',
     UNIQUE (name, office_type),
     FOREIGN KEY (pref_code) REFERENCES prefectures(pref_code)
 );
@@ -323,6 +325,7 @@ CREATE TABLE IF NOT EXISTS organizations (
     politician_id INTEGER,
     source_pdf_name TEXT DEFAULT '',
     org_source_pdf_name TEXT DEFAULT '',
+    entity_id TEXT DEFAULT '',
     UNIQUE (org_name, pref_code),
     FOREIGN KEY (pref_code) REFERENCES prefectures(pref_code),
     FOREIGN KEY (politician_id) REFERENCES politicians(politician_id) ON DELETE SET NULL
@@ -414,6 +417,7 @@ CREATE TABLE IF NOT EXISTS donors (
     org_occupation_raw TEXT DEFAULT '',
     source_pdf_name TEXT DEFAULT '',
     org_source_pdf_name TEXT DEFAULT '',
+    entity_id TEXT DEFAULT '',
     created_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -437,6 +441,7 @@ CREATE TABLE IF NOT EXISTS income_details (
     org_transaction_date TEXT DEFAULT '',
     source_pdf_name TEXT DEFAULT '',
     org_source_pdf_name TEXT DEFAULT '',
+    donor_entity_id TEXT DEFAULT '',
     FOREIGN KEY (report_id) REFERENCES reports(report_id) ON DELETE CASCADE,
     FOREIGN KEY (donor_id) REFERENCES donors(donor_id) ON DELETE SET NULL
 );
@@ -461,6 +466,7 @@ CREATE TABLE IF NOT EXISTS expense_details (
     org_transaction_date TEXT DEFAULT '',
     source_pdf_name TEXT DEFAULT '',
     org_source_pdf_name TEXT DEFAULT '',
+    payee_entity_id TEXT DEFAULT '',
     FOREIGN KEY (report_id) REFERENCES reports(report_id) ON DELETE CASCADE
 );
 
@@ -480,6 +486,11 @@ CREATE INDEX IF NOT EXISTS idx_income_payer ON income_details(payer_name);
 CREATE INDEX IF NOT EXISTS idx_expense_report_id ON expense_details(report_id);
 CREATE INDEX IF NOT EXISTS idx_expense_payee ON expense_details(payee_name);
 CREATE INDEX IF NOT EXISTS idx_expense_recipient_org ON expense_details(recipient_org_id);
+CREATE INDEX IF NOT EXISTS idx_politicians_entity_id ON politicians(entity_id);
+CREATE INDEX IF NOT EXISTS idx_organizations_entity_id ON organizations(entity_id);
+CREATE INDEX IF NOT EXISTS idx_donors_entity_id ON donors(entity_id);
+CREATE INDEX IF NOT EXISTS idx_income_donor_entity_id ON income_details(donor_entity_id);
+CREATE INDEX IF NOT EXISTS idx_expense_payee_entity_id ON expense_details(payee_entity_id);
 
 -- 国会議員 × 年度別 収支集計ビュー
 CREATE VIEW IF NOT EXISTS v_politician_yearly_summary AS
@@ -829,9 +840,11 @@ def _ensure_schema_migrations(conn: sqlite3.Connection) -> None:
                 if col_name not in t_cols:
                     conn.execute(f"ALTER TABLE {tbl} ADD COLUMN {col_name} TEXT DEFAULT ''")
     for tbl, extra_cols in (
-        ('donors', ('office_address', 'org_donor_type', 'org_donor_name', 'org_occupation_raw')),
-        ('income_details', ('office_address', 'org_donor_type', 'org_payer_name', 'org_payer_occupation', 'org_transaction_date')),
-        ('expense_details', ('office_address', 'org_payee_name', 'org_transaction_date')),
+        ('politicians', ('entity_id',)),
+        ('organizations', ('entity_id',)),
+        ('donors', ('office_address', 'org_donor_type', 'org_donor_name', 'org_occupation_raw', 'entity_id')),
+        ('income_details', ('office_address', 'org_donor_type', 'org_payer_name', 'org_payer_occupation', 'org_transaction_date', 'donor_entity_id')),
+        ('expense_details', ('office_address', 'org_payee_name', 'org_transaction_date', 'payee_entity_id')),
     ):
         if tbl in tables:
             t_cols = {r[1] for r in conn.execute(f'PRAGMA table_info({tbl})').fetchall()}
@@ -889,6 +902,7 @@ def init_db(db_path: str = DEFAULT_PRIVATE_DB_PATH, is_private: bool = True) -> 
     conn.execute('PRAGMA foreign_keys = ON;')
     _ensure_schema_migrations(conn)
     conn.executescript(build_ddl_script(include_private_columns=is_private))
+    init_entity_schema(conn, is_private=is_private)
     return conn
 
 
@@ -1837,8 +1851,8 @@ def export_public_db(
     table_cols = {
         'prefectures': ['pref_code', 'pref_name', 'region'],
         'source_urls': ['source_url_id', 'pref_code', 'fiscal_year', 'category', 'status', 'published_date', 'page_type', 'target_url', 'sub_url', 'notes', 'updated_at'],
-        'politicians': ['politician_id', 'diet_member_id', 'name', 'furigana', 'office_type', 'house', 'constituency', 'party', 'pref_code', 'elections', 'gender', 'profile_url'],
-        'organizations': ['org_id', 'org_name', 'org_category', 'law_clause', 'representative_name', 'treasurer_name', 'pref_code', 'politician_id', 'source_pdf_name', 'org_source_pdf_name'],
+        'politicians': ['politician_id', 'diet_member_id', 'name', 'furigana', 'office_type', 'house', 'constituency', 'party', 'pref_code', 'elections', 'gender', 'profile_url', 'entity_id'],
+        'organizations': ['org_id', 'org_name', 'org_category', 'law_clause', 'representative_name', 'treasurer_name', 'pref_code', 'politician_id', 'source_pdf_name', 'org_source_pdf_name', 'entity_id'],
         'organization_politician_links': ['link_id', 'org_id', 'politician_id', 'fiscal_year', 'is_primary', 'match_status', 'ocr_verified', 'source_candidate_name', 'source_pdf_name', 'org_source_pdf_name', 'created_at'],
         'parties': ['party_id', 'party_name', 'official_name', 'color_hex'],
         'organization_party_links': ['party_link_id', 'org_id', 'party_id', 'link_source', 'confidence', 'matched_rule', 'is_verified', 'created_at'],
@@ -1852,18 +1866,18 @@ def export_public_db(
         'donors': [
             'donor_id', 'donor_key', 'donor_type', 'donor_name', 'office_address', 'prefecture',
             'occupation_raw', 'occupation_category',
-            'org_donor_type', 'org_donor_name', 'org_occupation_raw', 'source_pdf_name', 'org_source_pdf_name', 'created_at',
+            'org_donor_type', 'org_donor_name', 'org_occupation_raw', 'source_pdf_name', 'org_source_pdf_name', 'entity_id', 'created_at',
         ],
         'income_details': [
             'income_id', 'report_id', 'donor_id', 'donor_type', 'category', 'payer_name', 'office_address', 'payer_prefecture',
             'payer_occupation', 'occupation_category', 'amount', 'transaction_date',
             'org_donor_type', 'org_payer_name', 'org_payer_occupation', 'org_transaction_date',
-            'source_pdf_name', 'org_source_pdf_name',
+            'source_pdf_name', 'org_source_pdf_name', 'donor_entity_id',
         ],
         'expense_details': [
             'expense_id', 'report_id', 'expense_group', 'category', 'sub_category', 'purpose', 'payee_name',
             'office_address', 'payee_prefecture', 'recipient_type', 'recipient_org_id', 'is_other_aggregate',
-            'amount', 'transaction_date', 'org_payee_name', 'org_transaction_date', 'source_pdf_name', 'org_source_pdf_name',
+            'amount', 'transaction_date', 'org_payee_name', 'org_transaction_date', 'source_pdf_name', 'org_source_pdf_name', 'payee_entity_id',
         ],
     }
 
@@ -1899,19 +1913,44 @@ def export_public_db(
             "OR org_id IN (SELECT org_id FROM organizations WHERE politician_id IS NOT NULL)"
         )
 
+    src_tables = {r[0] for r in src.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+    entity_table_cols = {
+        'entity_sequences': ['prefix', 'next_seq'],
+        'entities': [
+            'entity_id', 'entity_type', 'canonical_name', 'entity_key', 'prefecture',
+            'pref_code', 'occupation', 'diet_member_id', 'corporate_number',
+            'status', 'merged_into_id', 'created_at', 'updated_at',
+        ],
+        'entity_id_aliases': ['old_entity_id', 'new_entity_id', 'reason', 'merged_at'],
+    }
     counts = {}
     try:
         with dst:
             for tbl, cols in table_cols.items():
                 col_list = ', '.join(cols)
                 expr_map = select_exprs.get(tbl, {})
-                sel_list = ', '.join(expr_map.get(c, c) for c in cols)
+                sel_list = ', '.join(
+                    expr_map.get(c, c if _has_column(src, tbl, c) else f"'' AS {c}")
+                    for c in cols
+                )
                 placeholders = ', '.join('?' for _ in cols)
                 clause = where_clauses.get(tbl, '')
                 rows = [tuple(r) for r in src.execute(f'SELECT {sel_list} FROM {tbl} {clause}')]
                 if rows:
                     dst.executemany(f'INSERT INTO {tbl} ({col_list}) VALUES ({placeholders})', rows)
                 counts[tbl] = len(rows)
+
+            for etbl, ecols in entity_table_cols.items():
+                if etbl not in src_tables:
+                    continue
+                if etbl == 'entity_sequences':
+                    dst.execute('DELETE FROM entity_sequences')
+                col_list = ', '.join(ecols)
+                placeholders = ', '.join('?' for _ in ecols)
+                rows = [tuple(r) for r in src.execute(f'SELECT {col_list} FROM {etbl}')]
+                if rows:
+                    dst.executemany(f'INSERT OR REPLACE INTO {etbl} ({col_list}) VALUES ({placeholders})', rows)
+                counts[etbl] = len(rows)
     finally:
         src.close()
         dst.close()

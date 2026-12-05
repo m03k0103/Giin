@@ -9,6 +9,7 @@ import threading
 import traceback
 from typing import Dict, Optional
 
+from pipeline.cleansing import AbrGeocoderResolver, AddressResolverProtocol
 from pipeline.db import (
     claim_next_pending_job,
     commit_page_result,
@@ -22,6 +23,11 @@ from pipeline.db import (
     requeue_error_jobs,
     requeue_review_jobs,
 )
+from pipeline.entity_id import (
+    DEFAULT_NTA_INDEX_DB_PATH,
+    CorporateNumberResolverProtocol,
+    LocalNtaCorporateResolver,
+)
 from pipeline.extractor import (
     NdlOcrEngine,
     OcrEngineProtocol,
@@ -29,6 +35,7 @@ from pipeline.extractor import (
     RapidOcrEngine,
     extract_page_raw,
 )
+from pipeline.postprocess import enrich_file_rows
 from pipeline.validator import validate_page_rows
 
 
@@ -74,6 +81,12 @@ def run_batch(
     ocr_engine_name: str = "ndlocr",
     device: str = "auto",
     ov_cache_dir: Optional[str] = None,
+    enable_column_constraints: bool = True,
+    skip_postprocess: bool = False,
+    abr_mode: str = "auto",
+    nta_index_db: Optional[str] = DEFAULT_NTA_INDEX_DB_PATH,
+    address_resolver: Optional[AddressResolverProtocol] = None,
+    corp_resolver: Optional[CorporateNumberResolverProtocol] = None,
     stop_event: Optional[threading.Event] = None,
     install_signal_handlers: bool = True,
 ) -> Dict[str, int]:
@@ -105,6 +118,18 @@ def run_batch(
         print(f"[OCR] engine={ocr_engine_name} device={device}", flush=True)
     processed_in_run = 0
     touched_file_ids = set()
+    owned_abr_resolver: Optional[AbrGeocoderResolver] = None
+    owned_corp_resolver: Optional[LocalNtaCorporateResolver] = None
+    active_addr_resolver: Optional[AddressResolverProtocol] = address_resolver
+    active_corp_resolver: Optional[CorporateNumberResolverProtocol] = corp_resolver
+
+    if not skip_postprocess:
+        if active_addr_resolver is None:
+            owned_abr_resolver = AbrGeocoderResolver(mode=abr_mode)
+            active_addr_resolver = owned_abr_resolver
+        if active_corp_resolver is None:
+            owned_corp_resolver = LocalNtaCorporateResolver(index_db_path=nta_index_db)
+            active_corp_resolver = owned_corp_resolver
 
     try:
         with WindowsSleepPreventer():
@@ -146,6 +171,7 @@ def run_batch(
                         file_path=file_path,
                         page_no=page_no,
                         dpi=dpi,
+                        enable_column_constraints=enable_column_constraints,
                     )
                     final_rows, needs_review = validate_page_rows(
                         raw_rows=ext_res.raw_rows,
@@ -182,6 +208,21 @@ def run_batch(
                 merged_cnt = consolidate_cross_page_groups(conn, fid)
                 if merged_cnt:
                     print(f"[CONSOLIDATE] file_id={fid} unified {merged_cnt} cross-page row(s).", flush=True)
+                if not skip_postprocess:
+                    estats = enrich_file_rows(
+                        conn,
+                        fid,
+                        address_resolver=active_addr_resolver,
+                        corp_resolver=active_corp_resolver,
+                        is_private=True,
+                    )
+                    print(
+                        f"[ENRICH] file_id={fid} rows={estats['enriched_rows']} "
+                        f"ids={estats['assigned_entity_ids']} corp={estats['corporation']} "
+                        f"U={estats['unidentified_corp']} D={estats['political_org']} "
+                        f"P={estats['individual']} flagged={estats['flagged_rows']}",
+                        flush=True,
+                    )
 
             summary = get_progress_summary(conn)
             summary["processed_in_run"] = processed_in_run
@@ -195,6 +236,10 @@ def run_batch(
             )
             return summary
     finally:
+        if owned_abr_resolver is not None:
+            owned_abr_resolver.close()
+        if owned_corp_resolver is not None:
+            owned_corp_resolver.close()
         doc_cache.close()
         conn.close()
         if install_signal_handlers:
@@ -223,6 +268,27 @@ def main() -> None:
         help="Inference device for ndlocr (auto uses Intel NPU hybrid when available)",
     )
     parser.add_argument("--ov-cache-dir", default=None, help="OpenVINO compiled model cache directory")
+    parser.add_argument(
+        "--disable-column-constraints",
+        action="store_true",
+        help="Disable PARSEQ column-specific vocabulary logit masking",
+    )
+    parser.add_argument(
+        "--skip-postprocess",
+        action="store_true",
+        help="Skip FundMesh cleansing, ABR geocoding, and 13-digit entity ID assignment",
+    )
+    parser.add_argument(
+        "--abr-mode",
+        choices=["auto", "rest", "cli", "off"],
+        default="auto",
+        help="Digital Agency ABR geocoder mode (auto falls back to built-in rules if unavailable)",
+    )
+    parser.add_argument(
+        "--nta-index-db",
+        default=DEFAULT_NTA_INDEX_DB_PATH,
+        help="Path to offline NTA 5.86M corporate number SQLite index DB",
+    )
     args = parser.parse_args()
 
     summary = run_batch(
@@ -236,6 +302,10 @@ def main() -> None:
         ocr_engine_name=args.ocr_engine,
         device=args.device,
         ov_cache_dir=args.ov_cache_dir,
+        enable_column_constraints=not args.disable_column_constraints,
+        skip_postprocess=args.skip_postprocess,
+        abr_mode=args.abr_mode,
+        nta_index_db=args.nta_index_db,
     )
     if summary.get("interrupted"):
         sys.exit(130)

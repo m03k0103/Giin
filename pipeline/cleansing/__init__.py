@@ -1,6 +1,12 @@
 # -*- coding: utf-8 -*-
 """FundMesh OCR data cleansing, entity normalization, and anomaly validation package."""
 
+from .abr_geocoder import (
+    AbrGeocoderResolver,
+    AbrGeocodeResult,
+    parse_abr_json_list,
+    parse_abr_json_payload,
+)
 from .address import (
     AddressResolverProtocol,
     DefaultAdminAddressResolver,
@@ -14,6 +20,8 @@ from .preprocess import preprocess_common
 from .validator import validate_records
 
 __all__ = [
+    "AbrGeocodeResult",
+    "AbrGeocoderResolver",
     "AddressResolverProtocol",
     "CleansedField",
     "CleansedRecord",
@@ -23,6 +31,8 @@ __all__ = [
     "clean_name",
     "clean_occupation",
     "levenshtein_distance",
+    "parse_abr_json_list",
+    "parse_abr_json_payload",
     "preprocess_common",
     "validate_records",
 ]
