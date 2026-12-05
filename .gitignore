@@ -29,4 +29,7 @@ seijishikin_reports/
 Reports/
 data/private/
 
+# Excel 一時ロックファイル
+~$*.xlsx
+
 
