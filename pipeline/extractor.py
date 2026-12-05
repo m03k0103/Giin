@@ -5,6 +5,7 @@ import argparse
 from dataclasses import dataclass, field
 from pathlib import Path
 import re
+import sys
 from typing import Any, Dict, List, Optional, Protocol, Tuple
 import unicodedata
 
@@ -329,10 +330,12 @@ def _is_ocr_hallucination(text: str, conf: float) -> bool:
 
 
 class NdlOcrEngine:
-    """Lazy-loaded CPU ONNX wrapper around ndlocr-lite (v2.0) DEIM + PARSEQ."""
+    """Lazy-loaded ONNX/OpenVINO wrapper around ndlocr-lite (v2.0) DEIM + PARSEQ."""
 
-    def __init__(self, device: str = "cpu") -> None:
-        self.device = device
+    def __init__(self, device: str = "auto", ov_cache_dir: Optional[str] = None) -> None:
+        self.device = (device or "auto").strip().lower()
+        self.ov_cache_dir = ov_cache_dir
+        self.active_device = self.device
         self._initialized = False
         self._detector = None
         self._rec30 = None
@@ -357,10 +360,48 @@ class NdlOcrEngine:
             rec_weights30=None,
             rec_weights50=None,
             rec_classes=str(base_dir / "config" / "NDLmoji.yaml"),
-            device=self.device,
+            device="cpu" if self.device in ("auto", "npu") else self.device,
             enable_tcy=False,
         )
         resolve_model_paths(ns, base_dir / "model")
+
+        if self.device == "npu":
+            from .ov_backend import build_hybrid_npu_models
+
+            self._detector, self._rec30, self._rec50, self._rec100 = build_hybrid_npu_models(
+                ns, cache_dir=self.ov_cache_dir
+            )
+            self.active_device = "npu_hybrid"
+            self._initialized = True
+            return
+
+        if self.device == "auto":
+            from .ov_backend import build_hybrid_npu_models, is_openvino_npu_available
+
+            if is_openvino_npu_available():
+                try:
+                    self._detector, self._rec30, self._rec50, self._rec100 = build_hybrid_npu_models(
+                        ns, cache_dir=self.ov_cache_dir
+                    )
+                    self.active_device = "npu_hybrid"
+                    self._initialized = True
+                    return
+                except Exception as exc:
+                    print(
+                        f"[WARN] Hybrid NPU init failed ({exc}); falling back to ORT CPU.",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+            else:
+                print(
+                    "[INFO] OpenVINO NPU unavailable; using ORT CPU backend.",
+                    file=sys.stderr,
+                    flush=True,
+                )
+            self.active_device = "cpu"
+        else:
+            self.active_device = self.device
+
         self._detector = ndl_ocr.get_detector(ns)
         self._rec30 = ndl_ocr.get_recognizer(ns, weights_path=ns.rec_weights30)
         self._rec50 = ndl_ocr.get_recognizer(ns, weights_path=ns.rec_weights50)

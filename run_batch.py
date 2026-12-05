@@ -72,6 +72,8 @@ def run_batch(
     dpi: int = 300,
     ocr_engine: Optional[OcrEngineProtocol] = None,
     ocr_engine_name: str = "ndlocr",
+    device: str = "auto",
+    ov_cache_dir: Optional[str] = None,
     stop_event: Optional[threading.Event] = None,
     install_signal_handlers: bool = True,
 ) -> Dict[str, int]:
@@ -99,7 +101,8 @@ def run_batch(
     elif ocr_engine_name == "rapidocr":
         engine = RapidOcrEngine()
     else:
-        engine = NdlOcrEngine(device="cpu")
+        engine = NdlOcrEngine(device=device, ov_cache_dir=ov_cache_dir)
+        print(f"[OCR] engine={ocr_engine_name} device={device}", flush=True)
     processed_in_run = 0
     touched_file_ids = set()
 
@@ -213,6 +216,13 @@ def main() -> None:
     parser.add_argument("--min-confidence", type=float, default=0.65, help="Minimum OCR confidence threshold")
     parser.add_argument("--dpi", type=int, default=300, help="Render DPI for scanned PDF pages")
     parser.add_argument("--ocr-engine", choices=["ndlocr", "rapidocr"], default="ndlocr", help="OCR engine backend")
+    parser.add_argument(
+        "--device",
+        choices=["auto", "npu", "cpu"],
+        default="auto",
+        help="Inference device for ndlocr (auto uses Intel NPU hybrid when available)",
+    )
+    parser.add_argument("--ov-cache-dir", default=None, help="OpenVINO compiled model cache directory")
     args = parser.parse_args()
 
     summary = run_batch(
@@ -224,6 +234,8 @@ def main() -> None:
         min_confidence=args.min_confidence,
         dpi=args.dpi,
         ocr_engine_name=args.ocr_engine,
+        device=args.device,
+        ov_cache_dir=args.ov_cache_dir,
     )
     if summary.get("interrupted"):
         sys.exit(130)

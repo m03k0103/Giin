@@ -13,3 +13,6 @@ pdfplumber
 opencv-python-headless
 rapidocr-onnxruntime
 reportlab
+
+# オプション: Intel NPU ハイブリッド OCR 加速用（--device auto / npu）
+openvino

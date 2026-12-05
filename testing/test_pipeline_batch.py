@@ -8,6 +8,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 
 import cv2
 import numpy as np
@@ -687,6 +688,70 @@ class PipelineBatchTest(unittest.TestCase):
             self.assertEqual(s["done"], 1)
             self.assertEqual(s["pending"], 1)
             self.assertGreaterEqual(call_count, 1)
+
+    def test_ndlocr_device_selection_and_auto_fallback(self):
+        with patch("pipeline.ov_backend.is_openvino_npu_available", return_value=False):
+            eng_npu = NdlOcrEngine(device="npu")
+            with self.assertRaises(RuntimeError):
+                eng_npu._ensure_loaded()
+
+            eng_auto = NdlOcrEngine(device="auto")
+            eng_auto._ensure_loaded()
+            self.assertEqual(eng_auto.active_device, "cpu")
+            self.assertIsNotNone(eng_auto._detector)
+            self.assertIsNotNone(eng_auto._rec30)
+
+    def test_ndlocr_hybrid_npu_matches_cpu_on_scanned_pdf(self):
+        from pipeline.ov_backend import is_openvino_npu_available
+
+        if not is_openvino_npu_available():
+            self.skipTest("OpenVINO NPU device is not available on this host.")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pdf_dir = os.path.join(tmp, "pdfs")
+            os.makedirs(pdf_dir, exist_ok=True)
+            pdf_path = os.path.join(pdf_dir, "scanned_two_pages.pdf")
+            _make_scanned_pdf(pdf_path)
+
+            db_cpu = os.path.join(tmp, "cpu.db")
+            db_npu = os.path.join(tmp, "npu.db")
+
+            eng_cpu = NdlOcrEngine(device="cpu")
+            eng_npu = NdlOcrEngine(device="npu")
+
+            sum_cpu = run_batch(
+                pdf_dir=pdf_dir,
+                db_path=db_cpu,
+                ocr_engine=eng_cpu,
+                install_signal_handlers=False,
+            )
+            sum_npu = run_batch(
+                pdf_dir=pdf_dir,
+                db_path=db_npu,
+                ocr_engine=eng_npu,
+                install_signal_handlers=False,
+            )
+
+            self.assertEqual(eng_cpu.active_device, "cpu")
+            self.assertEqual(eng_npu.active_device, "npu_hybrid")
+            self.assertEqual(sum_cpu["done"], 2)
+            self.assertEqual(sum_npu["done"], 2)
+            self.assertEqual(sum_cpu["extracted_rows"], sum_npu["extracted_rows"])
+
+            def _fetch_rows(db_p):
+                c = connect_db(db_p)
+                try:
+                    return [
+                        tuple(r)
+                        for r in c.execute(
+                            "SELECT page_no, section_type, item_name, amount, date_str, payer_or_payee, address, occupation "
+                            "FROM extracted_rows ORDER BY page_no, row_id"
+                        ).fetchall()
+                    ]
+                finally:
+                    c.close()
+
+            self.assertEqual(_fetch_rows(db_cpu), _fetch_rows(db_npu))
 
 
 if __name__ == "__main__":
