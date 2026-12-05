@@ -135,17 +135,26 @@ def _split_horizontal_text_bands(img_bgr: np.ndarray, pad: int = 4) -> List[np.n
 
     Filters out isolated scanner dust specks (1-3px) and dotted leader lines before tight-cropping X bounds.
     """
-    gray = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY) if img_bgr.ndim == 3 else img_bgr
+    work_bgr = img_bgr.copy()
+    gray = cv2.cvtColor(work_bgr, cv2.COLOR_BGR2GRAY) if work_bgr.ndim == 3 else work_bgr
     raw_ink = (gray < 210).astype(np.uint8)
     h, w = gray.shape[:2]
 
-    # Pre-filter isolated 1-6px dust specks before horizontal band projection
+    # Pre-filter isolated 1-6px dust specks and outer border-line remnants before horizontal band projection
     n_lbl, lbl_map, pre_stats, _ = cv2.connectedComponentsWithStats(raw_ink)
     clean_ink = np.zeros_like(raw_ink)
     for lbl in range(1, n_lbl):
-        if int(pre_stats[lbl, cv2.CC_STAT_AREA]) >= 7 or (
-            int(pre_stats[lbl, cv2.CC_STAT_WIDTH]) >= 3 and int(pre_stats[lbl, cv2.CC_STAT_HEIGHT]) >= 3
-        ):
+        cx = int(pre_stats[lbl, cv2.CC_STAT_LEFT])
+        cy = int(pre_stats[lbl, cv2.CC_STAT_TOP])
+        cw = int(pre_stats[lbl, cv2.CC_STAT_WIDTH])
+        ch = int(pre_stats[lbl, cv2.CC_STAT_HEIGHT])
+        area = int(pre_stats[lbl, cv2.CC_STAT_AREA])
+        is_border_vline = (cx <= 4 or cx + cw >= w - 4) and ch >= int(h * 0.72) and cw <= max(14, int(w * 0.12))
+        is_border_hline = (cy <= 4 or cy + ch >= h - 4) and cw >= int(w * 0.35) and ch <= max(10, int(h * 0.20))
+        if is_border_vline or is_border_hline:
+            work_bgr[lbl_map == lbl] = 255
+            continue
+        if area >= 7 or (cw >= 3 and ch >= 3):
             clean_ink[lbl_map == lbl] = 1
 
     ink_mask = clean_ink > 0
@@ -223,7 +232,7 @@ def _split_horizontal_text_bands(img_bgr: np.ndarray, pad: int = 4) -> List[np.n
         cy1 = max(0, y1 - pad)
         cy2 = min(h, y2 + pad)
         if cx2 - cx1 >= 8 and cy2 - cy1 >= 10:
-            crops.append(img_bgr[cy1:cy2, cx1:cx2])
+            crops.append(work_bgr[cy1:cy2, cx1:cx2])
     return crops
 
 

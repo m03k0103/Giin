@@ -364,7 +364,7 @@ def _is_noisy_field_value(field: str, val: Optional[str]) -> bool:
         return True
     if not _JP_CHARS_RE.search(s) and len(_ASCII_WORDS_RE.findall(s)) >= 3:
         return True
-    if field == "occupation" and s.startswith(("(", "（")) and not s.endswith((")", "）")):
+    if field == "occupation" and (re.fullmatch(r"\d+", s) or (s.startswith(("(", "（")) and not s.endswith((")", "）")))):
         return True
     return False
 
@@ -604,11 +604,13 @@ def parse_form_detail_grid(
                         record["amount_candidates"] = cands
                         break
 
-            # Map columns after date according to template spec
-            tail_vals = [t for t in texts[date_col + 1 :] if t]
+            # Map columns after date positionally so empty occupation cells do not pull remarks left
+            tail_raw = texts[date_col + 1 :]
             for f_idx, fname in enumerate(after_fields):
-                if f_idx < len(tail_vals):
-                    raw_val = tail_vals[f_idx]
+                if f_idx < len(tail_raw):
+                    raw_val = tail_raw[f_idx]
+                    if not raw_val:
+                        continue
                     if fname in ("payer_or_payee", "address", "occupation"):
                         if raw_val.strip() == "〃" and raw_rows and raw_rows[-1].get(fname):
                             record[fname] = raw_rows[-1][fname]
