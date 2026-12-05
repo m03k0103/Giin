@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 """Form-aware parsing and template definitions for political funds PDFs (総務省・都道府県)."""
 
+import json
+from pathlib import Path
 import re
 from typing import Any, Dict, List, Optional, Tuple
 import unicodedata
@@ -10,8 +12,7 @@ import numpy as np
 from .validator import extract_amount_candidates, normalize_text
 
 
-# Template column specifications derived from D:\dev\Giin\Template\総務省.xlsx & 都道府県.xlsx
-FORM_SPECS: Dict[int, Dict[str, Any]] = {
+_DEFAULT_FORM_SPECS: Dict[int, Dict[str, Any]] = {
     1: {"title": "その1（表紙）", "role": "cover"},
     2: {"title": "その2（収支の総括表）", "role": "summary"},
     3: {"title": "その3（機関紙誌・事業収入）", "role": "detail", "left": "item_name", "after_date": ["remarks"]},
@@ -19,22 +20,45 @@ FORM_SPECS: Dict[int, Dict[str, Any]] = {
     5: {"title": "その5（交付金収入）", "role": "detail", "left": "payer_or_payee", "after_date": ["address", "remarks"]},
     6: {"title": "その6（その他の収入）", "role": "detail", "left": "item_name", "after_date": ["remarks"]},
     7: {"title": "その7（寄附の内訳）", "role": "detail", "left": "payer_or_payee", "after_date": ["address", "occupation", "remarks"]},
-    8: {"title": "その8（寄附のあっせん）", "role": "detail", "left": "payer_or_payee", "after_date": ["remarks", "address", "occupation"]},
+    8: {"title": "その8（寄附のあっせん）", "role": "detail", "left": "payer_or_payee", "after_date": ["remarks", "address", "occupation", "remarks"]},
     9: {"title": "その9（政党匿名寄附）", "role": "detail", "left": "address", "after_date": ["remarks"]},
     10: {"title": "その10（特定パーティー収入）", "role": "detail", "left": "item_name", "after_date": ["address", "remarks"]},
     11: {"title": "その11（政治資金パーティー対価）", "role": "detail", "left": "payer_or_payee", "after_date": ["address", "occupation", "remarks"]},
-    12: {"title": "その12（パーティー対価あっせん）", "role": "detail", "left": "payer_or_payee", "after_date": ["remarks", "address", "occupation"]},
+    12: {"title": "その12（パーティー対価あっせん）", "role": "detail", "left": "payer_or_payee", "after_date": ["remarks", "address", "occupation", "remarks"]},
     13: {"title": "その13（支出の総括表）", "role": "summary"},
     14: {"title": "その14（経常経費の内訳）", "role": "detail", "left": "item_name", "after_date": ["payer_or_payee", "address", "remarks"]},
     15: {"title": "その15（政治活動費の内訳）", "role": "detail", "left": "item_name", "after_date": ["payer_or_payee", "address", "remarks"]},
     16: {"title": "その16（交付金支出の内訳）", "role": "detail", "left": "item_name", "after_date": ["payer_or_payee", "address", "remarks"]},
     17: {"title": "その17（資産等の総括表）", "role": "asset"},
-    18: {"title": "その18（資産等の項目別内訳）", "role": "asset"},
+    18: {"title": "その18（資産等の項目別内訳）", "role": "asset", "left": "item_name", "after_date": ["remarks"]},
     19: {"title": "その19（不動産の利用の現況）", "role": "asset"},
     20: {"title": "その20（宣誓書・添付書類）", "role": "oath"},
+    1015: {"title": "15号様式（領収書等を徴し難かった支出の明細書）", "role": "no_receipt", "left": "item_name", "after_date": ["remarks"]},
+    1016: {"title": "16号様式（振込明細書に係る支出目的書）", "role": "purpose_doc", "left": "item_name", "after_date": ["item_name"]},
 }
 
+
+def _load_form_specs() -> Dict[int, Dict[str, Any]]:
+    specs: Dict[int, Dict[str, Any]] = {k: dict(v) for k, v in _DEFAULT_FORM_SPECS.items()}
+    json_path = Path(__file__).resolve().with_name("form_specs.json")
+    if json_path.exists():
+        try:
+            with open(json_path, "r", encoding="utf-8") as f:
+                bundle = json.load(f)
+            for k_str, entry in (bundle.get("forms") or {}).items():
+                k = int(k_str)
+                merged = dict(specs.get(k, {}))
+                merged.update(entry)
+                specs[k] = merged
+        except Exception:
+            pass
+    return specs
+
+
+FORM_SPECS: Dict[int, Dict[str, Any]] = _load_form_specs()
+
 _SONO_X_RE = re.compile(r"[\(（]?\s*そ\s*の\s*(\d{1,2})\s*[\)）]?")
+_STYLE_NO_RE = re.compile(r"第?\s*(15|16)\s*号\s*様\s*式")
 _DATE_CELL_RE = re.compile(
     r"(?:(?:令和|平成|昭和|[RHS])\s*\d{1,2}\s*[年./\-]\s*\d{1,2}\s*[月./\-]\s*\d{1,2}\s*日?|\d{1,2}/\d{1,2}/\d{1,2})"
 )
@@ -67,10 +91,13 @@ _SONO2_KEYWORDS = (
 
 
 def parse_sono_number_from_text(text: Optional[str]) -> Optional[int]:
-    """Extract form number X (1..20) from '(そのX)' markers in normalized text."""
+    """Extract form number (1..20 or 1015/1016 for 15号/16号様式) from normalized text."""
     if not text:
         return None
     norm = unicodedata.normalize("NFKC", text)
+    sm = _STYLE_NO_RE.search(norm)
+    if sm:
+        return 1000 + int(sm.group(1))
     m = _SONO_X_RE.search(norm)
     if m:
         num = int(m.group(1))
@@ -83,6 +110,10 @@ def _match_form_by_title(text: str) -> Optional[int]:
     norm = re.sub(r"\s+", "", unicodedata.normalize("NFKC", text or ""))
     if not norm:
         return None
+    if "第16号様式" in norm or "16号様式" in norm or "振込明細書に係る支出目的書" in norm:
+        return 1016
+    if "第15号様式" in norm or "15号様式" in norm or "領収書等を徴し難かった" in norm:
+        return 1015
     if "収支報告書" in norm and ("政治団体の区分" in norm or "政治団体の名称" in norm):
         return 1
     if "収支の総括表" in norm or ("収入総額" in norm and "前年からの繰越額" in norm):
@@ -280,54 +311,294 @@ def parse_son1_cover(
     return out
 
 
+_SON13_KEYWORDS = (
+    "経常経費",
+    "人件費",
+    "光熱水費",
+    "備品・消耗品費",
+    "備品消耗品費",
+    "事務所費",
+    "政治活動費",
+    "組織活動費",
+    "選挙関係費",
+    "機関紙誌",
+    "宣伝事業費",
+    "パーティー開催事業費",
+    "その他の事業費",
+    "調査研究費",
+    "寄附・交付金",
+    "寄附交付金",
+    "その他の経費",
+    "支出総額",
+    "翌年への繰越額",
+)
+
+_SON2_DUAL_RIGHT_MARKERS = (
+    "II",
+    "Ⅱ",
+    "支出総額",
+    "経常経費",
+    "人件費",
+    "光熱水費",
+    "備品",
+    "事務所費",
+    "政治活動費",
+    "組織活動費",
+    "選挙関係費",
+    "機関紙誌の発行事業費",
+    "宣伝事業費",
+    "政治資金パーティー開催事業費",
+    "その他の事業費",
+    "調査研究費",
+    "寄附・交付金",
+    "その他の経費",
+    "翌年への繰越額",
+)
+
+
+def _extract_summary_half_row(
+    cells: List[Tuple[str, float]],
+    section: str,
+    keywords: Tuple[str, ...],
+) -> Optional[Dict[str, Any]]:
+    texts = [normalize_text(c[0]) or "" for c in cells]
+    non_empty = [t for t in texts if t]
+    if not non_empty:
+        return None
+    conf = float(min(c[1] for c in cells if normalize_text(c[0])))
+
+    # Pick first descriptive label (skipping bare section numbers like '1', '2', 'I', 'II', '(1)', 'ア')
+    label_idx = 0
+    label = non_empty[0]
+    for i, t in enumerate(texts):
+        if not t:
+            continue
+        compact = re.sub(r"\s+", "", unicodedata.normalize("NFKC", t))
+        if re.fullmatch(r"(?:I{1,2}|[ⅠⅡ]|[1-6]|[ア-オ]|\(\d+\))", compact):
+            continue
+        label = t
+        label_idx = i
+        break
+
+    amt: Optional[int] = None
+    if label_idx + 1 < len(texts):
+        amt = join_split_amount_cells(texts[label_idx + 1 :])
+    if amt is None:
+        for t in reversed(non_empty):
+            cands = extract_amount_candidates(t, require_currency_or_hundreds=True)
+            if cands:
+                amt = cands[-1]
+                break
+
+    compact_lbl = re.sub(r"\s+", "", unicodedata.normalize("NFKC", label))
+    is_summary_key = any(kw in compact_lbl for kw in keywords)
+    if not is_summary_key and amt is None:
+        return None
+
+    return {
+        "section_type": section,
+        "item_name": label,
+        "amount_candidates": [amt] if amt is not None else [],
+        "date_str": None,
+        "payer_or_payee": None,
+        "address": None,
+        "occupation": None,
+        "remarks": None,
+        "raw_text": " | ".join(non_empty),
+        "confidence": conf,
+    }
+
+
+def _find_dual_column_split(row: List[Tuple[str, float]]) -> Optional[int]:
+    """Detect right-side expense start column index in a dual-column その2都 row."""
+    seen_left_text = False
+    for idx, (raw_txt, _conf) in enumerate(row):
+        nt = normalize_text(raw_txt) or ""
+        if not nt:
+            continue
+        compact = re.sub(r"\s+", "", unicodedata.normalize("NFKC", nt))
+        if idx >= 2 and seen_left_text:
+            if compact in ("II", "Ⅱ") or any(kw in compact for kw in _SON2_DUAL_RIGHT_MARKERS):
+                # Include immediately preceding bare right-side section marker (e.g. '1', '2', '(1)')
+                for p in range(idx - 1, max(1, idx - 3), -1):
+                    pnt = normalize_text(row[p][0]) or ""
+                    if not pnt:
+                        continue
+                    pc = re.sub(r"\s+", "", unicodedata.normalize("NFKC", pnt))
+                    if re.fullmatch(r"(?:I{1,2}|[ⅠⅡ]|[1-6]|[ア-オ]|\(\d+\))", pc):
+                        return p
+                    break
+                return idx
+        seen_left_text = True
+    return None
+
+
 def parse_son2_summary(
     recognized_grid: List[List[Tuple[str, float]]],
 ) -> Tuple[List[Dict[str, Any]], Optional[int]]:
-    """Extract summary income/expense totals from その2 (or その13 支出の総括表)."""
+    """Extract summary income/expense totals from その2（全国） or dual-column その2都."""
     section = FORM_SPECS[2]["title"]
     rows: List[Dict[str, Any]] = []
     income_total: Optional[int] = None
+    all_keywords = _SONO2_KEYWORDS + _SON13_KEYWORDS
+
+    for row in recognized_grid:
+        split_idx = _find_dual_column_split(row)
+        halves = [row[:split_idx], row[split_idx:]] if split_idx is not None else [row]
+        for half in halves:
+            rec = _extract_summary_half_row(half, section, all_keywords)
+            if rec is None:
+                continue
+            compact_lbl = re.sub(r"\s+", "", unicodedata.normalize("NFKC", rec["item_name"] or ""))
+            if "収入総額" in compact_lbl and rec["amount_candidates"]:
+                income_total = rec["amount_candidates"][0]
+            rows.append(rec)
+    return rows, income_total
+
+
+def parse_son13_expense_summary(
+    recognized_grid: List[List[Tuple[str, float]]],
+) -> Tuple[List[Dict[str, Any]], Optional[int]]:
+    """Extract expense summary items and total from その13（支出の総括表）."""
+    section = FORM_SPECS[13]["title"]
+    rows: List[Dict[str, Any]] = []
+    expense_total: Optional[int] = None
+    keywords = _SON13_KEYWORDS + ("小計", "合計")
+
+    for row in recognized_grid:
+        rec = _extract_summary_half_row(row, section, keywords)
+        if rec is None:
+            continue
+        compact_lbl = re.sub(r"\s+", "", unicodedata.normalize("NFKC", rec["item_name"] or ""))
+        if ("合計" in compact_lbl or "支出総額" in compact_lbl) and rec["amount_candidates"]:
+            expense_total = rec["amount_candidates"][0]
+        rows.append(rec)
+    return rows, expense_total
+
+
+def parse_style15_no_receipt(
+    recognized_grid: List[List[Tuple[str, float]]],
+) -> Tuple[List[Dict[str, Any]], Optional[int]]:
+    """Parse 15号様式（領収書等を徴し難かった支出の明細書）."""
+    section = FORM_SPECS[1015]["title"]
+    out: List[Dict[str, Any]] = []
 
     for row in recognized_grid:
         texts = [normalize_text(c[0]) or "" for c in row]
         non_empty = [t for t in texts if t]
         if not non_empty:
             continue
-        conf = float(min(c[1] for c in row if normalize_text(c[0]))) if any(normalize_text(c[0]) for c in row) else 1.0
-        label = non_empty[0]
-
-        amt: Optional[int] = None
-        if len(non_empty) > 1:
-            amt = join_split_amount_cells(texts[1:])
-        if amt is None:
-            for t in reversed(non_empty):
-                cands = extract_amount_candidates(t, require_currency_or_hundreds=True)
-                if cands:
-                    amt = cands[-1]
-                    break
-
-        is_summary_key = any(kw in label.replace(" ", "") for kw in _SONO2_KEYWORDS)
-        if not is_summary_key and amt is None:
+        joined_compact = "".join(non_empty).replace(" ", "")
+        if any(
+            h in joined_compact
+            for h in ("支出の目的", "領収書等を徴し難かった事情", "政治団体の名称", "会計責任者の氏名", "(注")
+        ):
+            continue
+        if joined_compact in ("項目摘要", "項目金額年月日"):
             continue
 
-        if "収入総額" in label.replace(" ", "") and amt is not None:
-            income_total = amt
+        confs = [c[1] for c in row if normalize_text(c[0])]
+        conf = float(min(confs)) if confs else 1.0
 
-        rows.append(
+        date_col: Optional[int] = None
+        for idx, t in enumerate(texts):
+            if t and _DATE_CELL_RE.search(t):
+                date_col = idx
+                break
+
+        left_parts: List[str] = []
+        amt_cands: List[int] = []
+        scan_end = date_col if date_col is not None else len(texts)
+        for idx in range(scan_end):
+            t = texts[idx]
+            if not t:
+                continue
+            if _is_row_index_token(t) and idx == 0:
+                continue
+            cands = extract_amount_candidates(t, require_currency_or_hundreds=True)
+            if cands and not _JP_CHARS_RE.search(t):
+                amt_cands = cands
+            elif not left_parts or (len(left_parts) == 1 and not amt_cands and not re.fullmatch(r"[\d,\.]+", t)):
+                left_parts.append(t)
+            else:
+                amt_join = join_split_amount_cells(texts[idx:scan_end])
+                if amt_join is not None and not amt_cands:
+                    amt_cands = [amt_join]
+                    break
+
+        if not amt_cands and date_col is not None:
+            joined_amt = join_split_amount_cells(texts[1:date_col])
+            if joined_amt is not None:
+                amt_cands = [joined_amt]
+
+        item_name = " / ".join(left_parts) if left_parts else None
+        date_str = texts[date_col] if date_col is not None else None
+        remarks = " ".join(t for t in texts[date_col + 1 :] if t) if date_col is not None else None
+
+        if not item_name and not amt_cands and not date_str:
+            continue
+        out.append(
             {
                 "section_type": section,
-                "item_name": label,
-                "amount_candidates": [amt] if amt is not None else [],
-                "date_str": None,
+                "item_name": item_name,
+                "amount_candidates": amt_cands,
+                "date_str": date_str,
                 "payer_or_payee": None,
                 "address": None,
                 "occupation": None,
-                "remarks": None,
+                "remarks": remarks or None,
                 "raw_text": " | ".join(non_empty),
                 "confidence": conf,
             }
         )
-    return rows, income_total
+    return out, None
+
+
+def parse_style16_purpose(
+    recognized_grid: List[List[Tuple[str, float]]],
+    fallback_text: str = "",
+) -> Tuple[List[Dict[str, Any]], Optional[int]]:
+    """Parse 16号様式（振込明細書に係る支出目的書：金額列なし）."""
+    section = FORM_SPECS[1016]["title"]
+    out: List[Dict[str, Any]] = []
+
+    source_rows = recognized_grid
+    if not source_rows and fallback_text:
+        source_rows = [[(ln, 1.0)] for ln in fallback_text.splitlines() if ln.strip()]
+
+    for row in source_rows:
+        texts = [normalize_text(c[0]) or "" for c in row]
+        non_empty = [t for t in texts if t]
+        if not non_empty:
+            continue
+        joined_compact = "".join(non_empty).replace(" ", "")
+        if any(
+            h in joined_compact
+            for h in ("振込明細書に係る支出目的書", "第16号様式", "第１６号様式", "支出の目的", "政治団体の名称", "会計責任者の氏名", "(注")
+        ):
+            continue
+        if joined_compact in ("項目摘要", "項目", "摘要"):
+            continue
+
+        confs = [c[1] for c in row if normalize_text(c[0])]
+        conf = float(min(confs)) if confs else 1.0
+        item_name = non_empty[0]
+        remarks = " / ".join(non_empty[1:]) if len(non_empty) > 1 else None
+        out.append(
+            {
+                "section_type": section,
+                "item_name": item_name,
+                "amount_candidates": [],
+                "date_str": None,
+                "payer_or_payee": None,
+                "address": None,
+                "occupation": None,
+                "remarks": remarks,
+                "raw_text": " | ".join(non_empty),
+                "confidence": conf,
+            }
+        )
+    return out, None
 
 
 def _is_row_index_token(tok: str) -> bool:
@@ -457,10 +728,11 @@ def parse_form_detail_grid(
     if spec.get("role") == "oath":
         return [], None
     if form_no == 13:
-        rows, tot = parse_son2_summary(recognized_grid)
-        for r in rows:
-            r["section_type"] = section
-        return rows, tot
+        return parse_son13_expense_summary(recognized_grid)
+    if form_no == 1015:
+        return parse_style15_no_receipt(recognized_grid)
+    if form_no == 1016:
+        return parse_style16_purpose(recognized_grid)
 
     left_field = spec.get("left", "item_name")
     after_fields: List[str] = list(spec.get("after_date", ["remarks"]))

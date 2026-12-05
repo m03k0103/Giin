@@ -20,7 +20,10 @@ from .forms import (
     parse_form_detail_grid,
     parse_son1_cover,
     parse_son2_summary,
+    parse_son13_expense_summary,
     parse_sono_number_from_text,
+    parse_style15_no_receipt,
+    parse_style16_purpose,
 )
 from .validator import extract_amount_candidates, normalize_text
 
@@ -79,8 +82,12 @@ class PdfDocumentCache:
         self._file_id = None
 
 
-def _softmax_prob_and_text(recognizer: Any, img_bgr: np.ndarray) -> Tuple[str, float]:
-    """Run PARSEQ ONNX session and return (text, mean_char_probability)."""
+def _softmax_prob_and_text(
+    recognizer: Any,
+    img_bgr: np.ndarray,
+    column_profile: str = "free",
+) -> Tuple[str, float]:
+    """Run PARSEQ ONNX/OpenVINO session with optional column logit constraints."""
     if img_bgr is None or img_bgr.size == 0:
         return "", 1.0
     if img_bgr.ndim == 2:
@@ -88,6 +95,21 @@ def _softmax_prob_and_text(recognizer: Any, img_bgr: np.ndarray) -> Tuple[str, f
     input_tensor = recognizer.preprocess(img_bgr)
     outputs = recognizer.session.run(recognizer.output_names, {recognizer.input_names[0]: input_tensor})[0]
     logits = outputs[0]
+
+    profile = (column_profile or "free").strip().lower()
+    if profile != "free":
+        from .column_constraints import apply_logit_mask_and_decode
+
+        resstr, mean_conf = apply_logit_mask_and_decode(logits, recognizer.charlist, profile)
+        # Safety fallback: protect rare dictionary-out Japanese occupation terms
+        if profile == "occupation" and mean_conf < 0.70:
+            free_txt, free_conf = apply_logit_mask_and_decode(logits, recognizer.charlist, "free")
+            if free_conf >= 0.80 and re.search(r"[\u3040-\u30ff\u4e00-\u9fff]", free_txt):
+                resstr, mean_conf = free_txt, free_conf
+        for punct in ("、", "。"):
+            resstr = resstr.replace(f" {punct}", punct).replace(f"{punct} ", punct)
+        return resstr.strip(), float(mean_conf)
+
     indices = np.argmax(logits, axis=1)
     stop_idx = np.where(indices == 0)[0]
     end_pos = int(stop_idx[0]) if stop_idx.size > 0 else len(indices)
@@ -475,7 +497,7 @@ class NdlOcrEngine:
             return "", 1.0
         return txt, float(0.35 * det_conf + 0.65 * rec_conf)
 
-    def recognize_cell(self, img_bgr: np.ndarray) -> Tuple[str, float]:
+    def recognize_cell(self, img_bgr: np.ndarray, column_profile: str = "free") -> Tuple[str, float]:
         """Fast OCR for an already-cropped table cell without running full DEIM per cell."""
         if img_bgr is None or img_bgr.size == 0 or not _has_dark_ink(img_bgr):
             return "", 1.0
@@ -496,7 +518,7 @@ class NdlOcrEngine:
             ch, cw = crop.shape[:2]
             aspect = cw / max(1.0, float(ch))
             rec = self._rec30 if aspect <= 14.0 else (self._rec50 if aspect <= 24.0 else self._rec100)
-            raw_txt, conf = _softmax_prob_and_text(rec, crop)
+            raw_txt, conf = _softmax_prob_and_text(rec, crop, column_profile=column_profile)
             if _is_ocr_hallucination(raw_txt, conf):
                 continue
             txt = _clean_parseq_tail_loops(raw_txt)
@@ -960,10 +982,50 @@ def _route_grid_by_form(
         return parse_son1_cover(grid, fallback_text=fallback_text), None
     if form_no == 2:
         return parse_son2_summary(grid)
+    if form_no == 13:
+        return parse_son13_expense_summary(grid)
+    if form_no == 1015:
+        return parse_style15_no_receipt(grid)
+    if form_no == 1016:
+        return parse_style16_purpose(grid, fallback_text=fallback_text)
     if form_no is not None and 3 <= form_no <= 20:
         return parse_form_detail_grid(form_no, grid)
     section_type = _detect_section_type(fallback_text or " ".join(c[0] for r in grid[:2] for c in r))
     return _parse_grid_rows(grid, section_type=section_type)
+
+
+def _infer_column_profiles(header_rows: List[List[Tuple[str, float]]]) -> Dict[int, str]:
+    """Infer per-column vocabulary constraint profiles ('amount'|'date'|'occupation') from top table header rows."""
+    by_col: Dict[int, str] = {}
+    for row in header_rows:
+        for c_idx, (txt, _conf) in enumerate(row):
+            if c_idx < 2:
+                continue
+            cleaned = re.sub(r"\s+", "", normalize_text(txt) or "")
+            if cleaned:
+                by_col[c_idx] = by_col.get(c_idx, "") + cleaned
+
+    profiles: Dict[int, str] = {}
+    for c_idx, hdr in by_col.items():
+        if any(k in hdr for k in ("氏名", "名称", "住所", "所在地", "備考")):
+            continue
+        if "職業" in hdr:
+            profiles[c_idx] = "occupation"
+        elif "年月日" in hdr or "年月" in hdr:
+            profiles[c_idx] = "date"
+        elif any(k in hdr for k in ("金額", "十億", "百万", "千", "円")):
+            profiles[c_idx] = "amount"
+    return profiles
+
+
+def _call_cell_ocr(cell_fn: Any, crop: np.ndarray, column_profile: str = "free") -> Tuple[str, float]:
+    """Call recognize_cell(..., column_profile=...) while remaining compatible with 1-arg mocks."""
+    if column_profile != "free":
+        try:
+            return cell_fn(crop, column_profile=column_profile)
+        except TypeError:
+            pass
+    return cell_fn(crop)
 
 
 def extract_page_raw(
@@ -973,6 +1035,7 @@ def extract_page_raw(
     file_path: str,
     page_no: int,
     dpi: int = 300,
+    enable_column_constraints: bool = True,
 ) -> PageExtractionResult:
     """Execute Steps 1-3 on a single PDF page (1-indexed page_no)."""
     # Step 1a: Check text layer via pdfplumber
@@ -1028,15 +1091,25 @@ def extract_page_raw(
         cell_fn = getattr(ocr_engine, "recognize_cell", ocr_engine.recognize_region)
         recognized_grid: List[List[Tuple[str, float]]] = []
         cell_count = 0
-        for row_boxes in cells_grid:
+        header_rows_limit = min(3, len(cells_grid))
+        col_profiles: Dict[int, str] = {}
+
+        for r_idx, row_boxes in enumerate(cells_grid):
+            if r_idx == header_rows_limit and enable_column_constraints and form_no not in (1, 2, 13, 1016):
+                header_preview_tmp = " ".join(c[0] for r in recognized_grid[:header_rows_limit] for c in r)
+                inferred_form = form_no or parse_sono_number_from_text(header_preview_tmp) or _match_form_by_title(header_preview_tmp)
+                if inferred_form not in (1, 2, 13, 1016):
+                    col_profiles = _infer_column_profiles(recognized_grid[:header_rows_limit])
+
             row_res: List[Tuple[str, float]] = []
-            for x1, y1, x2, y2 in row_boxes:
+            for c_idx, (x1, y1, x2, y2) in enumerate(row_boxes):
                 cell_count += 1
                 crop = img_bgr[y1:y2, x1:x2]
                 stamped, _ = detect_red_stamp(crop)
                 if stamped:
                     has_red_stamp = True
-                txt, conf = cell_fn(crop)
+                prof = col_profiles.get(c_idx, "free") if (enable_column_constraints and r_idx >= header_rows_limit) else "free"
+                txt, conf = _call_cell_ocr(cell_fn, crop, column_profile=prof)
                 row_res.append((txt, conf))
             recognized_grid.append(row_res)
 

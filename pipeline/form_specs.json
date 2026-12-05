@@ -1,0 +1,896 @@
+{
+  "sources": {
+    "soumu": "Template/総務省.xlsx",
+    "pref": "Template/都道府県.xlsx"
+  },
+  "forms": {
+    "1": {
+      "form_no": 1,
+      "title": "その1（表紙）",
+      "role": "cover",
+      "authorities": [
+        "soumu",
+        "pref"
+      ],
+      "sheet_names": {
+        "soumu": "その１",
+        "pref": "その１"
+      },
+      "summary_layout": {},
+      "columns": [],
+      "left": "item_name",
+      "after_date": [
+        "remarks"
+      ]
+    },
+    "2": {
+      "form_no": 2,
+      "title": "その2（収支の総括表）",
+      "role": "summary",
+      "authorities": [
+        "soumu",
+        "pref"
+      ],
+      "sheet_names": {
+        "soumu": "その２（全国）",
+        "pref": "その２都"
+      },
+      "summary_layout": {
+        "soumu": "single_column",
+        "pref": "dual_column"
+      },
+      "columns": [
+        {
+          "col_index": 1,
+          "header": "項目",
+          "field": "item_name"
+        },
+        {
+          "col_index": 6,
+          "header": "金額",
+          "field": "amount"
+        },
+        {
+          "col_index": 7,
+          "header": "項目",
+          "field": "item_name"
+        },
+        {
+          "col_index": 13,
+          "header": "金額",
+          "field": "amount"
+        }
+      ],
+      "left": "item_name",
+      "after_date": [
+        "item_name",
+        "amount"
+      ]
+    },
+    "3": {
+      "form_no": 3,
+      "title": "その3（機関紙誌・事業収入）",
+      "role": "detail",
+      "authorities": [
+        "soumu",
+        "pref"
+      ],
+      "sheet_names": {
+        "soumu": "その３",
+        "pref": "その３"
+      },
+      "summary_layout": {},
+      "columns": [
+        {
+          "col_index": 1,
+          "header": "事業の種類",
+          "field": "item_name"
+        },
+        {
+          "col_index": 2,
+          "header": "金額",
+          "field": "amount"
+        },
+        {
+          "col_index": 3,
+          "header": "備考",
+          "field": "remarks"
+        }
+      ],
+      "left": "item_name",
+      "after_date": [
+        "remarks"
+      ]
+    },
+    "4": {
+      "form_no": 4,
+      "title": "その4（借入金）",
+      "role": "detail",
+      "authorities": [
+        "soumu",
+        "pref"
+      ],
+      "sheet_names": {
+        "soumu": "その４",
+        "pref": "その４"
+      },
+      "summary_layout": {},
+      "columns": [
+        {
+          "col_index": 1,
+          "header": "借入先",
+          "field": "payer_or_payee"
+        },
+        {
+          "col_index": 2,
+          "header": "金額",
+          "field": "amount"
+        },
+        {
+          "col_index": 3,
+          "header": "備考",
+          "field": "remarks"
+        }
+      ],
+      "left": "payer_or_payee",
+      "after_date": [
+        "remarks"
+      ]
+    },
+    "5": {
+      "form_no": 5,
+      "title": "その5（交付金収入）",
+      "role": "detail",
+      "authorities": [
+        "soumu",
+        "pref"
+      ],
+      "sheet_names": {
+        "soumu": "その５",
+        "pref": "その５"
+      },
+      "summary_layout": {},
+      "columns": [
+        {
+          "col_index": 1,
+          "header": "交付金を供与した本部又は支部の名称",
+          "field": "payer_or_payee"
+        },
+        {
+          "col_index": 2,
+          "header": "金額",
+          "field": "amount"
+        },
+        {
+          "col_index": 3,
+          "header": "年月日",
+          "field": "date_str"
+        },
+        {
+          "col_index": 6,
+          "header": "主たる事務所の所在地",
+          "field": "address"
+        },
+        {
+          "col_index": 7,
+          "header": "備考",
+          "field": "remarks"
+        }
+      ],
+      "left": "payer_or_payee",
+      "after_date": [
+        "address",
+        "remarks"
+      ]
+    },
+    "6": {
+      "form_no": 6,
+      "title": "その6（その他の収入）",
+      "role": "detail",
+      "authorities": [
+        "soumu",
+        "pref"
+      ],
+      "sheet_names": {
+        "soumu": "その６",
+        "pref": "その６"
+      },
+      "summary_layout": {},
+      "columns": [
+        {
+          "col_index": 1,
+          "header": "摘要",
+          "field": "item_name"
+        },
+        {
+          "col_index": 2,
+          "header": "金額",
+          "field": "amount"
+        },
+        {
+          "col_index": 3,
+          "header": "備考",
+          "field": "remarks"
+        }
+      ],
+      "left": "item_name",
+      "after_date": [
+        "remarks"
+      ]
+    },
+    "7": {
+      "form_no": 7,
+      "title": "その7（寄附の内訳）",
+      "role": "detail",
+      "authorities": [
+        "soumu",
+        "pref"
+      ],
+      "sheet_names": {
+        "soumu": "その７",
+        "pref": "その７"
+      },
+      "summary_layout": {},
+      "columns": [
+        {
+          "col_index": 1,
+          "header": "寄附者の氏名(又は名称)",
+          "field": "payer_or_payee"
+        },
+        {
+          "col_index": 2,
+          "header": "金額",
+          "field": "amount"
+        },
+        {
+          "col_index": 3,
+          "header": "年月日",
+          "field": "date_str"
+        },
+        {
+          "col_index": 6,
+          "header": "住所(又は所在地)",
+          "field": "address"
+        },
+        {
+          "col_index": 8,
+          "header": "職業(又は代表者の氏名)",
+          "field": "occupation"
+        },
+        {
+          "col_index": 9,
+          "header": "備考",
+          "field": "remarks"
+        }
+      ],
+      "left": "payer_or_payee",
+      "after_date": [
+        "address",
+        "occupation",
+        "remarks"
+      ]
+    },
+    "8": {
+      "form_no": 8,
+      "title": "その8（寄附のあっせん）",
+      "role": "detail",
+      "authorities": [
+        "soumu",
+        "pref"
+      ],
+      "sheet_names": {
+        "soumu": "その８",
+        "pref": "その８"
+      },
+      "summary_layout": {},
+      "columns": [
+        {
+          "col_index": 1,
+          "header": "寄附のあっせん者の氏名(又は名称)",
+          "field": "payer_or_payee"
+        },
+        {
+          "col_index": 2,
+          "header": "金額",
+          "field": "amount"
+        },
+        {
+          "col_index": 3,
+          "header": "提供年月日",
+          "field": "date_str"
+        },
+        {
+          "col_index": 6,
+          "header": "集めた期間",
+          "field": "remarks"
+        },
+        {
+          "col_index": 7,
+          "header": "住所(又は所在地)",
+          "field": "address"
+        },
+        {
+          "col_index": 9,
+          "header": "職業(又は代表者の氏名)",
+          "field": "occupation"
+        },
+        {
+          "col_index": 10,
+          "header": "備考",
+          "field": "remarks"
+        }
+      ],
+      "left": "payer_or_payee",
+      "after_date": [
+        "remarks",
+        "address",
+        "occupation",
+        "remarks"
+      ]
+    },
+    "9": {
+      "form_no": 9,
+      "title": "その9（政党匿名寄附）",
+      "role": "detail",
+      "authorities": [
+        "soumu",
+        "pref"
+      ],
+      "sheet_names": {
+        "soumu": "その９",
+        "pref": "その９"
+      },
+      "summary_layout": {},
+      "columns": [
+        {
+          "col_index": 1,
+          "header": "政党匿名寄附を受けた場所",
+          "field": "address"
+        },
+        {
+          "col_index": 2,
+          "header": "金額",
+          "field": "amount"
+        },
+        {
+          "col_index": 3,
+          "header": "年月日",
+          "field": "date_str"
+        },
+        {
+          "col_index": 6,
+          "header": "備考",
+          "field": "remarks"
+        }
+      ],
+      "left": "address",
+      "after_date": [
+        "remarks"
+      ]
+    },
+    "10": {
+      "form_no": 10,
+      "title": "その10（特定パーティー収入）",
+      "role": "detail",
+      "authorities": [
+        "soumu",
+        "pref"
+      ],
+      "sheet_names": {
+        "soumu": "その10",
+        "pref": "その10"
+      },
+      "summary_layout": {},
+      "columns": [
+        {
+          "col_index": 1,
+          "header": "特定パーティーの名称",
+          "field": "item_name"
+        },
+        {
+          "col_index": 2,
+          "header": "対価に係る収入の金額",
+          "field": "amount"
+        },
+        {
+          "col_index": 3,
+          "header": "対価の支払をした者の数",
+          "field": "remarks"
+        },
+        {
+          "col_index": 4,
+          "header": "開催年月日",
+          "field": "date_str"
+        },
+        {
+          "col_index": 7,
+          "header": "開催場所",
+          "field": "address"
+        },
+        {
+          "col_index": 8,
+          "header": "備考",
+          "field": "remarks"
+        }
+      ],
+      "left": "item_name",
+      "after_date": [
+        "address",
+        "remarks"
+      ]
+    },
+    "11": {
+      "form_no": 11,
+      "title": "その11（政治資金パーティー対価）",
+      "role": "detail",
+      "authorities": [
+        "soumu",
+        "pref"
+      ],
+      "sheet_names": {
+        "soumu": "その11",
+        "pref": "その11"
+      },
+      "summary_layout": {},
+      "columns": [
+        {
+          "col_index": 1,
+          "header": "対価の支払をした者の氏名(又は名称)",
+          "field": "payer_or_payee"
+        },
+        {
+          "col_index": 2,
+          "header": "金額",
+          "field": "amount"
+        },
+        {
+          "col_index": 3,
+          "header": "年月日",
+          "field": "date_str"
+        },
+        {
+          "col_index": 6,
+          "header": "住所(又は所在地)",
+          "field": "address"
+        },
+        {
+          "col_index": 8,
+          "header": "職業(又は代表者の氏名)",
+          "field": "occupation"
+        },
+        {
+          "col_index": 9,
+          "header": "備考",
+          "field": "remarks"
+        }
+      ],
+      "left": "payer_or_payee",
+      "after_date": [
+        "address",
+        "occupation",
+        "remarks"
+      ]
+    },
+    "12": {
+      "form_no": 12,
+      "title": "その12（パーティー対価あっせん）",
+      "role": "detail",
+      "authorities": [
+        "soumu",
+        "pref"
+      ],
+      "sheet_names": {
+        "soumu": "その12",
+        "pref": "その12"
+      },
+      "summary_layout": {},
+      "columns": [
+        {
+          "col_index": 1,
+          "header": "対価の支払のあっせん者の氏名(又は名称)",
+          "field": "payer_or_payee"
+        },
+        {
+          "col_index": 2,
+          "header": "金額",
+          "field": "amount"
+        },
+        {
+          "col_index": 3,
+          "header": "提供年月日",
+          "field": "date_str"
+        },
+        {
+          "col_index": 6,
+          "header": "集めた期間",
+          "field": "remarks"
+        },
+        {
+          "col_index": 8,
+          "header": "住所(又は所在地)",
+          "field": "address"
+        },
+        {
+          "col_index": 9,
+          "header": "職業(又は代表者の氏名)",
+          "field": "occupation"
+        },
+        {
+          "col_index": 10,
+          "header": "備考",
+          "field": "remarks"
+        }
+      ],
+      "left": "payer_or_payee",
+      "after_date": [
+        "remarks",
+        "address",
+        "occupation",
+        "remarks"
+      ]
+    },
+    "13": {
+      "form_no": 13,
+      "title": "その13（支出の総括表）",
+      "role": "summary",
+      "authorities": [
+        "soumu"
+      ],
+      "sheet_names": {
+        "soumu": "その13"
+      },
+      "summary_layout": {
+        "soumu": "single_column"
+      },
+      "columns": [
+        {
+          "col_index": 1,
+          "header": "項目",
+          "field": "item_name"
+        },
+        {
+          "col_index": 8,
+          "header": "金額",
+          "field": "amount"
+        },
+        {
+          "col_index": 9,
+          "header": "備考",
+          "field": "remarks"
+        }
+      ],
+      "left": "item_name",
+      "after_date": [
+        "remarks"
+      ]
+    },
+    "14": {
+      "form_no": 14,
+      "title": "その14（経常経費の内訳）",
+      "role": "detail",
+      "authorities": [
+        "soumu",
+        "pref"
+      ],
+      "sheet_names": {
+        "soumu": "その14",
+        "pref": "その14"
+      },
+      "summary_layout": {},
+      "columns": [
+        {
+          "col_index": 1,
+          "header": "支出の目的",
+          "field": "item_name"
+        },
+        {
+          "col_index": 2,
+          "header": "金額",
+          "field": "amount"
+        },
+        {
+          "col_index": 3,
+          "header": "年月日",
+          "field": "date_str"
+        },
+        {
+          "col_index": 6,
+          "header": "支出を受けた者の氏名(又は名称)",
+          "field": "payer_or_payee"
+        },
+        {
+          "col_index": 8,
+          "header": "支出を受けた者の住所(又は所在地)",
+          "field": "address"
+        },
+        {
+          "col_index": 9,
+          "header": "備考",
+          "field": "remarks"
+        }
+      ],
+      "left": "item_name",
+      "after_date": [
+        "payer_or_payee",
+        "address",
+        "remarks"
+      ]
+    },
+    "15": {
+      "form_no": 15,
+      "title": "その15（政治活動費の内訳）",
+      "role": "detail",
+      "authorities": [
+        "soumu",
+        "pref"
+      ],
+      "sheet_names": {
+        "soumu": "その15",
+        "pref": "その15"
+      },
+      "summary_layout": {},
+      "columns": [
+        {
+          "col_index": 1,
+          "header": "支出の目的",
+          "field": "item_name"
+        },
+        {
+          "col_index": 2,
+          "header": "金額",
+          "field": "amount"
+        },
+        {
+          "col_index": 3,
+          "header": "年月日",
+          "field": "date_str"
+        },
+        {
+          "col_index": 6,
+          "header": "支出を受けた者の氏名(又は名称)",
+          "field": "payer_or_payee"
+        },
+        {
+          "col_index": 8,
+          "header": "支出を受けた者の住所(又は所在地)",
+          "field": "address"
+        },
+        {
+          "col_index": 10,
+          "header": "備考",
+          "field": "remarks"
+        }
+      ],
+      "left": "item_name",
+      "after_date": [
+        "payer_or_payee",
+        "address",
+        "remarks"
+      ]
+    },
+    "16": {
+      "form_no": 16,
+      "title": "その16（交付金支出の内訳）",
+      "role": "detail",
+      "authorities": [
+        "soumu",
+        "pref"
+      ],
+      "sheet_names": {
+        "soumu": "その16",
+        "pref": "その16"
+      },
+      "summary_layout": {},
+      "columns": [
+        {
+          "col_index": 1,
+          "header": "支出項目",
+          "field": "item_name"
+        },
+        {
+          "col_index": 2,
+          "header": "金額",
+          "field": "amount"
+        },
+        {
+          "col_index": 3,
+          "header": "年月日",
+          "field": "date_str"
+        },
+        {
+          "col_index": 6,
+          "header": "交付金の供与を受けた本部又は支部の名称",
+          "field": "payer_or_payee"
+        },
+        {
+          "col_index": 8,
+          "header": "主たる事務所の所在地",
+          "field": "address"
+        },
+        {
+          "col_index": 9,
+          "header": "備考",
+          "field": "remarks"
+        }
+      ],
+      "left": "item_name",
+      "after_date": [
+        "payer_or_payee",
+        "address",
+        "remarks"
+      ]
+    },
+    "17": {
+      "form_no": 17,
+      "title": "その17（資産等の総括表）",
+      "role": "asset",
+      "authorities": [
+        "soumu",
+        "pref"
+      ],
+      "sheet_names": {
+        "soumu": "その17",
+        "pref": "その17"
+      },
+      "summary_layout": {},
+      "columns": [],
+      "left": "item_name",
+      "after_date": [
+        "remarks"
+      ]
+    },
+    "18": {
+      "form_no": 18,
+      "title": "その18（資産等の項目別内訳）",
+      "role": "asset",
+      "authorities": [
+        "soumu",
+        "pref"
+      ],
+      "sheet_names": {
+        "soumu": "その18",
+        "pref": "その18"
+      },
+      "summary_layout": {},
+      "columns": [
+        {
+          "col_index": 1,
+          "header": "摘要",
+          "field": "item_name"
+        },
+        {
+          "col_index": 2,
+          "header": "金額",
+          "field": "amount"
+        },
+        {
+          "col_index": 3,
+          "header": "年月日",
+          "field": "date_str"
+        },
+        {
+          "col_index": 6,
+          "header": "備考",
+          "field": "remarks"
+        }
+      ],
+      "left": "item_name",
+      "after_date": [
+        "remarks"
+      ]
+    },
+    "19": {
+      "form_no": 19,
+      "title": "その19（不動産の利用の現況）",
+      "role": "asset",
+      "authorities": [
+        "soumu",
+        "pref"
+      ],
+      "sheet_names": {
+        "soumu": "その19",
+        "pref": "その19"
+      },
+      "summary_layout": {},
+      "columns": [],
+      "left": "item_name",
+      "after_date": [
+        "remarks"
+      ]
+    },
+    "20": {
+      "form_no": 20,
+      "title": "その20（宣誓書・添付書類）",
+      "role": "oath",
+      "authorities": [
+        "soumu",
+        "pref"
+      ],
+      "sheet_names": {
+        "soumu": "その20",
+        "pref": "その20"
+      },
+      "summary_layout": {},
+      "columns": [],
+      "left": "item_name",
+      "after_date": [
+        "remarks"
+      ]
+    },
+    "1015": {
+      "form_no": 1015,
+      "title": "15号様式（領収書等を徴し難かった支出の明細書）",
+      "role": "no_receipt",
+      "authorities": [
+        "soumu",
+        "pref"
+      ],
+      "sheet_names": {
+        "soumu": "15号様式",
+        "pref": "15号様式"
+      },
+      "summary_layout": {},
+      "columns": [
+        {
+          "col_index": 1,
+          "header": "項目",
+          "field": "item_name"
+        },
+        {
+          "col_index": 2,
+          "header": "摘要",
+          "field": "item_name"
+        },
+        {
+          "col_index": 3,
+          "header": "金額",
+          "field": "amount"
+        },
+        {
+          "col_index": 12,
+          "header": "年月日",
+          "field": "date_str"
+        },
+        {
+          "col_index": 15,
+          "header": "領収書等を徴し難かった事情",
+          "field": "remarks"
+        }
+      ],
+      "left": "item_name",
+      "after_date": [
+        "remarks"
+      ]
+    },
+    "1016": {
+      "form_no": 1016,
+      "title": "16号様式（振込明細書に係る支出目的書）",
+      "role": "purpose_doc",
+      "authorities": [
+        "soumu",
+        "pref"
+      ],
+      "sheet_names": {
+        "soumu": "16号様式",
+        "pref": "16号様式"
+      },
+      "summary_layout": {},
+      "columns": [
+        {
+          "col_index": 2,
+          "header": "項目",
+          "field": "item_name"
+        },
+        {
+          "col_index": 4,
+          "header": "摘要",
+          "field": "item_name"
+        }
+      ],
+      "left": "item_name",
+      "after_date": [
+        "item_name"
+      ]
+    }
+  }
+}
