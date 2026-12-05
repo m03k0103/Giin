@@ -29,7 +29,7 @@ if sys.platform == "win32":
 ROOT_DIR = Path(__file__).resolve().parent
 PRIMARY_PORT = 8007
 FALLBACK_PORT = 8057
-HEALTH_PATH = "/index.html"
+HEALTH_PATH = "/"
 PORT_FILE = ROOT_DIR / ".server_port"
 PID_FILE = ROOT_DIR / ".server_pid"
 
@@ -111,7 +111,7 @@ def main():
             active_port = saved_port
 
     if active_port is not None:
-        url = f"http://localhost:{active_port}/index.html"
+        url = f"http://localhost:{active_port}/"
         print(f"[*] サーバーは既にポート {active_port} で稼働中です。")
         if not args.no_browser:
             print(f"[*] ブラウザを開きます: {url}")
@@ -172,7 +172,7 @@ def main():
             break
         time.sleep(0.2)
 
-    url = f"http://localhost:{target_port}/index.html"
+    url = f"http://localhost:{target_port}/"
     if ready:
         print(f"[*] サーバーが正常に起動しました (PID: {proc.pid}, Port: {target_port})")
     else:

@@ -29,7 +29,6 @@ from pypdf import PdfReader
 from download_seijishikin import is_valid_existing_pdf
 from extract_seijishikin_donors import (
     _clean_field,
-    _compact_jp_spaces,
     _parse_amount,
     _render_pages_winrt,
     is_garbled_scanner_text,

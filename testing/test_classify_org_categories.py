@@ -4,7 +4,6 @@ test_classify_org_categories.py - 政治資金収支報告書 表紙「(その1)
 """
 
 import os
-import sqlite3
 import sys
 import tempfile
 import unittest

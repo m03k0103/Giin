@@ -1,0 +1,1019 @@
+# -*- coding: utf-8 -*-
+"""4-step PDF page extractor using commercial OSS only (pypdfium2, pdfplumber, OpenCV, ndlocr-lite)."""
+
+import argparse
+from dataclasses import dataclass, field
+from pathlib import Path
+import re
+from typing import Any, Dict, List, Optional, Protocol, Tuple
+import unicodedata
+
+import cv2
+import numpy as np
+import pdfplumber
+import pypdfium2 as pdfium
+
+from .forms import (
+    _match_form_by_title,
+    detect_form_number,
+    parse_form_detail_grid,
+    parse_son1_cover,
+    parse_son2_summary,
+    parse_sono_number_from_text,
+)
+from .validator import extract_amount_candidates, normalize_text
+
+
+class OcrEngineProtocol(Protocol):
+    def recognize_region(self, img_bgr: np.ndarray) -> Tuple[str, float]:
+        ...
+
+
+@dataclass
+class PageExtractionResult:
+    source_type: str  # 'text' | 'ocr'
+    raw_rows: List[Dict[str, Any]] = field(default_factory=list)
+    page_total: Optional[int] = None
+    has_red_stamp: bool = False
+    cell_count: int = 0
+
+
+class PdfDocumentCache:
+    """Reuse open pypdfium2 / pdfplumber handles across consecutive pages of the same file."""
+
+    def __init__(self) -> None:
+        self._file_id: Optional[int] = None
+        self._pdfium_doc: Optional[pdfium.PdfDocument] = None
+        self._plumber_doc: Optional[pdfplumber.PDF] = None
+
+    def _switch_if_needed(self, file_id: int, file_path: str) -> None:
+        if self._file_id == file_id:
+            return
+        self.close()
+        self._file_id = file_id
+        self._pdfium_doc = pdfium.PdfDocument(file_path)
+        self._plumber_doc = pdfplumber.open(file_path)
+
+    def get_pdfium_doc(self, file_id: int, file_path: str) -> pdfium.PdfDocument:
+        self._switch_if_needed(file_id, file_path)
+        assert self._pdfium_doc is not None
+        return self._pdfium_doc
+
+    def get_plumber_doc(self, file_id: int, file_path: str) -> pdfplumber.PDF:
+        self._switch_if_needed(file_id, file_path)
+        assert self._plumber_doc is not None
+        return self._plumber_doc
+
+    def close(self) -> None:
+        if self._pdfium_doc is not None:
+            try:
+                self._pdfium_doc.close()
+            finally:
+                self._pdfium_doc = None
+        if self._plumber_doc is not None:
+            try:
+                self._plumber_doc.close()
+            finally:
+                self._plumber_doc = None
+        self._file_id = None
+
+
+def _softmax_prob_and_text(recognizer: Any, img_bgr: np.ndarray) -> Tuple[str, float]:
+    """Run PARSEQ ONNX session and return (text, mean_char_probability)."""
+    if img_bgr is None or img_bgr.size == 0:
+        return "", 1.0
+    if img_bgr.ndim == 2:
+        img_bgr = cv2.cvtColor(img_bgr, cv2.COLOR_GRAY2BGR)
+    input_tensor = recognizer.preprocess(img_bgr)
+    outputs = recognizer.session.run(recognizer.output_names, {recognizer.input_names[0]: input_tensor})[0]
+    logits = outputs[0]
+    indices = np.argmax(logits, axis=1)
+    stop_idx = np.where(indices == 0)[0]
+    end_pos = int(stop_idx[0]) if stop_idx.size > 0 else len(indices)
+    if end_pos == 0:
+        return "", 1.0
+
+    # Numerically stable softmax on logits[:end_pos]
+    sub_logits = logits[:end_pos]
+    shifted = sub_logits - np.max(sub_logits, axis=1, keepdims=True)
+    exp_vals = np.exp(shifted)
+    probs = exp_vals / np.sum(exp_vals, axis=1, keepdims=True)
+    token_probs = probs[np.arange(end_pos), indices[:end_pos]]
+    mean_conf = float(np.mean(token_probs))
+
+    resval = indices[:end_pos].tolist()
+    resstr = "".join(recognizer.charlist[i - 1] for i in resval)
+    for punct in ("、", "。"):
+        resstr = resstr.replace(f" {punct}", punct).replace(f"{punct} ", punct)
+    return resstr.strip(), mean_conf
+
+
+def _has_dark_ink(img_bgr: np.ndarray, min_pixels: int = 18) -> bool:
+    if img_bgr is None or img_bgr.size == 0:
+        return False
+    gray = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY) if img_bgr.ndim == 3 else img_bgr
+    return int(np.sum(gray < 210)) >= min_pixels
+
+
+def _crop_tight_ink_box(img_bgr: np.ndarray, pad: int = 4) -> Optional[np.ndarray]:
+    gray = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY) if img_bgr.ndim == 3 else img_bgr
+    ys, xs = np.where(gray < 215)
+    if xs.size < 12 or ys.size < 12:
+        return None
+    h, w = img_bgr.shape[:2]
+    x1 = max(0, int(xs.min()) - pad)
+    y1 = max(0, int(ys.min()) - pad)
+    x2 = min(w, int(xs.max()) + pad + 1)
+    y2 = min(h, int(ys.max()) + pad + 1)
+    if x2 <= x1 or y2 <= y1:
+        return None
+    return img_bgr[y1:y2, x1:x2]
+
+
+def _split_horizontal_text_bands(img_bgr: np.ndarray, pad: int = 4) -> List[np.ndarray]:
+    """Split a cropped cell into tight horizontal text line bands using fast OpenCV ink projection.
+
+    Filters out isolated scanner dust specks (1-3px) and dotted leader lines before tight-cropping X bounds.
+    """
+    gray = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY) if img_bgr.ndim == 3 else img_bgr
+    raw_ink = (gray < 210).astype(np.uint8)
+    h, w = gray.shape[:2]
+
+    # Pre-filter isolated 1-6px dust specks before horizontal band projection
+    n_lbl, lbl_map, pre_stats, _ = cv2.connectedComponentsWithStats(raw_ink)
+    clean_ink = np.zeros_like(raw_ink)
+    for lbl in range(1, n_lbl):
+        if int(pre_stats[lbl, cv2.CC_STAT_AREA]) >= 7 or (
+            int(pre_stats[lbl, cv2.CC_STAT_WIDTH]) >= 3 and int(pre_stats[lbl, cv2.CC_STAT_HEIGHT]) >= 3
+        ):
+            clean_ink[lbl_map == lbl] = 1
+
+    ink_mask = clean_ink > 0
+    row_counts = np.sum(ink_mask, axis=1)
+    # Suppress near-full-width solid horizontal ruling-line remnants along top/bottom edges
+    text_row_mask = (row_counts >= 2) & (row_counts < int(w * 0.88))
+
+    bands: List[Tuple[int, int]] = []
+    in_band = False
+    start_y = 0
+    blank_run = 0
+    for y in range(h):
+        if text_row_mask[y]:
+            if not in_band:
+                start_y = y
+                in_band = True
+            blank_run = 0
+        elif in_band:
+            blank_run += 1
+            if blank_run >= 4:
+                end_y = y - blank_run + 1
+                if end_y - start_y >= 10:
+                    bands.append((start_y, end_y))
+                in_band = False
+    if in_band:
+        end_y = h
+        if end_y - start_y >= 10:
+            bands.append((start_y, end_y))
+
+    crops: List[np.ndarray] = []
+    for y1, y2 in bands:
+        sub_mask = clean_ink[y1:y2, :]
+        num_labels, _labels, stats, _centroids = cv2.connectedComponentsWithStats(sub_mask)
+        if num_labels <= 1:
+            continue
+        # Exclude dotted-leader rows where every component is tiny (< 9px tall)
+        comp_heights = stats[1:, cv2.CC_STAT_HEIGHT]
+        if int(np.max(comp_heights)) < 9:
+            continue
+
+        # Identify major character components and discard far-away tiny stray specks
+        major_spans: List[Tuple[int, int]] = []
+        all_comps: List[Tuple[int, int, int, int, int]] = []
+        for lbl in range(1, num_labels):
+            cx = int(stats[lbl, cv2.CC_STAT_LEFT])
+            cy = int(stats[lbl, cv2.CC_STAT_TOP])
+            cw = int(stats[lbl, cv2.CC_STAT_WIDTH])
+            ch = int(stats[lbl, cv2.CC_STAT_HEIGHT])
+            area = int(stats[lbl, cv2.CC_STAT_AREA])
+            all_comps.append((cx, cx + cw, cy, cy + ch, area))
+            if ch >= 9 or area >= 22:
+                major_spans.append((cx, cx + cw))
+
+        if not major_spans:
+            continue
+
+        kept_x1: List[int] = []
+        kept_x2: List[int] = []
+        for x1_c, x2_c, _y1_c, _y2_c, area_c in all_comps:
+            ch_c = _y2_c - _y1_c
+            if ch_c >= 9 or area_c >= 22:
+                kept_x1.append(x1_c)
+                kept_x2.append(x2_c)
+            else:
+                # Keep small punctuation/accents only if within 14px of a major glyph
+                near_major = any(max(0, max(mx1 - x2_c, x1_c - mx2)) <= 14 for mx1, mx2 in major_spans)
+                if near_major:
+                    kept_x1.append(x1_c)
+                    kept_x2.append(x2_c)
+
+        if not kept_x1:
+            continue
+        cx1 = max(0, min(kept_x1) - pad)
+        cx2 = min(w, max(kept_x2) + pad + 1)
+        cy1 = max(0, y1 - pad)
+        cy2 = min(h, y2 + pad)
+        if cx2 - cx1 >= 8 and cy2 - cy1 >= 10:
+            crops.append(img_bgr[cy1:cy2, cx1:cx2])
+    return crops
+
+
+def remove_dashed_vertical_lines(img_bgr: np.ndarray) -> np.ndarray:
+    """Erase full-height thin dashed vertical dividers inside a cell while keeping digits intact."""
+    if img_bgr is None or img_bgr.size == 0:
+        return img_bgr
+    h, w = img_bgr.shape[:2]
+    if h < 20 or w < 12:
+        return img_bgr
+
+    gray = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY) if img_bgr.ndim == 3 else img_bgr
+    ink_mask = (gray < 210).astype(np.uint8) * 255
+
+    # Exclude wide horizontal glyph strokes before bridging vertical dashes
+    wide_horiz = cv2.morphologyEx(ink_mask, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (9, 1)))
+    thin_vert = cv2.subtract(ink_mask, wide_horiz)
+    bridged = cv2.morphologyEx(thin_vert, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_RECT, (1, max(7, h // 4))))
+
+    num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(bridged)
+    erase_mask = np.zeros((h, w), dtype=np.uint8)
+    min_line_h = max(16, int(h * 0.75))
+    found = False
+    for lbl in range(1, num_labels):
+        comp_w = int(stats[lbl, cv2.CC_STAT_WIDTH])
+        comp_h = int(stats[lbl, cv2.CC_STAT_HEIGHT])
+        if comp_w <= 7 and comp_h >= min_line_h:
+            erase_mask[labels == lbl] = 255
+            found = True
+
+    if not found:
+        return img_bgr
+
+    # Dilate slightly horizontally to cover anti-aliased border fringes of the dashed line
+    erase_mask = cv2.dilate(erase_mask, cv2.getStructuringElement(cv2.MORPH_RECT, (3, 1)))
+    out = img_bgr.copy()
+    out[erase_mask > 0] = 255
+    return out
+
+
+def _clean_parseq_tail_loops(text: str) -> str:
+    """Remove repetitive tail-loop hallucinations emitted by PARSEQ on stretched inputs."""
+    s = (text or "").strip()
+    if not s:
+        return ""
+    # Strip English/nonsense hallucination word runs (3+ repeats)
+    s = re.sub(
+        r"(?:\b(?:the|and|Comple|CON|COT|TO|ING|TONATION|PROND|COND|CONT|DATAL|TOTAL|TON)\b[\s,.;:]*){3,}",
+        " ",
+        s,
+        flags=re.IGNORECASE,
+    )
+    # Strip dollar/comma artifacts and repeated '-'/kanji-one hallucination runs
+    s = re.sub(r"\$\d*,{2,}", " ", s)
+    s = re.sub(r"(?:一一\s*){2,}", " ", s)
+    s = re.sub(r"(?:0\.0\s+)+(?:一一\s*)*", " ", s)
+    # Strip trailing or embedded long zero/dot/brace hallucinations
+    s = re.sub(r"0{8,}", "", s)
+    s = re.sub(r"[}\]]{5,}", "", s)
+    s = re.sub(r"\.{6,}", "", s)
+    # Collapse adjacent duplicate spaced single-kanji tokens (e.g. '額 額' -> '額', '總 總 總' -> '總')
+    s = re.sub(r"([\u4e00-\u9fff])(?:\s+\1)+", r"\1", s)
+    # Collapse repeated spaced kanji phrases (e.g. '總 額 總 額 總 額' -> '總 額')
+    s = re.sub(r"((?:[\u4e00-\u9fff]\s+){1,4}[\u4e00-\u9fff])(?:\s+\1)+", r"\1", s)
+    # Collapse 3+ repetitions of any 2-8 char pattern (e.g. '將藤近藤近藤近' -> '將藤近', '-17-17-17' -> '-17')
+    s = re.sub(r"(\(\s*\)\s*){3,}", "", s)
+    s = re.sub(r"(.{2,8}?)\1{2,}", r"\1", s)
+    s = re.sub(r"\s+", " ", s).strip()
+    # Drop pure non-Japanese 3+ ASCII word hallucinations (e.g. 'State Pred Cond of Conter')
+    if s and not re.search(r"[\u3040-\u30ff\u4e00-\u9fff]", s):
+        if len(re.findall(r"\b[A-Za-z]{2,}\b", s)) >= 3:
+            return ""
+    return s
+
+
+def _is_ocr_hallucination(text: str, conf: float) -> bool:
+    """Detect repetitive PARSEQ hallucinations triggered by non-character lines/dots."""
+    s = (text or "").strip()
+    if not s:
+        return True
+    if re.search(r"\$\d*,{2,}", s) or re.search(r",{3,}", s) or re.search(r"(?:一一\s*){3,}", s):
+        return True
+    if not re.search(r"[\u3040-\u30ff\u4e00-\u9fff]", s) and conf < 0.75:
+        if len(re.findall(r"\b[A-Za-z]{2,}\b", s)) >= 3:
+            return True
+    if conf < 0.55:
+        if re.search(r"(.)\1{6,}", s):
+            return True
+        if re.search(r"(?:COT|CON|TIR|TONATION|ING|Comple|PROND)(?:\s+(?:TO|CON|COT|ING|TIR|the|and)){2,}", s):
+            return True
+    if re.fullmatch(r"0{8,}", s) or re.fullmatch(r"[\s\-_=~\.\,\;\:\|\[\]\(\)\{\}Iil]+", s):
+        return True
+    return False
+
+
+class NdlOcrEngine:
+    """Lazy-loaded CPU ONNX wrapper around ndlocr-lite (v2.0) DEIM + PARSEQ."""
+
+    def __init__(self, device: str = "cpu") -> None:
+        self.device = device
+        self._initialized = False
+        self._detector = None
+        self._rec30 = None
+        self._rec50 = None
+        self._rec100 = None
+
+    def _ensure_loaded(self) -> None:
+        if self._initialized:
+            return
+        import ocr as ndl_ocr
+        from model_download import resolve_model_paths
+
+        base_dir = Path(ndl_ocr.__file__).resolve().parent
+        ns = argparse.Namespace(
+            det_weights=None,
+            det_classes=str(base_dir / "config" / "ndl.yaml"),
+            det_score_threshold=0.2,
+            det_conf_threshold=0.25,
+            det_iou_threshold=0.2,
+            det_overlap_threshold=0.9,
+            rec_weights=None,
+            rec_weights30=None,
+            rec_weights50=None,
+            rec_classes=str(base_dir / "config" / "NDLmoji.yaml"),
+            device=self.device,
+            enable_tcy=False,
+        )
+        resolve_model_paths(ns, base_dir / "model")
+        self._detector = ndl_ocr.get_detector(ns)
+        self._rec30 = ndl_ocr.get_recognizer(ns, weights_path=ns.rec_weights30)
+        self._rec50 = ndl_ocr.get_recognizer(ns, weights_path=ns.rec_weights50)
+        self._rec100 = ndl_ocr.get_recognizer(ns, weights_path=ns.rec_weights)
+        self._initialized = True
+
+    def _pick_recognizer(self, pred_char_cnt: float) -> Any:
+        if pred_char_cnt <= 28:
+            return self._rec30
+        if pred_char_cnt <= 48:
+            return self._rec50
+        return self._rec100
+
+    def detect_page_lines(self, img_bgr: np.ndarray) -> List[Dict[str, Any]]:
+        """Run DEIM text-line detection ONCE per page and return deduplicated detections."""
+        if img_bgr is None or img_bgr.size == 0 or not _has_dark_ink(img_bgr):
+            return []
+        self._ensure_loaded()
+        assert self._detector is not None
+
+        h, w = img_bgr.shape[:2]
+        detections = self._detector.detect(img_bgr[:, :, ::-1])
+        if not detections:
+            return []
+
+        detections_sorted = sorted(
+            detections,
+            key=lambda d: (round(float(d["box"][1]) / 12.0), float(d["box"][0])),
+        )
+        kept: List[Dict[str, Any]] = []
+        for det in detections_sorted:
+            x1, y1, x2, y2 = [int(v) for v in det["box"]]
+            x1, y1 = max(0, x1), max(0, y1)
+            x2, y2 = min(w, x2), min(h, y2)
+            if x2 - x1 < 4 or y2 - y1 < 4:
+                continue
+            dup = False
+            for prev in kept:
+                kx1, ky1, kx2, ky2 = prev["box"]
+                ix = max(0, min(x2, kx2) - max(x1, kx1))
+                iy = max(0, min(y2, ky2) - max(y1, ky1))
+                inter = ix * iy
+                area_min = max(1, min((x2 - x1) * (y2 - y1), (kx2 - kx1) * (ky2 - ky1)))
+                if inter / area_min > 0.7:
+                    dup = True
+                    break
+            if dup:
+                continue
+            kept.append(
+                {
+                    "box": (x1, y1, x2, y2),
+                    "confidence": float(det.get("confidence", 0.9)),
+                    "pred_char_count": float(det.get("pred_char_count", 30.0)),
+                }
+            )
+        return kept
+
+    def recognize_crop(
+        self,
+        crop_bgr: np.ndarray,
+        pred_char_cnt: float = 30.0,
+        det_conf: float = 1.0,
+    ) -> Tuple[str, float]:
+        """Recognize an already-detected DEIM text-line crop using PARSEQ."""
+        if crop_bgr is None or crop_bgr.size == 0 or not _has_dark_ink(crop_bgr, min_pixels=8):
+            return "", 1.0
+        self._ensure_loaded()
+        rec = self._pick_recognizer(pred_char_cnt)
+        txt, rec_conf = _softmax_prob_and_text(rec, crop_bgr)
+        if not txt:
+            return "", 1.0
+        return txt, float(0.35 * det_conf + 0.65 * rec_conf)
+
+    def recognize_cell(self, img_bgr: np.ndarray) -> Tuple[str, float]:
+        """Fast OCR for an already-cropped table cell without running full DEIM per cell."""
+        if img_bgr is None or img_bgr.size == 0 or not _has_dark_ink(img_bgr):
+            return "", 1.0
+
+        self._ensure_loaded()
+        assert self._rec30 is not None
+        assert self._rec50 is not None
+        assert self._rec100 is not None
+
+        clean_cell = remove_dashed_vertical_lines(img_bgr)
+        line_crops = _split_horizontal_text_bands(clean_cell)
+        if not line_crops:
+            return "", 1.0
+
+        lines: List[str] = []
+        confs: List[float] = []
+        for crop in line_crops:
+            ch, cw = crop.shape[:2]
+            aspect = cw / max(1.0, float(ch))
+            rec = self._rec30 if aspect <= 14.0 else (self._rec50 if aspect <= 24.0 else self._rec100)
+            raw_txt, conf = _softmax_prob_and_text(rec, crop)
+            if _is_ocr_hallucination(raw_txt, conf):
+                continue
+            txt = _clean_parseq_tail_loops(raw_txt)
+            if txt and not _is_ocr_hallucination(txt, conf):
+                lines.append(txt)
+                confs.append(conf)
+        if not lines:
+            return "", 1.0
+        return "\n".join(lines), float(min(confs))
+
+    def recognize_region(self, img_bgr: np.ndarray) -> Tuple[str, float]:
+        """Recognize text inside a cropped cell or region image (BGR).
+
+        Returns (recognized_text, confidence_score).
+        """
+        if img_bgr is None or img_bgr.size == 0 or not _has_dark_ink(img_bgr):
+            return "", 1.0
+
+        self._ensure_loaded()
+        assert self._detector is not None
+        assert self._rec50 is not None
+
+        h, w = img_bgr.shape[:2]
+        img_rgb = img_bgr[:, :, ::-1]
+        detections = self._detector.detect(img_rgb)
+
+        if detections:
+            # Sort detected lines top-to-bottom, then left-to-right; deduplicate overlapping IoU boxes
+            detections_sorted = sorted(detections, key=lambda d: (round(float(d["box"][1]) / 12.0), float(d["box"][0])))
+            lines: List[str] = []
+            confs: List[float] = []
+            kept_boxes: List[Tuple[int, int, int, int]] = []
+            for det in detections_sorted:
+                x1, y1, x2, y2 = [int(v) for v in det["box"]]
+                x1 = max(0, x1)
+                y1 = max(0, y1)
+                x2 = min(w, x2)
+                y2 = min(h, y2)
+                if x2 - x1 < 4 or y2 - y1 < 4:
+                    continue
+                # Skip duplicate overlapping boxes from DEIM
+                dup = False
+                for kx1, ky1, kx2, ky2 in kept_boxes:
+                    ix = max(0, min(x2, kx2) - max(x1, kx1))
+                    iy = max(0, min(y2, ky2) - max(y1, ky1))
+                    inter = ix * iy
+                    area_min = max(1, min((x2 - x1) * (y2 - y1), (kx2 - kx1) * (ky2 - ky1)))
+                    if inter / area_min > 0.7:
+                        dup = True
+                        break
+                if dup:
+                    continue
+                kept_boxes.append((x1, y1, x2, y2))
+
+                crop_bgr = img_bgr[y1:y2, x1:x2]
+                rec = self._pick_recognizer(float(det.get("pred_char_count", 30.0)))
+                txt, rec_conf = _softmax_prob_and_text(rec, crop_bgr)
+                if txt:
+                    lines.append(txt)
+                    det_conf = float(det.get("confidence", rec_conf))
+                    confs.append(0.35 * det_conf + 0.65 * rec_conf)
+
+            if lines:
+                return "\n".join(lines), float(min(confs))
+
+        # Fallback for single short cell lines where DEIM returns no box
+        tight = _crop_tight_ink_box(img_bgr)
+        if tight is None:
+            return "", 1.0
+        txt, rec_conf = _softmax_prob_and_text(self._rec50, tight)
+        return txt, rec_conf
+
+
+class RapidOcrEngine:
+    """Lazy-loaded CPU ONNX wrapper around rapidocr-onnxruntime (Apache-2.0)."""
+
+    def __init__(self) -> None:
+        self._ocr_rec = None
+        self._ocr_full = None
+
+    def _ensure_loaded(self) -> None:
+        if self._ocr_rec is not None:
+            return
+        from rapidocr_onnxruntime import RapidOCR
+
+        self._ocr_rec = RapidOCR(use_det=False, use_cls=False, use_rec=True)
+        self._ocr_full = RapidOCR(use_det=True, use_cls=False, use_rec=True)
+
+    def recognize_cell(self, img_bgr: np.ndarray) -> Tuple[str, float]:
+        """Recognize text inside an OpenCV-cropped cell using RapidOCR rec-only mode."""
+        if img_bgr is None or img_bgr.size == 0 or not _has_dark_ink(img_bgr):
+            return "", 1.0
+
+        self._ensure_loaded()
+        assert self._ocr_rec is not None
+
+        clean_cell = remove_dashed_vertical_lines(img_bgr)
+        line_crops = _split_horizontal_text_bands(clean_cell)
+        if not line_crops:
+            return "", 1.0
+
+        lines: List[str] = []
+        confs: List[float] = []
+        for crop in line_crops:
+            res, _ = self._ocr_rec(crop, use_det=False, use_cls=False, use_rec=True)
+            if not res:
+                continue
+            raw_txt = str(res[0][0] or "").strip()
+            conf = float(res[0][1])
+            if raw_txt and not _is_ocr_hallucination(raw_txt, conf):
+                lines.append(raw_txt)
+                confs.append(conf)
+        if not lines:
+            return "", 1.0
+        return "\n".join(lines), float(min(confs))
+
+    def recognize_region(self, img_bgr: np.ndarray) -> Tuple[str, float]:
+        """Recognize text on a borderless region/page using RapidOCR det+rec."""
+        if img_bgr is None or img_bgr.size == 0 or not _has_dark_ink(img_bgr):
+            return "", 1.0
+
+        self._ensure_loaded()
+        assert self._ocr_full is not None
+        res, _ = self._ocr_full(img_bgr, use_det=True, use_cls=False, use_rec=True)
+        if not res:
+            return "", 1.0
+
+        res_sorted = sorted(res, key=lambda item: (round(float(item[0][0][1]) / 12.0), float(item[0][0][0])))
+        lines: List[str] = []
+        confs: List[float] = []
+        for _box, txt, conf in res_sorted:
+            s = str(txt or "").strip()
+            if s:
+                lines.append(s)
+                confs.append(float(conf))
+        if not lines:
+            return "", 1.0
+        return "\n".join(lines), float(min(confs))
+
+
+def detect_red_stamp(
+    img_bgr: np.ndarray,
+    ratio_threshold: float = 0.008,
+    min_red_pixels: int = 45,
+) -> Tuple[bool, float]:
+    """Detect red correction stamps (訂正印) in a cell/region image via HSV masking."""
+    if img_bgr is None or img_bgr.size == 0:
+        return False, 0.0
+    hsv = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2HSV)
+    mask1 = cv2.inRange(hsv, np.array([0, 70, 60]), np.array([10, 255, 255]))
+    mask2 = cv2.inRange(hsv, np.array([170, 70, 60]), np.array([180, 255, 255]))
+    red_mask = cv2.bitwise_or(mask1, mask2)
+    red_pixels = int(cv2.countNonZero(red_mask))
+    total_pixels = max(1, img_bgr.shape[0] * img_bgr.shape[1])
+    ratio = red_pixels / float(total_pixels)
+    detected = red_pixels >= min_red_pixels and ratio >= ratio_threshold
+    return detected, float(ratio)
+
+
+def _cluster_line_coords(coords: np.ndarray, tol: int = 6) -> List[int]:
+    """Cluster 1D pixel indices of detected grid lines into sorted single representative centers."""
+    if coords.size == 0:
+        return []
+    sorted_c = np.sort(coords)
+    clusters: List[List[int]] = [[int(sorted_c[0])]]
+    for val in sorted_c[1:]:
+        ival = int(val)
+        if ival - clusters[-1][-1] <= tol:
+            clusters[-1].append(ival)
+        else:
+            clusters.append([ival])
+    return [int(sum(c) / len(c)) for c in clusters]
+
+
+def detect_table_cells(img_bgr: np.ndarray) -> List[List[Tuple[int, int, int, int]]]:
+    """Detect table grid lines via OpenCV morphology and return rows of (x1, y1, x2, y2) cells."""
+    if img_bgr is None or img_bgr.size == 0:
+        return []
+    h, w = img_bgr.shape[:2]
+    gray = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY)
+    binary = cv2.adaptiveThreshold(
+        cv2.bitwise_not(gray),
+        255,
+        cv2.ADAPTIVE_THRESH_MEAN_C,
+        cv2.THRESH_BINARY,
+        15,
+        -4,
+    )
+
+    horiz_len = max(25, w // 25)
+    vert_len = max(25, h // 25)
+    horiz_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (horiz_len, 1))
+    vert_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (1, vert_len))
+
+    horiz_lines = cv2.morphologyEx(binary, cv2.MORPH_OPEN, horiz_kernel)
+    vert_lines = cv2.morphologyEx(binary, cv2.MORPH_OPEN, vert_kernel)
+
+    # Identify row/column coordinates that span significant portions of the table
+    row_proj = np.sum(horiz_lines > 0, axis=1)
+    col_proj = np.sum(vert_lines > 0, axis=0)
+
+    y_indices = np.where(row_proj >= max(40, int(w * 0.18)))[0]
+    x_indices = np.where(col_proj >= max(40, int(h * 0.12)))[0]
+
+    ys = _cluster_line_coords(y_indices, tol=max(5, h // 250))
+    xs = _cluster_line_coords(x_indices, tol=max(5, w // 250))
+
+    if len(ys) < 2 or len(xs) < 2:
+        return []
+
+    grid: List[List[Tuple[int, int, int, int]]] = []
+    inset = max(4, min(h, w) // 350)
+    for r in range(len(ys) - 1):
+        y1, y2 = ys[r] + inset, ys[r + 1] - inset
+        if y2 - y1 < 12:
+            continue
+        row_cells: List[Tuple[int, int, int, int]] = []
+        for c in range(len(xs) - 1):
+            x1, x2 = xs[c] + inset, xs[c + 1] - inset
+            if x2 - x1 < 12:
+                continue
+            row_cells.append((x1, y1, x2, y2))
+        if row_cells:
+            grid.append(row_cells)
+    return grid
+
+
+_DATE_RE = re.compile(r"(?:令和|平成|昭和|[RHS])\s*\d{1,2}\s*[年./]\s*\d{1,2}\s*[月./]\s*\d{1,2}\s*日?")
+_HEADER_KEYWORDS = (
+    ("amount_raw", ("金額", "支出額", "寄附額", "収入額")),
+    ("date_str", ("年月日", "日付", "月日")),
+    ("payer_or_payee", ("氏名", "名称", "寄附者", "支出を受けた者", "相手方")),
+    ("address", ("住所", "所在地")),
+    ("occupation", ("職業", "役職")),
+    ("item_name", ("目的", "支出の目的", "項目", "種別")),
+    ("remarks", ("備考", "摘要")),
+)
+
+
+def _infer_header_mapping(row_texts: List[str]) -> Optional[Dict[int, str]]:
+    mapping: Dict[int, str] = {}
+    for idx, txt in enumerate(row_texts):
+        norm = normalize_text(txt) or ""
+        if not norm:
+            continue
+        for field_name, kws in _HEADER_KEYWORDS:
+            if any(kw in norm for kw in kws):
+                mapping[idx] = field_name
+                break
+    return mapping if len(mapping) >= 2 else None
+
+
+def _is_total_row(row_texts: List[str]) -> bool:
+    joined = "".join((normalize_text(t) or "") for t in row_texts[:3]).replace(" ", "")
+    return ("合計" in joined) or ("ページ計" in joined) or (joined in ("計", "小計", "この頁の小計"))
+
+
+_FORM_NOISE_RE = re.compile(
+    r"^(?:[\(（]?その\d+[\)）]?|[\(（]?単位[：:]円[\)）]?|記載要領|別紙|様式第?\d+号.*)$"
+)
+
+
+def _is_boilerplate_row(non_empty: List[str]) -> bool:
+    joined = "".join(non_empty).replace(" ", "")
+    if _FORM_NOISE_RE.match(joined):
+        return True
+    if "十億" in joined and any(k in joined for k in ("百万", "千", "円")):
+        return True
+    if joined in ("(その7)", "(その14)", "(その15)", "年月日", "金額", "氏名", "住所", "職業"):
+        return True
+    return False
+
+
+def _find_digit_box_span(table_rows: List[List[Tuple[str, float]]], scan_rows: int = 4) -> Optional[Tuple[int, int]]:
+    """Detect column index span (c_start, c_end) for 1-digit-per-box '十億|百万|千|円' amount columns."""
+    for row in table_rows[:scan_rows]:
+        unit_cols = [
+            idx
+            for idx, (txt, _conf) in enumerate(row)
+            if any(u in (normalize_text(txt) or "") for u in ("十億", "億", "百万", "千", "円"))
+            and len((normalize_text(txt) or "")) <= 6
+        ]
+        if len(unit_cols) >= 3:
+            return min(unit_cols), max(unit_cols)
+    return None
+
+
+def _merge_digit_cells_in_row(texts: List[str], digit_span: Optional[Tuple[int, int]]) -> Optional[str]:
+    """Merge contiguous single-digit boxes (e.g. ['1','0','0','0','0','0']) into one numeric string."""
+    if digit_span is not None:
+        c1, c2 = digit_span
+        sub = texts[c1 : min(len(texts), c2 + 1)]
+        parts: List[str] = []
+        started = False
+        for t in sub:
+            norm = (normalize_text(t) or "").replace("¥", "").replace("￥", "").replace("円", "").strip()
+            if not norm:
+                continue
+            # If cell has compact digits only, append them; handle 'l'/'I' -> '1' inside digit column
+            clean = norm.replace("I", "1").replace("l", "1").replace(",", "").replace(" ", "")
+            if clean.isdigit():
+                parts.append(clean)
+                started = True
+            elif started:
+                break
+        if parts:
+            return "".join(parts)
+
+    # Heuristic fallback: contiguous run of >= 4 single-digit cells in the row
+    run: List[str] = []
+    best_run: List[str] = []
+    for t in texts:
+        norm = (normalize_text(t) or "").strip()
+        if len(norm) == 1 and norm.isdigit():
+            run.append(norm)
+            if len(run) > len(best_run):
+                best_run = list(run)
+        else:
+            run = []
+    if len(best_run) >= 4:
+        return "".join(best_run)
+    return None
+
+
+def _parse_grid_rows(
+    table_rows: List[List[Tuple[str, float]]],
+    section_type: Optional[str] = None,
+) -> Tuple[List[Dict[str, Any]], Optional[int]]:
+    """Map cell grids (text, conf) into raw row dicts and extract page_total if present."""
+    if not table_rows:
+        return [], None
+
+    col_map: Optional[Dict[int, str]] = None
+    start_idx = 0
+    for idx in range(min(3, len(table_rows))):
+        texts = [c[0] for c in table_rows[idx]]
+        inferred = _infer_header_mapping(texts)
+        if inferred is not None:
+            col_map = inferred
+            start_idx = idx + 1
+            break
+
+    digit_span = _find_digit_box_span(table_rows)
+    raw_rows: List[Dict[str, Any]] = []
+    page_total: Optional[int] = None
+
+    for row in table_rows[start_idx:]:
+        texts = [c[0] for c in row]
+        confs = [c[1] for c in row if (normalize_text(c[0]) is not None)]
+        norm_texts = [normalize_text(t) for t in texts]
+        non_empty = [t for t in norm_texts if t is not None]
+        if not non_empty:
+            continue
+
+        if _is_boilerplate_row(non_empty):
+            continue
+
+        merged_digit_str = _merge_digit_cells_in_row(texts, digit_span)
+
+        row_conf = float(min(confs)) if confs else 1.0
+        raw_joined = " | ".join(non_empty)
+
+        if _is_total_row(texts):
+            if merged_digit_str:
+                cands = extract_amount_candidates(merged_digit_str)
+                if cands:
+                    page_total = cands[-1]
+                    continue
+            for t in reversed(texts):
+                cands = extract_amount_candidates(t, require_currency_or_hundreds=True)
+                if cands:
+                    page_total = cands[-1]
+                    break
+            continue
+
+        record: Dict[str, Any] = {
+            "section_type": section_type,
+            "item_name": None,
+            "amount_candidates": [],
+            "date_str": None,
+            "payer_or_payee": None,
+            "address": None,
+            "occupation": None,
+            "remarks": None,
+            "raw_text": raw_joined,
+            "confidence": row_conf,
+        }
+
+        if col_map:
+            for cidx, field_name in col_map.items():
+                if cidx >= len(texts):
+                    continue
+                val = texts[cidx]
+                if field_name == "amount_raw":
+                    record["amount_candidates"] = extract_amount_candidates(val)
+                else:
+                    record[field_name] = normalize_text(val)
+            if not record["amount_candidates"] and merged_digit_str:
+                record["amount_candidates"] = extract_amount_candidates(merged_digit_str)
+        else:
+            if merged_digit_str:
+                record["amount_candidates"] = extract_amount_candidates(merged_digit_str)
+            # Heuristic mapping when header is absent
+            for t in non_empty:
+                cands = extract_amount_candidates(t, require_currency_or_hundreds=True)
+                if cands and not record["amount_candidates"]:
+                    record["amount_candidates"] = cands
+                elif _DATE_RE.search(t) and record["date_str"] is None:
+                    record["date_str"] = t
+                elif any(t.endswith(suf) for suf in ("都", "道", "府", "県", "市", "区", "町", "村")) and record["address"] is None:
+                    record["address"] = t
+                elif record["item_name"] is None:
+                    record["item_name"] = t
+                elif record["payer_or_payee"] is None:
+                    record["payer_or_payee"] = t
+                elif record["remarks"] is None:
+                    record["remarks"] = t
+
+        raw_rows.append(record)
+
+    return raw_rows, page_total
+
+
+def is_garbled_scanner_text(text: str) -> bool:
+    """Detect scanner-embedded OCR text layers corrupted by ruling lines ('I'/'l'/'＇')."""
+    if not text:
+        return False
+    norm = unicodedata.normalize("NFKC", text)
+    grid_hits = len(re.findall(r"(?:^|\s)[Iil｜|](?:\s+[Iil｜|]){2,}", norm))
+    standalone_pipes = len(re.findall(r"(?:^|\s)[Iil｜|](?=\s|$)", norm))
+    quote_hits = len(re.findall(r"['＇’`]{2,}|(?:^|\s)['＇’](?:\s+['＇’]){2,}", text))
+    digit_grid_hits = len(re.findall(r"(?=\d\s*[Iil｜|]\s*\d)", norm))
+    return grid_hits >= 2 or standalone_pipes >= 3 or quote_hits >= 2 or digit_grid_hits >= 3
+
+
+def _looks_like_usable_text(text: str) -> bool:
+    cleaned = (text or "").strip()
+    if len(cleaned) < 12:
+        return False
+    if is_garbled_scanner_text(cleaned):
+        return False
+    # Ignore PDFs that only contain "(cid:123)" placeholders
+    without_cid = re.sub(r"\(cid:\d+\)", "", cleaned).strip()
+    return len(without_cid) >= 10
+
+
+def _detect_section_type(text: str) -> Optional[str]:
+    norm = normalize_text(text) or ""
+    for kw in ("政治活動費", "経常経費", "寄附", "機関紙誌", "組織活動費", "選挙関係費", "調査研究費", "事務所費"):
+        if kw in norm:
+            return kw
+    return None
+
+
+def _route_grid_by_form(
+    form_no: Optional[int],
+    grid: List[List[Tuple[str, float]]],
+    fallback_text: str = "",
+) -> Tuple[List[Dict[str, Any]], Optional[int]]:
+    if form_no == 1:
+        return parse_son1_cover(grid, fallback_text=fallback_text), None
+    if form_no == 2:
+        return parse_son2_summary(grid)
+    if form_no is not None and 3 <= form_no <= 20:
+        return parse_form_detail_grid(form_no, grid)
+    section_type = _detect_section_type(fallback_text or " ".join(c[0] for r in grid[:2] for c in r))
+    return _parse_grid_rows(grid, section_type=section_type)
+
+
+def extract_page_raw(
+    doc_cache: PdfDocumentCache,
+    ocr_engine: OcrEngineProtocol,
+    file_id: int,
+    file_path: str,
+    page_no: int,
+    dpi: int = 300,
+) -> PageExtractionResult:
+    """Execute Steps 1-3 on a single PDF page (1-indexed page_no)."""
+    # Step 1a: Check text layer via pdfplumber
+    plumber_doc = doc_cache.get_plumber_doc(file_id, file_path)
+    p_page = plumber_doc.pages[page_no - 1]
+    page_text = p_page.extract_text() or ""
+
+    if _looks_like_usable_text(page_text):
+        form_no, _ = detect_form_number(page_no, None, page_text, ocr_engine=None)
+        tables = p_page.extract_tables() or []
+        all_raw_rows: List[Dict[str, Any]] = []
+        page_total: Optional[int] = None
+
+        if tables:
+            cell_count = sum(len(r) for tbl in tables for r in tbl)
+            for tbl in tables:
+                grid = [[((cell or ""), 1.0) for cell in r] for r in tbl]
+                rows, tbl_total = _route_grid_by_form(form_no, grid, fallback_text=page_text)
+                all_raw_rows.extend(rows)
+                if tbl_total is not None:
+                    page_total = tbl_total
+        else:
+            lines = [ln.strip() for ln in page_text.splitlines() if ln.strip()]
+            cell_count = len(lines)
+            grid = [[(ln, 1.0) for ln in re.split(r"\s{2,}", line)] for line in lines]
+            rows, tbl_total = _route_grid_by_form(form_no, grid, fallback_text=page_text)
+            all_raw_rows.extend(rows)
+            page_total = tbl_total
+
+        return PageExtractionResult(
+            source_type="text",
+            raw_rows=all_raw_rows,
+            page_total=page_total,
+            has_red_stamp=False,
+            cell_count=cell_count,
+        )
+
+    # Step 1b: Scanned image page -> render at 300 DPI via cached pypdfium2
+    pdfium_doc = doc_cache.get_pdfium_doc(file_id, file_path)
+    page = pdfium_doc[page_no - 1]
+    bitmap = page.render(scale=dpi / 72.0)
+    pil_img = bitmap.to_pil().convert("RGB")
+    img_bgr = np.ascontiguousarray(np.array(pil_img)[:, :, ::-1])
+
+    # Detect form type (表紙 その1 / 総括表 その2 / 左上 そのX) before grid routing
+    form_no, _ = detect_form_number(page_no, img_bgr, page_text="", ocr_engine=ocr_engine)
+
+    # Step 2: OpenCV table cell detection + red stamp check
+    cells_grid = detect_table_cells(img_bgr)
+    has_red_stamp = False
+
+    if cells_grid and len(cells_grid) <= 80 and max(len(r) for r in cells_grid) <= 25:
+        cell_fn = getattr(ocr_engine, "recognize_cell", ocr_engine.recognize_region)
+        recognized_grid: List[List[Tuple[str, float]]] = []
+        cell_count = 0
+        for row_boxes in cells_grid:
+            row_res: List[Tuple[str, float]] = []
+            for x1, y1, x2, y2 in row_boxes:
+                cell_count += 1
+                crop = img_bgr[y1:y2, x1:x2]
+                stamped, _ = detect_red_stamp(crop)
+                if stamped:
+                    has_red_stamp = True
+                txt, conf = cell_fn(crop)
+                row_res.append((txt, conf))
+            recognized_grid.append(row_res)
+
+        header_preview = " ".join(c[0] for r in recognized_grid[:3] for c in r)
+        if form_no is None:
+            form_no = parse_sono_number_from_text(header_preview) or _match_form_by_title(header_preview)
+        raw_rows, page_total = _route_grid_by_form(form_no, recognized_grid, fallback_text=header_preview)
+        return PageExtractionResult(
+            source_type="ocr",
+            raw_rows=raw_rows,
+            page_total=page_total,
+            has_red_stamp=has_red_stamp,
+            cell_count=cell_count,
+        )
+
+    # Fallback when no table borders exist: full-page stamp check + region OCR
+    page_stamped, _ = detect_red_stamp(img_bgr, ratio_threshold=0.0005, min_red_pixels=120)
+    full_txt, full_conf = ocr_engine.recognize_region(img_bgr)
+    if form_no is None:
+        form_no, _ = detect_form_number(page_no, None, full_txt, ocr_engine=None)
+    lines = [ln.strip() for ln in full_txt.splitlines() if ln.strip()]
+    grid = [[(ln, full_conf) for ln in re.split(r"\s{2,}", line)] for line in lines]
+    raw_rows, page_total = _route_grid_by_form(form_no, grid, fallback_text=full_txt)
+    return PageExtractionResult(
+        source_type="ocr",
+        raw_rows=raw_rows,
+        page_total=page_total,
+        has_red_stamp=page_stamped,
+        cell_count=len(lines),
+    )

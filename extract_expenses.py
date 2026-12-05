@@ -26,16 +26,13 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from pypdf import PdfReader
 
-from download_seijishikin import is_valid_existing_pdf
 from extract_expense_grants import (
     _assign_son15_col,
     _calibrate_son15_columns,
     _extract_footer_totals_from_words,
-    _extract_son15_header_text,
     _group_words_into_lines,
     _is_ditto,
     _is_noise_payee,
-    _load_ocr_cache,
     _norm_compact,
     _normalize_date_text,
     _parse_summary_amount,
@@ -69,7 +66,6 @@ if sys.platform == 'win32':
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_ALL_EXPENSES_OCR_CACHE_DIR = os.path.join(DEFAULT_REPORTS_DIR, 'r7_all_expenses_ocr_cache')
-DEFAULT_ALL_EXPENSES_OCR_CACHE = DEFAULT_ALL_EXPENSES_OCR_CACHE_DIR
 
 KEIJO_CATEGORIES: Tuple[str, ...] = (
     '人件費',

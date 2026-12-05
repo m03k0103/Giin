@@ -10,7 +10,6 @@ import sys
 import re
 import json
 import py_compile
-import unittest
 import subprocess
 
 # Windows環境コンソール文字化け対策 (GLOBAL_RULES.md §2-2)
@@ -151,33 +150,98 @@ def run_gate1_static_checks():
     return True
 
 
-def run_gate2_backend_and_parser_tests():
-    """Gate 2: バックエンド構文・パーサー回帰テスト (Design.md §3 Gate 2)"""
-    print_gate_header("Gate 2: バックエンド構文コンパイル & パーサー単体回帰テスト")
+def _collect_active_python_files():
+    """リポジトリ内のアクティブな全 Python ファイルを収集する。"""
+    excluded_dirs = {'.git', '.venv', '__pycache__', 'Reports', 'seijishikin_reports', 'data', 'scratch'}
+    py_files = []
+    for dirpath, dirnames, filenames in os.walk(ROOT_DIR):
+        dirnames[:] = sorted([d for d in dirnames if d not in excluded_dirs])
+        for fn in sorted(filenames):
+            if fn.endswith('.py'):
+                py_files.append(os.path.join(dirpath, fn))
+    return py_files
 
-    # 1. Python 構文コンパイル検査
-    python_files = ['parsers.py', 'storage.py', 'scraper.py', 'test_parsers.py']
-    for py_file in python_files:
-        path = os.path.join(ROOT_DIR, py_file)
-        if os.path.exists(path):
-            try:
-                py_compile.compile(path, doraise=True)
-                print(f"  ✓ py_compile: {py_file} 構文正常")
-            except py_compile.PyCompileError as e:
-                print(f"  ✗ py_compile 構文エラー ({py_file}): {e}", file=sys.stderr)
-                return False
 
-    # 2. test_parsers.py 単体回帰テストスイートの実行
-    loader = unittest.TestLoader()
-    suite = loader.discover(start_dir=ROOT_DIR, pattern='test_parsers.py')
-    runner = unittest.TextTestRunner(verbosity=1)
-    result = runner.run(suite)
+def _resolve_venv_python():
+    """`.venv` 内の Python 実行パスが存在すれば返す。"""
+    candidates = [
+        os.path.join(ROOT_DIR, '.venv', 'Scripts', 'python.exe'),
+        os.path.join(ROOT_DIR, '.venv', 'bin', 'python'),
+    ]
+    for c in candidates:
+        if os.path.isfile(c):
+            return c
+    return None
 
-    if not result.wasSuccessful():
-        print(f"  ✗ test_parsers.py でエラー/失敗が検出されました (failures={len(result.failures)}, errors={len(result.errors)})", file=sys.stderr)
+
+def _run_unittest_file(python_exe, test_path):
+    """指定された Python インタプリタで単体テストファイルを実行する。"""
+    rel_name = os.path.relpath(test_path, ROOT_DIR)
+    res = subprocess.run(
+        [python_exe, '-m', 'unittest', test_path],
+        capture_output=True,
+        text=True,
+        encoding='utf-8',
+        errors='replace',
+        cwd=ROOT_DIR,
+    )
+    if res.returncode != 0:
+        print(f"  ✗ {rel_name} 失敗:\n{res.stderr}\n{res.stdout}", file=sys.stderr)
         return False
+    combined = (res.stderr or '') + '\n' + (res.stdout or '')
+    ran_match = re.search(r'Ran (\d+) tests? in [\d.]+s', combined)
+    cnt_str = f" ({ran_match.group(1)}件)" if ran_match else ""
+    print(f"  ✓ {rel_name}{cnt_str}: 合格 (OK)")
+    return True
 
-    print(f"  ✓ test_parsers.py: {result.testsRun} 件の単体テストすべて合格 (OK)")
+
+def run_gate2_backend_and_parser_tests():
+    """Gate 2: バックエンド構文コンパイル & 全単体・回帰テスト (Design.md §3 Gate 2)"""
+    print_gate_header("Gate 2: バックエンド構文コンパイル & 全単体・回帰テスト")
+
+    # 1. 全アクティブ Python ファイルの構文コンパイル検査
+    py_files = _collect_active_python_files()
+    for path in py_files:
+        rel_path = os.path.relpath(path, ROOT_DIR)
+        try:
+            py_compile.compile(path, doraise=True)
+        except py_compile.PyCompileError as e:
+            print(f"  ✗ py_compile 構文エラー ({rel_path}): {e}", file=sys.stderr)
+            return False
+    print(f"  ✓ py_compile: 全 {len(py_files)} 件の Python ファイル構文正常")
+
+    # 2. オフライン単体・回帰テストスイートの全件実行
+    root_tests = [
+        os.path.join(ROOT_DIR, fn)
+        for fn in ('test_parsers.py', 'test_wiki_client.py')
+        if os.path.exists(os.path.join(ROOT_DIR, fn))
+    ]
+    testing_tests = sorted(
+        os.path.join(TESTING_DIR, fn)
+        for fn in os.listdir(TESTING_DIR)
+        if fn.startswith('test_') and fn.endswith('.py')
+    )
+    venv_python = _resolve_venv_python()
+
+    for test_path in root_tests + testing_tests:
+        rel_name = os.path.relpath(test_path, ROOT_DIR)
+        if os.path.basename(test_path) == 'test_pipeline_batch.py':
+            # cv2 / pypdfium2 等が .venv 側に導入されている場合を優先利用
+            try:
+                import cv2  # noqa: F401
+                py_exe = sys.executable
+            except ImportError:
+                if venv_python:
+                    py_exe = venv_python
+                else:
+                    print(f"  ✗ {rel_name}: cv2 未導入かつ .venv が見つかりません", file=sys.stderr)
+                    return False
+        else:
+            py_exe = sys.executable
+
+        if not _run_unittest_file(py_exe, test_path):
+            return False
+
     print(">>> Gate 2 ALL CHECKS PASSED")
     return True
 
@@ -237,10 +301,7 @@ def run_gate4_frontend_runtime_tests():
 
     test_scripts = [
         os.path.join(TESTING_DIR, 'test_render_runtime.js'),
-        os.path.join(TESTING_DIR, 'test_chart.js'),
-        os.path.join(TESTING_DIR, 'test_birthplace_chart.js'),
-        os.path.join(TESTING_DIR, 'test_today.js'),
-        os.path.join(TESTING_DIR, 'test_female_ratio.js')
+        os.path.join(TESTING_DIR, 'test_charts_and_date.js'),
     ]
 
     for script in test_scripts:

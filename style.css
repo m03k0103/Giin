@@ -1565,25 +1565,6 @@ select:focus {
     color: #6ee7b7;
 }
 
-.donor-chip-list {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 5px;
-    max-width: 360px;
-}
-
-.donor-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    padding: 2px 7px;
-    font-size: 0.76rem;
-    border-radius: var(--radius-xs);
-    background-color: var(--bg-secondary);
-    border: 1px solid var(--border-color);
-    color: var(--text-primary);
-}
-
 .donor-member-link-btn {
     appearance: none;
     background: transparent;

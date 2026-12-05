@@ -1,12 +1,10 @@
 import os
 import sys
 import time
-import json
 import re
 import unicodedata
 import urllib.parse
 import argparse
-import shutil
 from datetime import datetime
 
 # Windows環境におけるコンソール文字化け（CP932 / UTF-8）対策
@@ -39,13 +37,13 @@ DEFAULT_HEADERS = {
 
 
 from parsers import (
-    KANJI_NUMS, kanji_to_int, parse_japanese_birthdate,
-    PREFECTURES, FOREIGN_COUNTRIES, CITY_TO_PREF, PREF_BASE_MAP,
-    UNIV_ABBR_MAP, clean_school_name, extract_birthplace,
-    normalize_party, is_job_phrase, extract_school_and_faculty, extract_elections
+    parse_japanese_birthdate,
+    extract_birthplace,
+    normalize_party,
+    extract_school_and_faculty,
+    extract_elections,
 )
 from storage import (
-    DATA_JS_PATH, DATA_FULL_PATH, DATA_TEST_PATH,
     load_diet_data, atomic_save_diet_data,
     backup_existing_full_data, restore_full_data
 )

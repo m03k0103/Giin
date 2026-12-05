@@ -1,7 +1,8 @@
 # storage.py - 国会議員データ永続化・アトミック保存・バックアップモジュール
 import os
+import sys
 import json
-import shutil
+import time
 
 DATA_JS_PATH = 'data.js'
 DATA_FULL_PATH = 'data_full.js'
@@ -34,7 +35,14 @@ def atomic_save_diet_data(filepath, data):
     try:
         with open(tmp_path, 'w', encoding='utf-8') as f:
             f.write("window.DIET_DATA = " + json.dumps(data, ensure_ascii=False, indent=2) + ";\n")
-        os.replace(tmp_path, filepath)
+        for attempt in range(5):
+            try:
+                os.replace(tmp_path, filepath)
+                return True
+            except (PermissionError, OSError):
+                if attempt == 4:
+                    raise
+                time.sleep(0.1 * (attempt + 1))
         return True
     except Exception as e:
         if os.path.exists(tmp_path):
