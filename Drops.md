@@ -1,6 +1,6 @@
 # Giin / FundMesh / 政治資金データ基盤 改善・開発マスタードキュメント (Drops.md)
 
-> 最終更新: 2026-12-05  
+> 最終更新: 2026-12-06  
 > 運用規約は [`GLOBAL_RULES.md`](file:///C:/Users/m03k0/.gemini/antigravity/rules/GLOBAL_RULES.md) 第3章7項、および [`AGENTS.md`](file:///d:/dev/Giin/AGENTS.md) に準拠します。  
 > 未着手の将来構想テーマは **「Track（トラック）」** として管理し、着手・完了した個別施策単位にはその時点の最新連番を付与して **「Drop（ドロップ）」** としてアーカイブ化します。  
 > **運用ルール**: 実装完了した Track は `3. 実装済 Drop一覧` へ記載した上で、`1. 今後の改善・開発構想` および `2. 各Trackの詳細` から削除します（Track 完了時に毎回実施）。  
@@ -26,6 +26,7 @@
 | **Track [DP-Embedding-Entity-Resolution]** | **`[DP]` NPU/iGPU Embedding 活用 名寄せ補助＆多段偽陽性フィルタ基盤** | **自動統合禁止（候補提示専用）＋多段偽陽性排除ガード＋公的マスタ・人手レビュー連携**<br>- Phase 2 PoC（`CR-OQ-06`）の知見に基づき、NPU/iGPU Embedding による Top-K 候補抽出の後段に ①属性クロスチェック（住所番地・代表者名）、②構造トークン不一致ガード（`県/市`・`医師/歯科医師`・`参議院`・選挙区番号等）、③公的マスタ照合（法人番号 API / ABR ジオコーダー）、④人手レビュー承認→`donor_overrides.json` / `donor_name_aliases.json` 昇格を組み合わせた名寄せ補助基盤を整備 | ルールベースで取りこぼす表記ゆれ候補を誤統合リスクなしで回収し、寄附者・政治団体マスタの名寄せ網羅率を向上 | **構想（Phase 2 PoC 完了・偽陽性対策前提）** |
 | **Track [Search-Filter-UX]** | **`[GI]` フリーワード検索（漢字・ふりがな）& 出身地フィルタ拡張** | **氏名/ふりがなインクリメンタル検索 & 出身地フィルタ（グラフ連動）**<br>- 氏名・ふりがなによるリアルタイムインクリメンタル検索ボックスの実装<br>- 出身地ドロップダウンフィルタの追加および棒グラフ行クリック時の連動絞り込み | 特定議員の即時検索、出身地軸での議員探索UXの大幅向上 | **低優先（保留）** |
 | **Track [Analytics-Expansion]** | **`[GI]` 属性分析チャートの拡充（学歴・当選回数・年代別）** | **出身校上位ランキング・当選回数分布・年代別ヒストグラム**<br>- 年代別（20代〜80代）の棒グラフ可視化 & 性別色分け切替機能<br>- 出身校別（トップ20等）の棒グラフ可視化<br>- 当選回数別の構成比チャート（新人・中堅・ベテラン比率） | 多角的な議会デモグラフィックス分析ダッシュボードへの進化 | **一部完了(Drop 14) / 低優先（保留）** |
+| **Track [Repo-Three-Way-Split]** | **`[DP]` / `[GI]` / `[FM]` 3リポジトリ責務分離 & 公開DB 100MB上限対応** | **Phase 2・公開DB 100MB到達を契機とした3リポジトリ独立化と配布基盤整備**<br>- 将来の Phase 2（47都道府県全団体約5.2万件拡充）または `data/political_funds_public.db`（現在 `84.7 MB`）の GitHub 単一ファイル上限（`100 MB`）到達をトリガーに、現行2リポジトリ構成（`Giin`［`[DP]`+`[GI]`］＋`FundMesh`［`[FM]`］）を 3 リポジトリ（`PoliticalFundsData`［`[DP]`］／`Giin`［`[GI]`］／`FundMesh`［`[FM]`］）へ責務分離<br>- 公開 DB バイナリの Git 管理外化（GitHub Releases / R2 配信または静的 JSON 分割）と、各アプリからの参照パス統一（`GIIN_DIR` / `DATA_REPO_DIR` 等の環境変数契約） | 1リポジトリ＝1責務の明確化、`Giin` GitHub Pages 公開リポジトリの軽量化、GitHub 100MB 上限による運用停止リスクの解消 | **構想（DB 100MB到達 / Phase 2 着手時に移行判断）** |
 
 ---
 
@@ -150,10 +151,23 @@ Giin（国会議員 属性データ可視化ダッシュボード）は当面新
 
 ---
 
-## 3. 実装済 Drop一覧（Drop 1 〜 Drop 48）
+### 【Track: Repo-Three-Way-Split】`[DP]` / `[GI]` / `[FM]` 3リポジトリ責務分離 & 公開DB 100MB上限対応
+
+現行の 2 フォルダ（2 リポジトリ）構成（`Giin`［`[DP]`+`[GI]`］＋`FundMesh`［`[FM]`］）について、当面はインターフェース契約の明文化・環境変数化で疎結合を維持しつつ、将来の Phase 2（47都道府県全団体約5.2万件拡充）または `data/political_funds_public.db`（現在 `84.7 MB`）の GitHub 単一ファイル上限（`100 MB`）到達を契機として、データ基盤（`PoliticalFundsData`）・国会議員ダッシュボード（`Giin`）・資金フロー可視化（`FundMesh`）の 3 リポジトリへ責務分離する。
+
+| CR ID | 分類 | 内容 | 対象ファイル | 状態 |
+|:---:|:---:|:---|:---|:---:|
+| **CR-RS-01** | 前提整備・インターフェース疎結合化 | **`FundMesh/AGENTS.md` 新設 & `export_from_giin.py` の `GIIN_DIR` 対応**<br>・`D:\dev\FundMesh\AGENTS.md` を新設し、親マスター文書（`D:\dev\Giin\Drops.md`）との連携および SSoT 参照契約（`data/political_funds_public.db`, `party_colors.js` の 2 ファイルのみ片方向参照）を明文化<br>・`export_from_giin.py` のハードコードされた `D:\dev\Giin` 参照を環境変数 `GIIN_DIR`（デフォルトは兄弟フォルダ `../Giin`）および CLI 引数（`--giin-dir`, `--palette`）対応へ改修 | `d:\dev\FundMesh\AGENTS.md`<br>`d:\dev\FundMesh\scripts\export_from_giin.py`<br>`d:\dev\FundMesh\scripts\test_export_from_giin.py` | **完了 (Drop 50)** |
+| **CR-RS-02** | データ基盤リポジトリ独立 | **3リポジトリ構成（`PoliticalFundsData` / `Giin` / `FundMesh`）への責務分離**<br>`D:\dev\Giin` から `[DP]`（Python OCR・収集パイプライン・`pipeline/`・`political_funds_db.py`・`party_colors.js`・`Drops.md` 等）をデータ基盤リポジトリ（仮称 `PoliticalFundsData`）へ分離し、`Giin` を `[GI]` 静的ダッシュボード専用リポジトリへスリム化する | `D:\dev\Giin\`<br>新データ基盤リポジトリ | 構想 |
+| **CR-RS-03** | 公開DB 100MB上限対応・配信基盤化 | **公開 DB の Git 管理外化（Releases / R2 / 静的分割）と同期コマンド統一**<br>`political_funds_public.db` の Git 直接コミットを廃止し、GitHub Releases / Cloudflare R2 / 静的分割ファイル等での配布へ移行するとともに、`Giin`・`FundMesh` 双方からの同期スクリプトを統一する | `political_funds_db.py`<br>`d:\dev\FundMesh\scripts\export_from_giin.py` | 構想 |
+
+---
+
+## 3. 実装済 Drop一覧（Drop 1 〜 Drop 50）
 
 | Drop ID | 完了日 | 施策名 | 主な変更対象 | 到達成果・定量数値 | ステータス |
 |:---:|:---:|:---|:---|:---|:---:|
+| **Drop 50** | **2026-12-06** | **Track [Repo-Three-Way-Split]: `FundMesh/AGENTS.md` 新設 & `export_from_giin.py` の `GIIN_DIR` 疎結合化 (`CR-RS-01`)** | `FundMesh/AGENTS.md` (新規)<br>`FundMesh/scripts/export_from_giin.py`<br>`FundMesh/scripts/test_export_from_giin.py`<br>`FundMesh/README.md`<br>`Drops.md` | 1. **リポジトリ間契約の明文化**: `D:\dev\FundMesh\AGENTS.md` を新設し、`D:\dev\Giin\Drops.md` を親マスター文書とする運用および `Giin` からの片方向 2 ファイル参照契約（`data/political_funds_public.db`, `party_colors.js`）を明文化。<br>2. **`GIIN_DIR` 環境変数・CLI 引数対応**: `export_from_giin.py` へ `resolve_giin_dir()` / `resolve_giin_paths()` および `--giin-dir` / `--palette` 引数を追加し、ハードコードされていた `D:\dev\Giin` 絶対パスを「引数 → `GIIN_DIR` → 兄弟フォルダ `../Giin`」の動的解決へ変更。`test_export_from_giin.py`（8/8）・`npm test`・`npm run build` 全合格。 | **【完了】** |
 | **Drop 48** | **2026-12-05** | **Track [Political-Funds-OCR-Quality]: 本番パイプライン ハイブリッド NPU 統合（`CR-OQ-07`）& Phase 1/2 NPU PoC（`CR-OQ-05`/`06`）** | `pipeline/ov_backend.py` (新規)<br>`pipeline/extractor.py`<br>`run_batch.py`<br>`requirements.txt`<br>`testing/test_pipeline_batch.py`<br>`scripts/poc_npu_ocr_bench.py`<br>`scripts/poc_npu_embedding_bench.py` | 1. **本番ハイブリッド NPU 統合 (`CR-OQ-07`)**: `OpenVinoDeimDetector` (`CPU`, 静的 `N=1`) ＋ `OpenVinoParseqRecognizer` (`NPU`, `.ov_cache/ndlocr_npu` 永続キャッシュ) を実装し、`NdlOcrEngine` / `run_batch.py` の `--device {auto,npu,cpu}`（デフォルト `auto`：NPU 不可時は ORT CPU へ自動フォールバック）を統合。実 PDF `001010_0026.pdf`（`--limit 3`）で `cpu` (`16.292s`) vs `npu` (`8.187s` = **1.99x**) / `auto` (`8.045s`) 全 **35/35 行 100% 一致**、`test_pipeline_batch.py`（**17/17**）および `run_test_suite.py`（Gate 1〜4）全合格。<br>2. **Phase 1/2 NPU PoC (`CR-OQ-05`/`06`)**: OCR 単体ベンチマーク（12頁/465行クロップ）で `ov_npu` ハイブリッドが **3.01x**（`12.227s`・`58.9 pages/min`・システムCPU `7.1%`・完全一致 `100.0%`）を達成。Embedding 検証（`multilingual-e5-small` 10,000件）で `ov_npu_b16` `37.652s`（**1.55x**・CPU `0.2%`）・`ov_gpu_b16` `18.810s`（**3.11x**）を確認しつつ、汎用 Embedding 単体自動名寄せは偽陽性のため不適（候補検索限定）と判定。 | **【完了】** |
 | **Drop 47** | **2026-12-05** | **リポジトリ棚卸・不要資材/デッドコード削除・`storage.py` 修正・統合テスト網羅性強化** | `style.css`<br>`storage.py`<br>`political_funds_db.py`<br>`scraper.py`<br>`extract_expenses.py`<br>`extract_expense_grants.py`<br>`pipeline/extractor.py`<br>`test_wiki_client.py`<br>`testing/test_storage.py` (新規)<br>`testing/test_charts_and_date.js` (統合)<br>`testing/run_test_suite.py`<br>`requirements.txt`<br>`AGENTS.md` | 1. **不要資材削除**: 旧 Colab/単発スクリプト 3件（`political_funds_colab_pipeline.py`, `generate_download_list.py`, `fetch_yamanashi.py`）、`scratch/` 一式（19件）、`data/private/` 検証用一時ファイル 8件（別プロセス使用中 3件は除外）を削除。<br>2. **デッドコード整理・潜在バグ修正**: `style.css` 未使用クラス 2件削除、`political_funds_db.py` 旧バックフィル関数 3件（約180行）削除、各ファイルの未使用インポート/定数削除、`storage.py` の `import sys` 欠落バグ修正および `os.replace()` リトライ追加。<br>3. **テスト・設定・ドキュメント整理**: JS チャート/日付テスト 4ファイルをソート順アサーション付の `test_charts_and_date.js` へ統合、`test_storage.py` 新設、`test_wiki_client.py` のライブ通信テストを環境変数オプトイン分離、`run_test_suite.py` の Gate 2 を全 `.py` 構文検査＋全単体テスト（`.venv` 経由 `test_pipeline_batch.py` 含む）へ拡張。`requirements.txt` および `AGENTS.md`（旧 `manualLock` 記述撤去）を最新化。 | **【完了】** |
 | **Drop 46** | **2026-12-05** | **Track [Political-Funds-OCR-Quality]: 商用OSS SQLite WAL レジューム対応 政治資金PDF抽出パイプライン (`CR-OQ-03`)** | `pipeline/db.py` (新規)<br>`pipeline/extractor.py` (新規)<br>`pipeline/validator.py` (新規)<br>`run_batch.py` (新規)<br>`testing/test_pipeline_batch.py` (新規) | Windows ローカル環境で数千ページ規模を安全処理できるよう、`pypdfium2` / `pdfplumber` / `opencv-python-headless` / `ndlocr-lite` (v2.0 CPU) / `pandas` / `sqlite3` WAL（GPL/AGPL 完全排除）によるページ単位抽出・検算パイプラインを構築。起動時ゾンビジョブ回収（`processing`→`pending`）、1ページ原子的コミット（`DELETE→INSERT→done`）、`Ctrl+C` Graceful Shutdown、`SetThreadExecutionState(0x80000002)` スリープ抑止、`PdfDocument` キャッシュ、HSV赤色訂正印検知、部分和検算（状態数ガード付）を実装。`test_pipeline_batch.py`（実スキャンPDF中断→再開・部分和検算・`--retry-errors`/`--retry-review` 含む **7/7 合格**）、実PDF `001010_0026.pdf`（`--limit 2` で41行抽出）、および `testing/run_test_suite.py`（Gate 1〜4＋21テスト）全合格。 | **【完了】** |
