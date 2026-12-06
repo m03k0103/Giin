@@ -13,14 +13,14 @@
 
 ### 1.1 データ処理フロー（PDF → 基本DB → 統合マスターDB → 利用アプリ）
 
-政治資金収支報告書 PDF に記載・報告されたすべての項目を欠落なく保持する **基本DB（Base DB）** を上流の唯一的原票データストアとして配置し、下流の **統合マスターDB（非公開／公開二層）** は基本DBから分析・可視化・公開に必要な項目を抜粋・集計・名寄せして生成するアーキテクチャを採用する。
+政治資金収支報告書 PDF に記載・報告されたすべての項目を**複数年度かつ 1 年度複数分冊 PDF（例：`自由民主党本部（１／１１）`〜、`国民政治協会（１／２０）`〜、`北海道・日本共産党地区委員会(その1)〜(その3)` 等）を含めて欠落なく保持する「基本DB（Base DB）」**を上流の唯一的原票データストアとして配置する。下流の **統合マスターDB（非公開／公開二層）** は、基本DBの有効報告書（`base_reports`）から分析・可視化・公開に必要な項目を抜粋・集計・名寄せして生成するアーキテクチャを採用する。
 
 ```mermaid
 flowchart LR
-    PDF["収支報告書 PDF<br>(総務省 / 47都道府県)"]
+    PDF["収支報告書 PDF<br>(複数年度 / 総務省・47都道府県 / 1団体N分冊)"]
     PIPE["Pipeline<br>(OCR / 様式パーサー / クレンジング / ABR / NTA 586万件 / 13桁ID)"]
-    BASE["基本DB (非公開・原票全項目保持)<br>data/private/political_funds_base.db<br>共通管理5テーブル + 全22様式テーブル"]
-    ETL["抜粋・集計・名寄せ・検算 ETL"]
+    BASE["基本DB (非公開・原票全項目保持)<br>data/private/political_funds_base.db<br>共通管理6テーブル + 全22様式テーブル"]
+    ETL["抜粋・集計・名寄せ・検算 ETL<br>(report_uid単位 / is_active=1)"]
     PRIV["統合マスターDB (非公開)<br>data/private/political_funds_private.db<br>11テーブル (個人詳細住所あり)"]
     PUB["統合マスターDB (公開)<br>data/political_funds_public.db<br>11テーブル (個人詳細住所3列物理除外) + 分析ビュー"]
     APP["Giin / FundMesh"]
@@ -32,13 +32,13 @@ flowchart LR
 
 | 層 | DB ファイル（標準パス） | 主な構成 | Git 管理 | 個人情報・機微情報ポリシー |
 |:---|:---|:---|:---:|:---|
-| **基本DB** | `data/private/political_funds_base.db` | 共通管理・名寄せ基盤 **5 テーブル**＋様式別 **22 テーブル**＋統合ビュー `v_base_report_summary` | 対象外<br>（`data/private/`） | **原票全項目非破壊保持**。個人詳細住所、`raw_text`、表紙の事務担当者氏名・電話番号、受付審査スタンプ、宣誓書押印、資産・借入・不動産詳細まで全量保持。 |
-| **統合マスターDB<br>（非公開）** | `data/private/political_funds_private.db` | 統合マスター **11 テーブル**＋分析ビュー | 対象外<br>（`data/private/`） | 基本DBから抜粋・集計・名寄せした分析用マスター。個人詳細住所（`donors.full_address`, `income_details.payer_address`, `expense_details.payee_address`）および `entities.private_address_key` を保持。 |
+| **基本DB** | `data/private/political_funds_base.db` | 共通管理・名寄せ基盤 **6 テーブル**（論理親 `base_reports` 含む）＋様式別 **22 テーブル**＋統合ビュー `v_base_report_summary` | 対象外<br>（`data/private/`） | **複数年度・全分冊・訂正/解散原票を非破壊保持**。個人詳細住所、`raw_text`、表紙の事務担当者氏名・電話番号、受付審査スタンプ、宣誓書押印、資産・借入・不動産詳細まで全量保持。 |
+| **統合マスターDB<br>（非公開）** | `data/private/political_funds_private.db` | 統合マスター **11 テーブル**＋分析ビュー | 対象外<br>（`data/private/`） | 基本DB（`is_active = 1`）から抜粋・集計・名寄せした分析用マスター。個人詳細住所（`donors.full_address`, `income_details.payer_address`, `expense_details.payee_address`）および `entities.private_address_key` を保持。 |
 | **統合マスターDB<br>（公開）** | `data/political_funds_public.db` | 公開 **11 テーブル**＋公開分析ビュー | 管理対象<br>（※将来 100MB 超過対応予定） | 非公開 DB から**個人詳細住所 3 列および `private_address_key` を物理除外**し、個人 `office_address` を空文字化した公開用 DB。`Giin` / `FundMesh` の単一ソース（SSoT）。 |
 
 ### 1.3 SQLite 接続設定（PRAGMA）
 
-[`pipeline/db.py`](file:///d:/dev/Giin/pipeline/db.py#L26-L37) と同一の WAL 設定を基本DB接続時にも適用し、ページ単位の並列表処理・レジューム・下流 ETL からの参照を両立する。
+[`pipeline/db.py`](file:///d:/dev/Giin/pipeline/db.py#L26-L37) と同一の WAL 設定を基本DB接続時にも適用し、ページ単位の並列処理・レジューム・下流 ETL からの参照を両立する。
 
 | PRAGMA | 設定値 | 目的 |
 |:---|:---|:---|
@@ -49,33 +49,72 @@ flowchart LR
 
 ---
 
-## 2. 共通管理・名寄せ基盤テーブル（5テーブル）および共通列規約
+## 2. 共通管理・名寄せ基盤テーブル（6テーブル）および共通列規約
 
-### 2.1 共通管理・名寄せ基盤テーブル定義（現行 `pipeline/db.py` 拡張）
+### 2.1 2層キー分離原則（論理連結 `report_uid` vs 物理証跡 `file_id` / `job_id`）
 
-#### (a) `pdf_files`（PDF ファイル・報告書メタ管理テーブル）
+政治資金収支報告書の実データ（[`Reports/2025_download_list.csv`](file:///d:/dev/Giin/Reports/2025_download_list.csv)）では、**1 団体・1 年度分の報告書が複数の分冊 PDF に分割公開**されている（例：総務省 `自由民主党本部（１／１１）〜（１１／１１）`、`一般財団法人国民政治協会（１／２０）〜（２０／２０）`、`日本共産党中央委員会（１／２２）〜（２２／２２）`、都道府県 `日本共産党苫小牧地区委員会(その1)〜(その3)` 等）。この場合、表紙（`その1`）と収支総括表（`その2`）は第 1 分冊のみに存在し、支出総括（`その13`）や寄附・支出明細（`その7`・`その14`・`その15`）・宣誓書（`その20`）は後続分冊に分かれて格納される。また、複数年度（令和6年・令和7年…）や訂正報告書・解散分も同じ基本DBへ蓄積する。
+
+したがって、**`file_id` を報告書データの主連結キーには使用せず、以下の 2 層キー分離を必須とする**：
+
+1. **論理連結キー（`report_uid` → `base_reports`）**: 「1 政治団体 × 1 会計年度 × 1 届出種別・版」を表す論理的な報告書単位。全 22 様式テーブルの結合、`v_base_report_summary` による総務省/都道府県総括統合、会計恒等式検算、下流統合マスター DB への抜粋集計はすべて **`report_uid`** で連結する。
+2. **物理処理・証跡キー（`file_id`, `job_id`, `page_no` → `pdf_files` / `page_jobs`）**: 「どの分冊 PDF の何ページ目から抽出したか」を表す物理証跡および再抽出レジューム単位。1 ページ再 OCR 時には `job_id` 単位で該当分冊ページ由来行だけを原子的に削除・再挿入する。
+
+---
+
+### 2.2 共通管理・名寄せ基盤テーブル定義（現行 `pipeline/db.py` 拡張）
+
+#### (a) `base_reports`（論理報告書マスターテーブル：複数年度・分冊・訂正対応の親）
 
 | 列名 | データ型 | 制約 / デフォルト | 説明 |
 |:---|:---|:---|:---|
-| `file_id` | `INTEGER` | `PRIMARY KEY AUTOINCREMENT` | ファイル内部 ID |
+| `report_uid` | `INTEGER` | `PRIMARY KEY AUTOINCREMENT` | **論理報告書 ID（全 22 様式の主連結キー）** |
+| `fiscal_year` | `TEXT` | `NOT NULL` | 対象会計年度（例: `令和6年`, `令和7年`） |
+| `pref_code` | `TEXT` | `NOT NULL DEFAULT '00'` | JIS 都道府県コード（`'00'`＝総務省、`'01'`..`'47'`＝都道府県選管） |
+| `jurisdiction_type` | `TEXT` | `NOT NULL DEFAULT 'national' CHECK (jurisdiction_type IN ('national', 'prefecture'))` | 届出先区分（`national` / `prefecture`） |
+| `report_group_key` | `TEXT` | `NOT NULL UNIQUE` | 分冊グルーピング一意キー：`"{fiscal_year}\|{pref_code}\|{normalized_org_key}\|{filing_type}\|{revision_no}"` |
+| `org_name_listed` | `TEXT` | `NOT NULL DEFAULT ''` | 公表一覧・ファイル名から分冊接尾辞を除いた基準団体名 |
+| `org_entity_id` | `TEXT` | `NOT NULL DEFAULT ''` | 当該政治団体の 13 桁統合 ID（`form_01_cover` OCR・名寄せ確定後に書き戻す） |
+| `filing_type` | `TEXT` | `NOT NULL DEFAULT 'regular' CHECK (filing_type IN ('regular', 'dissolution', 'amendment'))` | 届出種別（`regular`=定期 / `dissolution`=解散 / `amendment`=訂正） |
+| `revision_no` | `INTEGER` | `NOT NULL DEFAULT 0` | 版番号（`0`=当初提出、`1..`=訂正版連番） |
+| `is_active` | `INTEGER` | `NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1))` | 下流 ETL 採用フラグ（訂正版または統合完了の最新有効版のみ `1`） |
+| `published_batch_id` | `TEXT` | `DEFAULT ''` | 公表回・バッチ識別子（例: `SS20261127`） |
+| `created_at` | `TEXT` | `NOT NULL` | 登録日時（UTC ISO-8601） |
+| `updated_at` | `TEXT` | `NOT NULL` | 最終更新日時（UTC ISO-8601） |
+
+- **`report_group_key` 生成ルール（分冊グルーピング規則）**:
+  - 登録時、`（１／１１）`・`（２／２０）`・`(その1)`・`〔収入(2)〕`・`（PDF：246KB）` 等の分冊・ファイルサイズ接尾辞を除去して正規化した団体名キー（`normalized_org_key`）を用い、分冊 PDF 群に同一の `report_uid` を割り当てる。
+  - 総務省 URL（例：`000050_113701.pdf`〜`000050_113711.pdf`）のように団体コード部（`000050_`）が共通で連番に分かれている場合は、それも分冊統合ヒントとして併用できる。
+- **インデックス**:
+  - `idx_base_reports_year_pref` (`fiscal_year, pref_code`)
+  - `idx_base_reports_org_entity` (`org_entity_id, fiscal_year`)
+  - `idx_base_reports_active` (`is_active, fiscal_year, pref_code`)
+
+#### (b) `pdf_files`（物理 PDF ファイル・分冊管理テーブル）
+
+| 列名 | データ型 | 制約 / デフォルト | 説明 |
+|:---|:---|:---|:---|
+| `file_id` | `INTEGER` | `PRIMARY KEY AUTOINCREMENT` | 物理 PDF ファイル ID |
+| `report_uid` | `INTEGER` | `NOT NULL REFERENCES base_reports(report_uid) ON DELETE CASCADE` | 所属する論理報告書 ID |
+| `part_no` | `INTEGER` | `NOT NULL DEFAULT 1` | 分冊番号（単一 PDF は `1`、分冊 PDF は `1..N`） |
+| `total_parts` | `INTEGER` | `NOT NULL DEFAULT 1` | 当該報告書の想定分冊総数（`1` または `N`） |
+| `part_label` | `TEXT` | `DEFAULT ''` | 分冊内訳ラベル（例: `表紙、収支の総括表、収入(1)`, `支出(2)`） |
 | `file_path` | `TEXT` | `NOT NULL UNIQUE` | PDF ファイルパス |
 | `file_hash` | `TEXT` | `NOT NULL` | SHA-256 ハッシュ |
-| `total_pages` | `INTEGER` | `NOT NULL` | PDF 総ページ数 |
-| `jurisdiction_type` | `TEXT` | `NOT NULL DEFAULT 'national' CHECK (jurisdiction_type IN ('national', 'prefecture'))` | 届出先区分（`national`＝総務省 / `prefecture`＝都道府県選管） |
-| `pref_code` | `TEXT` | `NOT NULL DEFAULT '00'` | JIS 都道府県コード（`'00'`＝総務省、`'01'`..`'47'`＝都道府県） |
-| `fiscal_year` | `TEXT` | `DEFAULT ''` | 対象年度（例: `令和7年`） |
+| `total_pages` | `INTEGER` | `NOT NULL` | 当該 PDF ファイルの総ページ数 |
 | `source_pdf_url` | `TEXT` | `DEFAULT ''` | 総務省・都道府県公表 PDF URL |
 | `registered_at` | `TEXT` | `NOT NULL` | 登録日時（UTC ISO-8601） |
 
-- **インデックス**: `idx_pdf_files_scope` (`jurisdiction_type, pref_code, fiscal_year`)
+- **一意制約**: `UNIQUE (report_uid, part_no)`
+- **インデックス**: `idx_pdf_files_report` (`report_uid, part_no`)
 
-#### (b) `page_jobs`（ページ単位ジョブ・様式ルーティング管理テーブル）
+#### (c) `page_jobs`（ページ単位ジョブ・様式ルーティング管理テーブル）
 
 | 列名 | データ型 | 制約 / デフォルト | 説明 |
 |:---|:---|:---|:---|
 | `job_id` | `INTEGER` | `PRIMARY KEY AUTOINCREMENT` | ジョブ ID |
-| `file_id` | `INTEGER` | `NOT NULL REFERENCES pdf_files(file_id) ON DELETE CASCADE` | 対象 PDF ファイル ID |
-| `page_no` | `INTEGER` | `NOT NULL` | ページ番号（1 始まり） |
+| `file_id` | `INTEGER` | `NOT NULL REFERENCES pdf_files(file_id) ON DELETE CASCADE` | 対象物理 PDF ファイル ID |
+| `page_no` | `INTEGER` | `NOT NULL` | 物理 PDF 内のページ番号（1 始まり） |
 | `form_no` | `INTEGER` | `NULL` 許容 | 判定された様式番号（`1..20`, `1015`, `1016`） |
 | `layout_variant` | `TEXT` | `DEFAULT 'standard' CHECK (layout_variant IN ('standard', 'single_column', 'dual_column'))` | レイアウト種別（`その2（全国）`=`single_column` / `その2都`=`dual_column`） |
 | `status` | `TEXT` | `NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'processing', 'done', 'error'))` | ジョブ処理状態 |
@@ -87,9 +126,9 @@ flowchart LR
 - **一意制約**: `UNIQUE (file_id, page_no)`
 - **インデックス**: `idx_page_jobs_status` (`status, file_id, page_no`)、`idx_page_jobs_review` (`needs_review, status`)、`idx_page_jobs_form` (`form_no, file_id`)
 
-#### (c) 名寄せレジストリ 3 テーブル（`entities`, `entity_id_aliases`, `entity_sequences`）
+#### (d) 名寄せレジストリ 3 テーブル（`entities`, `entity_id_aliases`, `entity_sequences`）
 
-[`pipeline/entity_id/registry.py`](file:///d:/dev/Giin/pipeline/entity_id/registry.py) で定義される 3 テーブルを基本DBへそのまま内包する（基本DBは非公開層のため `init_entity_schema(conn, is_private=True)` とし、`entities.private_address_key` 列を保持する）。詳細列定義は [`docs/pipeline_db_table_definitions.md`](file:///d:/dev/Giin/docs/pipeline_db_table_definitions.md#L171-L234) に準拠する。
+[`pipeline/entity_id/registry.py`](file:///d:/dev/Giin/pipeline/entity_id/registry.py) で定義される 3 テーブルを基本DBへ内包する（基本DBは複数年度共通・非公開層のため `init_entity_schema(conn, is_private=True)` とし、`entities.private_address_key` 列を保持する）。詳細列定義は [`docs/pipeline_db_table_definitions.md`](file:///d:/dev/Giin/docs/pipeline_db_table_definitions.md#L171-L234) に準拠する。
 
 | テーブル名 | PK | 主な役割 |
 |:---|:---|:---|
@@ -97,18 +136,21 @@ flowchart LR
 | `entity_id_aliases` | `old_entity_id` (`TEXT`) | `U...` → 13桁法人番号昇格、および `P...` → `M...` 昇格の旧ID→最新ID推移解決テーブル |
 | `entity_sequences` | `prefix` (`'D'/'U'/'M'/'P'`) | 法人番号以外の 4 プレフィックスの原子的 12 桁連番カウンタ |
 
-### 2.2 全 22 様式テーブル 共通メタ列・行種別・クレンジング列規約
+---
 
-#### (a) 全 22 様式テーブル 共通トレーサビリティ列（必須 9 列）
+### 2.3 全 22 様式テーブル 共通メタ列・行種別・クレンジング列規約
 
-第 4 章の個別テーブル定義では可読性のため略記（`[共通メタ 9 列]`）するが、全 22 テーブルの先頭・末尾に以下の 9 列を必ず持つ。
+#### (a) 全 22 様式テーブル 共通トレーサビリティ列（必須 10 列：略記 `[共通メタ 10 列]`）
+
+第 4 章の各テーブルはすべて、論理連結キー（`report_uid`）と物理再抽出・証跡キー（`file_id`, `job_id`, `page_no`）の双方を含む以下 10 列を持つ。なお、1 ページ単位の原子的再抽出（`DELETE FROM form_XX WHERE job_id = ?`）を高速化するため、全 22 テーブルに `idx_f<様式>_job (job_id)` を共通付与する。
 
 | 列名 | データ型 | 制約 / デフォルト | 説明 |
 |:---|:---|:---|:---|
 | `id` | `INTEGER` | `PRIMARY KEY AUTOINCREMENT` | 様式別レコード固有 ID |
-| `file_id` | `INTEGER` | `NOT NULL REFERENCES pdf_files(file_id) ON DELETE CASCADE` | 抽出元 PDF ファイル ID |
-| `job_id` | `INTEGER` | `NOT NULL REFERENCES page_jobs(job_id) ON DELETE CASCADE` | 抽出元ページジョブ ID |
-| `page_no` | `INTEGER` | `NOT NULL` | 抽出元ページ番号（1 始まり） |
+| `report_uid` | `INTEGER` | `NOT NULL REFERENCES base_reports(report_uid) ON DELETE CASCADE` | **論理報告書 ID（主連結・集計キー）** |
+| `file_id` | `INTEGER` | `NOT NULL REFERENCES pdf_files(file_id) ON DELETE CASCADE` | 抽出元物理分冊 PDF ファイル ID |
+| `job_id` | `INTEGER` | `NOT NULL REFERENCES page_jobs(job_id) ON DELETE CASCADE` | 抽出元ページジョブ ID（再 OCR 置換キー） |
+| `page_no` | `INTEGER` | `NOT NULL` | 当該物理 PDF ファイル内のページ番号（1 始まり） |
 | `row_index` | `INTEGER` | `NOT NULL DEFAULT 0` | 同一ページ・様式内での出現行連番（0 始まり） |
 | `confidence` | `REAL` | `NULL` 許容 | OCR 認識の行最小信頼度（`0.0〜1.0`） |
 | `confidence_flags` | `TEXT` | `NOT NULL DEFAULT '[]'` | 警告・異常値検知フラグの JSON 配列 |
@@ -176,33 +218,35 @@ flowchart LR
 
 ```mermaid
 erDiagram
+    base_reports ||--o{ pdf_files : "report_uid (1:N分冊)"
     pdf_files ||--o{ page_jobs : "file_id (CASCADE)"
-    pdf_files ||--|| form_01_cover : "file_id"
-    pdf_files ||--o| form_02_summary : "file_id"
-    pdf_files ||--o| form_13_expense_summary : "file_id"
-    pdf_files ||--o{ form_03_business_income : "file_id"
-    pdf_files ||--o{ form_04_loans : "file_id"
-    pdf_files ||--o{ form_05_grant_income : "file_id"
-    pdf_files ||--o{ form_06_other_income : "file_id"
-    pdf_files ||--o{ form_07_donations : "file_id"
-    pdf_files ||--o{ form_08_donation_mediation : "file_id"
-    pdf_files ||--o{ form_09_anonymous_donations : "file_id"
-    pdf_files ||--o{ form_10_specified_parties : "file_id"
-    pdf_files ||--o{ form_11_party_payments : "file_id"
-    pdf_files ||--o{ form_12_party_mediation : "file_id"
-    pdf_files ||--o{ form_14_ordinary_expenses : "file_id"
-    pdf_files ||--o{ form_15_political_expenses : "file_id"
-    pdf_files ||--o{ form_16_grant_expenses : "file_id"
-    pdf_files ||--o{ form_17_asset_summary : "file_id"
-    pdf_files ||--o{ form_18_asset_details : "file_id"
-    pdf_files ||--o{ form_19_real_estate_usage : "file_id"
-    pdf_files ||--o{ form_20_oath : "file_id"
-    pdf_files ||--o{ form_1015_no_receipt_expenses : "file_id"
-    pdf_files ||--o{ form_1016_transfer_purpose : "file_id"
-    page_jobs ||--o{ form_07_donations : "job_id (CASCADE)"
-    page_jobs ||--o{ form_14_ordinary_expenses : "job_id (CASCADE)"
-    page_jobs ||--o{ form_15_political_expenses : "job_id (CASCADE)"
+    base_reports ||--|| form_01_cover : "report_uid"
+    base_reports ||--o| form_02_summary : "report_uid"
+    base_reports ||--o| form_13_expense_summary : "report_uid"
+    base_reports ||--o{ form_03_business_income : "report_uid"
+    base_reports ||--o{ form_04_loans : "report_uid"
+    base_reports ||--o{ form_05_grant_income : "report_uid"
+    base_reports ||--o{ form_06_other_income : "report_uid"
+    base_reports ||--o{ form_07_donations : "report_uid"
+    base_reports ||--o{ form_08_donation_mediation : "report_uid"
+    base_reports ||--o{ form_09_anonymous_donations : "report_uid"
+    base_reports ||--o{ form_10_specified_parties : "report_uid"
+    base_reports ||--o{ form_11_party_payments : "report_uid"
+    base_reports ||--o{ form_12_party_mediation : "report_uid"
+    base_reports ||--o{ form_14_ordinary_expenses : "report_uid"
+    base_reports ||--o{ form_15_political_expenses : "report_uid"
+    base_reports ||--o{ form_16_grant_expenses : "report_uid"
+    base_reports ||--o{ form_17_asset_summary : "report_uid"
+    base_reports ||--o{ form_18_asset_details : "report_uid"
+    base_reports ||--o{ form_19_real_estate_usage : "report_uid"
+    base_reports ||--o| form_20_oath : "report_uid"
+    base_reports ||--o{ form_1015_no_receipt_expenses : "report_uid"
+    base_reports ||--o{ form_1016_transfer_purpose : "report_uid"
+    page_jobs ||--o{ form_07_donations : "job_id (物理再抽出CASCADE)"
+    page_jobs ||--o{ form_14_ordinary_expenses : "job_id (物理再抽出CASCADE)"
+    page_jobs ||--o{ form_15_political_expenses : "job_id (物理再抽出CASCADE)"
     entities ||--o{ entity_id_aliases : "new_entity_id (論理参照)"
+    entities ||--o{ base_reports : "org_entity_id (論理参照)"
     entities ||--o{ form_01_cover : "org_entity_id (論理参照)"
     entities ||--o{ form_04_loans : "entity_id (論理参照)"
     entities ||--o{ form_05_grant_income : "entity_id (論理参照)"
@@ -214,14 +258,27 @@ erDiagram
     entities ||--o{ form_15_political_expenses : "entity_id (論理参照)"
     entities ||--o{ form_16_grant_expenses : "entity_id (論理参照)"
 
+    base_reports {
+        INTEGER report_uid PK
+        TEXT fiscal_year
+        TEXT pref_code
+        TEXT jurisdiction_type
+        TEXT report_group_key UK
+        TEXT org_name_listed
+        TEXT org_entity_id
+        TEXT filing_type
+        INTEGER revision_no
+        INTEGER is_active
+    }
     pdf_files {
         INTEGER file_id PK
+        INTEGER report_uid FK
+        INTEGER part_no
+        INTEGER total_parts
+        TEXT part_label
         TEXT file_path UK
         TEXT file_hash
         INTEGER total_pages
-        TEXT jurisdiction_type
-        TEXT pref_code
-        TEXT fiscal_year
     }
     page_jobs {
         INTEGER job_id PK
@@ -256,23 +313,23 @@ erDiagram
 ```
 
 > [!NOTE]
-> 上図では可読性のため `page_jobs`・`entities` からの代表参照線のみを抜粋描画していますが、第 4 章の全 22 テーブルすべてが `file_id REFERENCES pdf_files(file_id) ON DELETE CASCADE` および `job_id REFERENCES page_jobs(job_id) ON DELETE CASCADE` を保持します。
+> 上図では可読性のため `page_jobs` からの代表参照線のみを抜粋描画していますが、第 4 章の全 22 テーブルすべてが **`report_uid REFERENCES base_reports(report_uid) ON DELETE CASCADE`**（論理主連結）と **`file_id`・`job_id REFERENCES page_jobs(job_id) ON DELETE CASCADE`**（物理再抽出・証跡）の両方を保持します。
 
 ---
 
 ## 4. 様式ID別テーブル定義（全 22 テーブル完全仕様）
 
-各テーブルは §2.2(a) の **`[共通メタ 9 列]`**（`id` PK, `file_id` FK, `job_id` FK, `page_no`, `row_index`, `confidence`, `confidence_flags`, `raw_text`, `extracted_at`）を共通保持する。
+各テーブルは §2.3(a) の **`[共通メタ 10 列]`**（`id` PK, `report_uid` FK, `file_id` FK, `job_id` FK, `page_no`, `row_index`, `confidence`, `confidence_flags`, `raw_text`, `extracted_at`）および再抽出用 `idx_f<様式>_job (job_id)` を共通保持する。
 
 ---
 
 ### 4.1 様式 `1`：`form_01_cover`（その1：表紙）
 
-`Template/総務省.xlsx`・`都道府県.xlsx` シート `その１` の全記載項目（基本情報・政治団体の区分・活動区域・資金管理団体・国会議員関係政治団体・選管処理欄）を 1 報告書あたり 1 行で保持する。
+`Template/総務省.xlsx`・`都道府県.xlsx` シート `その１` の全記載項目（基本情報・政治団体の区分・活動区域・資金管理団体・国会議員関係政治団体・選管処理欄）を 1 論理報告書あたり 1 行で保持する。
 
 | 列名 | データ型 | 制約 / デフォルト | Excel 原項目名 / 説明 |
 |:---|:---|:---|:---|
-| `[共通メタ 9 列]` | — | `UNIQUE (file_id)` | 共通トレーサビリティ列（1 PDF につき 1 行） |
+| `[共通メタ 10 列]` | — | `UNIQUE (report_uid)` | 共通トレーサビリティ列（1 論理報告書につき 1 行） |
 | `org_name_raw` | `TEXT` | `NOT NULL DEFAULT ''` | 政治団体の名称（1） |
 | `org_name_furigana` | `TEXT` | `DEFAULT ''` | (ふりがな) |
 | `postal_code` | `TEXT` | `DEFAULT ''` | 〒（郵便番号） |
@@ -314,7 +371,7 @@ erDiagram
 
 | 列名 | データ型 | 制約 / デフォルト | Excel 原項目名 / 説明 |
 |:---|:---|:---|:---|
-| `[共通メタ 9 列]` | — | `UNIQUE (file_id)` | 共通トレーサビリティ列（複数ページの場合は後続統合または `page_no` 含め制御） |
+| `[共通メタ 10 列]` | — | `UNIQUE (report_uid)` | 共通トレーサビリティ列（1 論理報告書につき 1 行） |
 | `layout_variant` | `TEXT` | `NOT NULL DEFAULT 'national' CHECK (layout_variant IN ('national', 'prefecture'))` | `national`=`その2（全国）` / `prefecture`=`その2都` |
 | `total_income` | `INTEGER` | `NULL` 許容 | 収入総額（`Ⅰ 収入総額`） |
 | `carry_over_prev` | `INTEGER` | `NULL` 許容 | （前年からの繰越額） |
@@ -359,7 +416,7 @@ erDiagram
 | `exp_other` | `INTEGER` | `NULL` 許容 | 【都道府県 `その2都` 右側】(6) その他の経費 |
 | `expense_remarks` | `TEXT` | `DEFAULT ''` | 【都道府県 `その2都` 右側】備考欄（R23 C8 備考） |
 
-- **インデックス**: `idx_f02_layout` (`layout_variant, file_id`)
+- **インデックス**: `idx_f02_layout` (`layout_variant, report_uid`)
 
 ---
 
@@ -367,13 +424,13 @@ erDiagram
 
 | 列名 | データ型 | 制約 / デフォルト | Excel 原項目名 / 説明 |
 |:---|:---|:---|:---|
-| `[共通メタ 9 列]` | — | — | 共通トレーサビリティ列 |
+| `[共通メタ 10 列]` | — | — | 共通トレーサビリティ列 |
 | `row_kind` | `TEXT` | `NOT NULL DEFAULT 'detail' CHECK (row_kind IN ('detail', 'page_subtotal', 'total'))` | 行種別（`detail` / `この頁の小計` / `合計`） |
 | `business_type` | `TEXT` | `DEFAULT ''` | 事業の種類（C1） |
 | `amount` | `INTEGER` | `NULL` 許容 | 金額（C2） |
 | `remarks` | `TEXT` | `DEFAULT ''` | 備考（C3） |
 
-- **インデックス**: `idx_f03_file_kind` (`file_id, row_kind`)
+- **インデックス**: `idx_f03_report_kind` (`report_uid, row_kind`)
 
 ---
 
@@ -381,7 +438,7 @@ erDiagram
 
 | 列名 | データ型 | 制約 / デフォルト | Excel 原項目名 / 説明 |
 |:---|:---|:---|:---|
-| `[共通メタ 9 列]` | — | — | 共通トレーサビリティ列 |
+| `[共通メタ 10 列]` | — | — | 共通トレーサビリティ列 |
 | `row_kind` | `TEXT` | `NOT NULL DEFAULT 'detail' CHECK (row_kind IN ('detail', 'page_subtotal', 'total'))` | 行種別（`detail` / `この頁の小計` / `合計`） |
 | `lender_name_raw` | `TEXT` | `DEFAULT ''` | 借入先（C1 原票表記） |
 | `amount` | `INTEGER` | `NULL` 許容 | 金額（C2） |
@@ -390,7 +447,7 @@ erDiagram
 | `name_entity_key` | `TEXT` | `NOT NULL DEFAULT ''` | 借入先照合キー |
 | `entity_id` | `TEXT` | `NOT NULL DEFAULT ''` | 13 桁統合エンティティ ID |
 
-- **インデックス**: `idx_f04_file_kind` (`file_id, row_kind`)、`idx_f04_entity` (`entity_id`)
+- **インデックス**: `idx_f04_report_kind` (`report_uid, row_kind`)、`idx_f04_entity` (`entity_id`)
 
 ---
 
@@ -398,7 +455,7 @@ erDiagram
 
 | 列名 | データ型 | 制約 / デフォルト | Excel 原項目名 / 説明 |
 |:---|:---|:---|:---|
-| `[共通メタ 9 列]` | — | — | 共通トレーサビリティ列 |
+| `[共通メタ 10 列]` | — | — | 共通トレーサビリティ列 |
 | `row_kind` | `TEXT` | `NOT NULL DEFAULT 'detail' CHECK (row_kind IN ('detail', 'page_subtotal', 'total'))` | 行種別 |
 | `grantor_name_raw` | `TEXT` | `DEFAULT ''` | 交付金を供与した本部又は支部の名称（C1 原票表記） |
 | `amount` | `INTEGER` | `NULL` 許容 | 金額（C2） |
@@ -408,7 +465,7 @@ erDiagram
 | `remarks` | `TEXT` | `DEFAULT ''` | 備考（C7） |
 | `[名寄せ 8 列]` | — | — | `cleaned_name`〜`entity_id`（主たる事務所所在地を基準に解決） |
 
-- **インデックス**: `idx_f05_file_kind` (`file_id, row_kind`)、`idx_f05_entity` (`entity_id`)
+- **インデックス**: `idx_f05_report_kind` (`report_uid, row_kind`)、`idx_f05_entity` (`entity_id`)
 
 ---
 
@@ -416,13 +473,13 @@ erDiagram
 
 | 列名 | データ型 | 制約 / デフォルト | Excel 原項目名 / 説明 |
 |:---|:---|:---|:---|
-| `[共通メタ 9 列]` | — | — | 共通トレーサビリティ列 |
+| `[共通メタ 10 列]` | — | — | 共通トレーサビリティ列 |
 | `row_kind` | `TEXT` | `NOT NULL DEFAULT 'detail' CHECK (row_kind IN ('detail', 'page_subtotal', 'other_aggregate', 'total'))` | 行種別（`other_aggregate` = `1件10万円未満のもの` R22） |
 | `summary_text` | `TEXT` | `DEFAULT ''` | 摘要（C1） |
 | `amount` | `INTEGER` | `NULL` 許容 | 金額（C2） |
 | `remarks` | `TEXT` | `DEFAULT ''` | 備考（C3） |
 
-- **インデックス**: `idx_f06_file_kind` (`file_id, row_kind`)
+- **インデックス**: `idx_f06_report_kind` (`report_uid, row_kind`)
 
 ---
 
@@ -430,7 +487,7 @@ erDiagram
 
 | 列名 | データ型 | 制約 / デフォルト | Excel 原項目名 / 説明 |
 |:---|:---|:---|:---|
-| `[共通メタ 9 列]` | — | — | 共通トレーサビリティ列 |
+| `[共通メタ 10 列]` | — | — | 共通トレーサビリティ列 |
 | `row_kind` | `TEXT` | `NOT NULL DEFAULT 'detail' CHECK (row_kind IN ('detail', 'page_subtotal', 'other_aggregate', 'total'))` | 行種別（`other_aggregate` = `その他の寄附` R22） |
 | `donor_category` | `TEXT` | `DEFAULT ''` | 寄附者の区分（R4 見出し：`1.個人` / `2.法人・その他の団体` / `3.政治団体`） |
 | `donor_name_raw` | `TEXT` | `DEFAULT ''` | 寄附者の氏名(又は名称)（C1 原票表記） |
@@ -442,7 +499,7 @@ erDiagram
 | `remarks` | `TEXT` | `DEFAULT ''` | 備考（C9） |
 | `[名寄せ 8 列]` | — | — | `cleaned_name`, `name_entity_key`, `cleaned_address`, `address_entity_key`, `postal_code`, `prefecture`, `cleaned_occupation`, `entity_id` |
 
-- **インデックス**: `idx_f07_file_kind` (`file_id, row_kind`)、`idx_f07_entity` (`entity_id`)、`idx_f07_donor_cat` (`donor_category, prefecture`)
+- **インデックス**: `idx_f07_report_kind` (`report_uid, row_kind`)、`idx_f07_entity` (`entity_id`)、`idx_f07_donor_cat` (`donor_category, prefecture`)
 
 ---
 
@@ -450,7 +507,7 @@ erDiagram
 
 | 列名 | データ型 | 制約 / デフォルト | Excel 原項目名 / 説明 |
 |:---|:---|:---|:---|
-| `[共通メタ 9 列]` | — | — | 共通トレーサビリティ列 |
+| `[共通メタ 10 列]` | — | — | 共通トレーサビリティ列 |
 | `row_kind` | `TEXT` | `NOT NULL DEFAULT 'detail' CHECK (row_kind IN ('detail', 'page_subtotal', 'other_aggregate', 'total'))` | 行種別（`other_aggregate` = `その他の寄附` R22） |
 | `mediator_category` | `TEXT` | `DEFAULT ''` | あっせん者の区分（R4 見出し：`1.個人` / `2.法人・その他の団体` / `3.政治団体`） |
 | `mediator_name_raw` | `TEXT` | `DEFAULT ''` | 寄附のあっせん者の氏名(又は名称)（C1 原票表記） |
@@ -463,7 +520,7 @@ erDiagram
 | `remarks` | `TEXT` | `DEFAULT ''` | 備考（C10） |
 | `[名寄せ 8 列]` | — | — | `cleaned_name`〜`entity_id` |
 
-- **インデックス**: `idx_f08_file_kind` (`file_id, row_kind`)、`idx_f08_entity` (`entity_id`)
+- **インデックス**: `idx_f08_report_kind` (`report_uid, row_kind`)、`idx_f08_entity` (`entity_id`)
 
 ---
 
@@ -471,7 +528,7 @@ erDiagram
 
 | 列名 | データ型 | 制約 / デフォルト | Excel 原項目名 / 説明 |
 |:---|:---|:---|:---|
-| `[共通メタ 9 列]` | — | — | 共通トレーサビリティ列 |
+| `[共通メタ 10 列]` | — | — | 共通トレーサビリティ列 |
 | `row_kind` | `TEXT` | `NOT NULL DEFAULT 'detail' CHECK (row_kind IN ('detail', 'page_subtotal', 'total'))` | 行種別 |
 | `location_raw` | `TEXT` | `DEFAULT ''` | 政党匿名寄附を受けた場所（C1 原票表記） |
 | `cleaned_address` | `TEXT` | `NOT NULL DEFAULT ''` | ABR 正規化後の開催・受領場所住所 |
@@ -481,7 +538,7 @@ erDiagram
 | `date_iso` | `TEXT` | `DEFAULT ''` | 西暦正規化日 |
 | `remarks` | `TEXT` | `DEFAULT ''` | 備考（C6） |
 
-- **インデックス**: `idx_f09_file_kind` (`file_id, row_kind`)
+- **インデックス**: `idx_f09_report_kind` (`report_uid, row_kind`)
 
 ---
 
@@ -489,7 +546,7 @@ erDiagram
 
 | 列名 | データ型 | 制約 / デフォルト | Excel 原項目名 / 説明 |
 |:---|:---|:---|:---|
-| `[共通メタ 9 列]` | — | — | 共通トレーサビリティ列 |
+| `[共通メタ 10 列]` | — | — | 共通トレーサビリティ列 |
 | `row_kind` | `TEXT` | `NOT NULL DEFAULT 'detail' CHECK (row_kind IN ('detail', 'page_subtotal', 'total'))` | 行種別 |
 | `party_name` | `TEXT` | `DEFAULT ''` | 特定パーティーの名称（C1） |
 | `amount` | `INTEGER` | `NULL` 許容 | 対価に係る収入の金額（C2） |
@@ -501,7 +558,7 @@ erDiagram
 | `prefecture` | `TEXT` | `NOT NULL DEFAULT '不明'` | 開催都道府県名 |
 | `remarks` | `TEXT` | `DEFAULT ''` | 備考（C8） |
 
-- **インデックス**: `idx_f10_file_kind` (`file_id, row_kind`)、`idx_f10_party` (`party_name`)
+- **インデックス**: `idx_f10_report_kind` (`report_uid, row_kind`)、`idx_f10_party` (`party_name`)
 
 ---
 
@@ -509,7 +566,7 @@ erDiagram
 
 | 列名 | データ型 | 制約 / デフォルト | Excel 原項目名 / 説明 |
 |:---|:---|:---|:---|
-| `[共通メタ 9 列]` | — | — | 共通トレーサビリティ列 |
+| `[共通メタ 10 列]` | — | — | 共通トレーサビリティ列 |
 | `row_kind` | `TEXT` | `NOT NULL DEFAULT 'detail' CHECK (row_kind IN ('detail', 'page_subtotal', 'total'))` | 行種別 |
 | `party_name` | `TEXT` | `DEFAULT ''` | 政治資金パーティーの名称（R4 見出し欄） |
 | `payer_category` | `TEXT` | `DEFAULT ''` | 対価の支払をした者の区分（R5 見出し：`1.個人` / `2.法人・その他の団体` / `3.政治団体`） |
@@ -522,7 +579,7 @@ erDiagram
 | `remarks` | `TEXT` | `DEFAULT ''` | 備考（C9） |
 | `[名寄せ 8 列]` | — | — | `cleaned_name`〜`entity_id` |
 
-- **インデックス**: `idx_f11_file_kind` (`file_id, row_kind`)、`idx_f11_entity` (`entity_id`)
+- **インデックス**: `idx_f11_report_kind` (`report_uid, row_kind`)、`idx_f11_entity` (`entity_id`)
 
 ---
 
@@ -530,7 +587,7 @@ erDiagram
 
 | 列名 | データ型 | 制約 / デフォルト | Excel 原項目名 / 説明 |
 |:---|:---|:---|:---|
-| `[共通メタ 9 列]` | — | — | 共通トレーサビリティ列 |
+| `[共通メタ 10 列]` | — | — | 共通トレーサビリティ列 |
 | `row_kind` | `TEXT` | `NOT NULL DEFAULT 'detail' CHECK (row_kind IN ('detail', 'page_subtotal', 'total'))` | 行種別 |
 | `party_name` | `TEXT` | `DEFAULT ''` | 政治資金パーティーの名称（R4 見出し欄） |
 | `mediator_category` | `TEXT` | `DEFAULT ''` | あっせん者の区分（R5 見出し：`1.個人` / `2.法人・その他の団体` / `3.政治団体`） |
@@ -544,17 +601,17 @@ erDiagram
 | `remarks` | `TEXT` | `DEFAULT ''` | 備考（C10） |
 | `[名寄せ 8 列]` | — | — | `cleaned_name`〜`entity_id` |
 
-- **インデックス**: `idx_f12_file_kind` (`file_id, row_kind`)、`idx_f12_entity` (`entity_id`)
+- **インデックス**: `idx_f12_report_kind` (`report_uid, row_kind`)、`idx_f12_entity` (`entity_id`)
 
 ---
 
 ### 4.13 様式 `13`：`form_13_expense_summary`（その13：支出の総括表［総務省専用］）
 
-総務省版 PDF の独立様式 `その13`（支出項目別金額の総括表）を 1 報告書 1 行で保持する。各費目の金額と備考欄（特に `その16` 該当時の支出項目別金額内訳注記を含む）をロスなく格納する。
+総務省版 PDF の独立様式 `その13`（支出項目別金額の総括表：分冊 PDF のいずれかのパートに存在）を 1 論理報告書 1 行で保持する。各費目の金額と備考欄（特に `その16` 該当時の支出項目別金額内訳注記を含む）をロスなく格納する。
 
 | 列名 | データ型 | 制約 / デフォルト | Excel 原項目名 / 説明 |
 |:---|:---|:---|:---|
-| `[共通メタ 9 列]` | — | `UNIQUE (file_id)` | 共通トレーサビリティ列 |
+| `[共通メタ 10 列]` | — | `UNIQUE (report_uid)` | 共通トレーサビリティ列（1 論理報告書につき 1 行） |
 | `ordinary_expense_total` | `INTEGER` | `NULL` 許容 | 1 経常経費 小計（R10） |
 | `exp_personnel` | `INTEGER` | `NULL` 許容 | 1(1) 人件費（R6） |
 | `exp_utility` | `INTEGER` | `NULL` 許容 | 1(2) 光熱水費（R7） |
@@ -574,7 +631,7 @@ erDiagram
 | `expense_grand_total` | `INTEGER` | `NULL` 許容 | 合計（1 経常経費 + 2 政治活動費、R23） |
 | `remarks_json` | `TEXT` | `NOT NULL DEFAULT '{}'` | 各費目行 C9 備考（`その16` 支出項目別内訳注記を含む費目キー別辞書 JSON） |
 
-- **インデックス**: `idx_f13_file` (`file_id`)
+- **インデックス**: `idx_f13_report` (`report_uid`)
 
 ---
 
@@ -582,7 +639,7 @@ erDiagram
 
 | 列名 | データ型 | 制約 / デフォルト | Excel 原項目名 / 説明 |
 |:---|:---|:---|:---|
-| `[共通メタ 9 列]` | — | — | 共通トレーサビリティ列 |
+| `[共通メタ 10 列]` | — | — | 共通トレーサビリティ列 |
 | `row_kind` | `TEXT` | `NOT NULL DEFAULT 'detail' CHECK (row_kind IN ('detail', 'page_subtotal', 'other_aggregate', 'total'))` | 行種別（`other_aggregate` = `その他の支出` R22） |
 | `item_category` | `TEXT` | `DEFAULT ''` | 項目別区分（R4 見出し：`1.光熱水費` / `2.備品・消耗品費` / `3.事務所費`） |
 | `purpose_raw` | `TEXT` | `DEFAULT ''` | 支出の目的（C1） |
@@ -594,7 +651,7 @@ erDiagram
 | `remarks` | `TEXT` | `DEFAULT ''` | 備考（C9） |
 | `[名寄せ 8 列]` | — | — | `cleaned_name`〜`entity_id`（`cleaned_occupation` は空文字） |
 
-- **インデックス**: `idx_f14_file_cat` (`file_id, item_category, row_kind`)、`idx_f14_entity` (`entity_id`)
+- **インデックス**: `idx_f14_report_cat` (`report_uid, item_category, row_kind`)、`idx_f14_entity` (`entity_id`)
 
 ---
 
@@ -602,7 +659,7 @@ erDiagram
 
 | 列名 | データ型 | 制約 / デフォルト | Excel 原項目名 / 説明 |
 |:---|:---|:---|:---|
-| `[共通メタ 9 列]` | — | — | 共通トレーサビリティ列 |
+| `[共通メタ 10 列]` | — | — | 共通トレーサビリティ列 |
 | `row_kind` | `TEXT` | `NOT NULL DEFAULT 'detail' CHECK (row_kind IN ('detail', 'page_subtotal', 'other_aggregate', 'total'))` | 行種別（`other_aggregate` = `その他の支出` R22） |
 | `item_category` | `TEXT` | `DEFAULT ''` | 項目別区分（R4 見出し：`組織活動費` / `選挙関係費` / `機関紙誌の発行事業費` / `宣伝事業費` / `政治資金パーティー開催事業費` / `その他の事業費` / `調査研究費` / `寄附・交付金` / `その他の経費`） |
 | `sub_category` | `TEXT` | `DEFAULT ''` | 補助細目区分（`その15` 括弧内または小費目注記） |
@@ -615,7 +672,7 @@ erDiagram
 | `remarks` | `TEXT` | `DEFAULT ''` | 備考（C10） |
 | `[名寄せ 8 列]` | — | — | `cleaned_name`〜`entity_id`（`cleaned_occupation` は空文字） |
 
-- **インデックス**: `idx_f15_file_cat` (`file_id, item_category, row_kind`)、`idx_f15_entity` (`entity_id`)
+- **インデックス**: `idx_f15_report_cat` (`report_uid, item_category, row_kind`)、`idx_f15_entity` (`entity_id`)
 
 ---
 
@@ -623,7 +680,7 @@ erDiagram
 
 | 列名 | データ型 | 制約 / デフォルト | Excel 原項目名 / 説明 |
 |:---|:---|:---|:---|
-| `[共通メタ 9 列]` | — | — | 共通トレーサビリティ列 |
+| `[共通メタ 10 列]` | — | — | 共通トレーサビリティ列 |
 | `row_kind` | `TEXT` | `NOT NULL DEFAULT 'detail' CHECK (row_kind IN ('detail', 'page_subtotal', 'total'))` | 行種別 |
 | `expense_item_raw` | `TEXT` | `DEFAULT ''` | 支出項目（C1：例 `組織活動費`、`寄附・交付金` 等） |
 | `amount` | `INTEGER` | `NULL` 許容 | 金額（C2） |
@@ -634,23 +691,23 @@ erDiagram
 | `remarks` | `TEXT` | `DEFAULT ''` | 備考（C9） |
 | `[名寄せ 8 列]` | — | — | `cleaned_name`〜`entity_id` |
 
-- **インデックス**: `idx_f16_file_kind` (`file_id, row_kind`)、`idx_f16_entity` (`entity_id`)
+- **インデックス**: `idx_f16_report_kind` (`report_uid, row_kind`)、`idx_f16_entity` (`entity_id`)
 
 ---
 
 ### 4.17 様式 `17`：`form_17_asset_summary`（その17：資産等の総括表）
 
-シート `その17` の 12 項目別区分（`ア` 土地 〜 `シ` 借入先ごとの残高が100万円を超える借入金）を 1 項目 1 行で保持する。
+シート `その17` の 12 項目別区分（`ア` 土地 〜 `シ` 借入先ごとの残高が100万円を超える借入金）を 1 論理報告書の 1 項目につき 1 行で保持する。
 
 | 列名 | データ型 | 制約 / デフォルト | Excel 原項目名 / 説明 |
 |:---|:---|:---|:---|
-| `[共通メタ 9 列]` | — | `UNIQUE (file_id, asset_code)` | 共通トレーサビリティ列 |
+| `[共通メタ 10 列]` | — | `UNIQUE (report_uid, asset_code)` | 共通トレーサビリティ列 |
 | `asset_code` | `TEXT` | `NOT NULL CHECK (asset_code IN ('ア','イ','ウ','エ','オ','カ','キ','ク','ケ','コ','サ','シ'))` | 記号区分（C1：`ア`〜`シ`） |
 | `asset_category_name` | `TEXT` | `NOT NULL DEFAULT ''` | 資産等の項目別区分（C2：`土地`, `建物`, `地上権・賃借権`, `100万円超動産`, `預貯金(普通除く)`, `金銭信託`, `有価証券`, `出資による権利`, `100万円超貸付金`, `100万円超敷金`, `100万円超施設利用権`, `100万円超借入金`） |
 | `has_asset` | `INTEGER` | `NULL` 許容 | 有無チェック結果（C4/C5：`1`=有, `0`=無, `NULL`=未判定） |
 | `remarks` | `TEXT` | `DEFAULT ''` | 備考（C6） |
 
-- **インデックス**: `idx_f17_file_code` (`file_id, asset_code`)
+- **インデックス**: `idx_f17_report_code` (`report_uid, asset_code`)
 
 ---
 
@@ -658,7 +715,7 @@ erDiagram
 
 | 列名 | データ型 | 制約 / デフォルト | Excel 原項目名 / 説明 |
 |:---|:---|:---|:---|
-| `[共通メタ 9 列]` | — | — | 共通トレーサビリティ列 |
+| `[共通メタ 10 列]` | — | — | 共通トレーサビリティ列 |
 | `row_kind` | `TEXT` | `NOT NULL DEFAULT 'detail' CHECK (row_kind IN ('detail', 'page_subtotal', 'total'))` | 行種別 |
 | `asset_category` | `TEXT` | `DEFAULT ''` | 項目別区分（R4 見出し：`ア 土地` 〜 `シ 借入金`） |
 | `summary_text` | `TEXT` | `DEFAULT ''` | 摘要（C1：所在・面積・構造・口座種別・証券銘柄・相手先等） |
@@ -667,7 +724,7 @@ erDiagram
 | `date_iso` | `TEXT` | `DEFAULT ''` | 西暦正規化日 |
 | `remarks` | `TEXT` | `DEFAULT ''` | 備考（C6） |
 
-- **インデックス**: `idx_f18_file_cat` (`file_id, asset_category`)
+- **インデックス**: `idx_f18_report_cat` (`report_uid, asset_category`)
 
 ---
 
@@ -677,7 +734,7 @@ erDiagram
 
 | 列名 | データ型 | 制約 / デフォルト | Excel 原項目名 / 説明 |
 |:---|:---|:---|:---|
-| `[共通メタ 9 列]` | — | — | 共通トレーサビリティ列 |
+| `[共通メタ 10 列]` | — | — | 共通トレーサビリティ列 |
 | `asset_category` | `TEXT` | `DEFAULT ''` | 項目別区分（R4 見出し：`ア 土地` / `イ 建物` / `ウ 地上権又は土地の賃借権`） |
 | `summary_text` | `TEXT` | `DEFAULT ''` | 摘要（C1） |
 | `usage_purpose` | `TEXT` | `DEFAULT ''` | 利用の現況：用途（C2） |
@@ -686,7 +743,7 @@ erDiagram
 | `user_area_text` | `TEXT` | `DEFAULT ''` | 事務所外用途：使用者ごとの使用面積（C5） |
 | `user_consideration_text` | `TEXT` | `DEFAULT ''` | 事務所外用途：使用者ごとの使用の対価の価格（C6） |
 
-- **インデックス**: `idx_f19_file_cat` (`file_id, asset_category`)
+- **インデックス**: `idx_f19_report_cat` (`report_uid, asset_category`)
 
 ---
 
@@ -694,7 +751,7 @@ erDiagram
 
 | 列名 | データ型 | 制約 / デフォルト | Excel 原項目名 / 説明 |
 |:---|:---|:---|:---|
-| `[共通メタ 9 列]` | — | `UNIQUE (file_id)` | 共通トレーサビリティ列 |
+| `[共通メタ 10 列]` | — | `UNIQUE (report_uid)` | 共通トレーサビリティ列（1 論理報告書につき 1 行） |
 | `attach_receipts` | `INTEGER` | `NULL` 許容 | 添付書類 1：領収書等の写し（`1`=チェック有, `0`=無） |
 | `attach_audit_opinion` | `INTEGER` | `NULL` 許容 | 添付書類 2：監査意見書（政党本部及び政治資金団体） |
 | `attach_political_audit_report` | `INTEGER` | `NULL` 許容 | 添付書類 3：政治資金監査報告書（国会議員関係政治団体） |
@@ -707,7 +764,7 @@ erDiagram
 | `representative_name_raw` | `TEXT` | `DEFAULT ''` | 代表者の氏名（R22：解散年のみ記載） |
 | `has_representative_seal` | `INTEGER` | `NULL` 許容 | 代表者 押印・署名有無（`1`/`0`） |
 
-- **インデックス**: `idx_f20_file` (`file_id`)
+- **インデックス**: `idx_f20_report` (`report_uid`)
 
 ---
 
@@ -715,7 +772,7 @@ erDiagram
 
 | 列名 | データ型 | 制約 / デフォルト | Excel 原項目名 / 説明 |
 |:---|:---|:---|:---|
-| `[共通メタ 9 列]` | — | — | 共通トレーサビリティ列 |
+| `[共通メタ 10 列]` | — | — | 共通トレーサビリティ列 |
 | `row_kind` | `TEXT` | `NOT NULL DEFAULT 'detail' CHECK (row_kind IN ('detail', 'page_subtotal', 'total'))` | 行種別 |
 | `item_category` | `TEXT` | `DEFAULT ''` | 支出の目的：項目（C1：例 `組織活動費`, `宣伝事業費`, `寄附・交付金`） |
 | `summary_text` | `TEXT` | `DEFAULT ''` | 支出の目的：摘要（C2：`その14`/`その15` の支出の目的） |
@@ -726,7 +783,7 @@ erDiagram
 | `org_name_raw` | `TEXT` | `DEFAULT ''` | 政治団体の名称（下部署名欄 R20） |
 | `treasurer_name_raw` | `TEXT` | `DEFAULT ''` | 会計責任者の氏名（下部署名欄 R21） |
 
-- **インデックス**: `idx_f1015_file_cat` (`file_id, item_category`)
+- **インデックス**: `idx_f1015_report_cat` (`report_uid, item_category`)
 
 ---
 
@@ -734,20 +791,22 @@ erDiagram
 
 | 列名 | データ型 | 制約 / デフォルト | Excel 原項目名 / 説明 |
 |:---|:---|:---|:---|
-| `[共通メタ 9 列]` | — | — | 共通トレーサビリティ列 |
+| `[共通メタ 10 列]` | — | — | 共通トレーサビリティ列 |
 | `expense_group` | `TEXT` | `DEFAULT ''` | 支出大区分（`経常経費` / `政治活動費`） |
 | `item_category` | `TEXT` | `DEFAULT ''` | 項目（C2：`1.光熱水費`〜`3.事務所費` / `1.組織活動費`〜`9.その他の経費` の該当番号・名称） |
 | `summary_text` | `TEXT` | `DEFAULT ''` | 摘要（C4：`その14`/`その15` の支出の目的） |
 | `org_name_raw` | `TEXT` | `DEFAULT ''` | 政治団体の名称（下部 R24） |
 | `remarks` | `TEXT` | `DEFAULT ''` | 備考（用紙下部記載事項・補記） |
 
-- **インデックス**: `idx_f1016_file_group` (`file_id, expense_group`)
+- **インデックス**: `idx_f1016_report_group` (`report_uid, expense_group`)
 
 ---
 
 ## 5. 総務省 vs 都道府県の様式差分吸収仕様 & 会計検算ルール
 
 ### 5.1 収支総括情報の格納場所の違いと統合ビュー `v_base_report_summary`
+
+分冊 PDF（例：パート 1 に `form_01`・`form_02`、パート 5 に `form_13` がある場合）であっても、全テーブルが論理親 `report_uid` を共有しているため、以下の統合ビュー `v_base_report_summary` により届出先・分冊数・複数年度を意識せず 1 論理報告書 1 行で総括値・完了状態を取得できる。
 
 | 情報区分 | 総務省版 PDF の格納元 | 都道府県版 PDF の格納元 |
 |:---|:---|:---|
@@ -756,20 +815,30 @@ erDiagram
 | 収入項目 `(3)`〜`(6)`（事業・借入・交付金・その他収入計） | 各様式テーブル `form_03`〜`form_06` の `row_kind='total'` 行 | `form_02_summary` 左側下段の合計列（および `form_03`〜`form_06`） |
 | 支出の総括表（経常経費4費目・政治活動費6費目＋事業費4内訳） | **`form_13_expense_summary`（独立シート `その13`）** | **`form_02_summary` 右側カラム（`その2都`）** |
 
-下流 ETL が届出先を意識せず単一クエリで総括値を取得できるよう、基本DB内に統合ビュー `v_base_report_summary` を定義する。
-
 ```sql
 CREATE VIEW IF NOT EXISTS v_base_report_summary AS
 SELECT
-    f.file_id,
-    f.jurisdiction_type,
-    f.pref_code,
-    f.fiscal_year,
+    r.report_uid,
+    r.jurisdiction_type,
+    r.pref_code,
+    r.fiscal_year,
+    r.filing_type,
+    r.revision_no,
+    r.is_active,
+    r.org_name_listed,
+    COALESCE(NULLIF(f1.org_entity_id, ''), r.org_entity_id) AS org_entity_id,
     f1.org_name_raw,
     f1.org_category_type,
-    f1.org_entity_id,
     f1.representative_name_raw,
     f1.treasurer_name_raw,
+    (SELECT COUNT(*) FROM pdf_files pf WHERE pf.report_uid = r.report_uid) AS part_count,
+    (SELECT COALESCE(MAX(pf.total_parts), 1) FROM pdf_files pf WHERE pf.report_uid = r.report_uid) AS expected_parts,
+    (
+        SELECT COUNT(*)
+        FROM page_jobs pj
+        JOIN pdf_files pf ON pf.file_id = pj.file_id
+        WHERE pf.report_uid = r.report_uid AND pj.status != 'done'
+    ) AS pending_page_count,
     COALESCE(f2.carry_over_prev, f1.carry_over_prev_cover, 0) AS carry_over_prev,
     f2.income_current_year,
     f2.total_income,
@@ -791,28 +860,32 @@ SELECT
     COALESCE(f13.exp_research, f2.exp_research) AS exp_research,
     COALESCE(f13.exp_grants, f2.exp_grants) AS exp_grants,
     COALESCE(f13.exp_other, f2.exp_other) AS exp_other
-FROM pdf_files f
-LEFT JOIN form_01_cover f1 ON f1.file_id = f.file_id
-LEFT JOIN form_02_summary f2 ON f2.file_id = f.file_id
-LEFT JOIN form_13_expense_summary f13 ON f13.file_id = f.file_id;
+FROM base_reports r
+LEFT JOIN form_01_cover f1 ON f1.report_uid = r.report_uid
+LEFT JOIN form_02_summary f2 ON f2.report_uid = r.report_uid
+LEFT JOIN form_13_expense_summary f13 ON f13.report_uid = r.report_uid;
 ```
 
-### 5.2 会計恒等式・明細突合検算＆未記載集約補完ルール
+### 5.2 分冊完遂チェック・会計恒等式・複数年度連続性検算
 
-1. **総括表の会計恒等式（`verified_status` 判定根拠）**:
+1. **分冊完遂ゲート（下流 ETL 昇格の前提条件）**:
+   - 分冊 PDF を含む報告書は、`part_count == expected_parts` かつ `pending_page_count == 0` となるまで不完全（部分抽出中）とみなし、確定検算および下流 `reports` への確定投入を保留する。
+2. **総括表の会計恒等式（`verified_status` 判定根拠）**:
    - `carry_over_prev + income_current_year == total_income`
    - `total_income - total_expense == carry_over_next`
    - `ordinary_expense_total == exp_personnel + exp_utility + exp_supplies + exp_office`
    - `political_expense_total == exp_org_activity + exp_election + exp_business_total + exp_research + exp_grants + exp_other`
-2. **明細合計との突合と `is_other_aggregate = 1` 補完（支出全費目対象）**:
-   - 経常経費（`form_14_ordinary_expenses`）・政治活動費（`form_15_political_expenses`）・交付金支出（`form_16_grant_expenses`）の `row_kind = 'detail'` 合計額を費目別に集計し、`v_base_report_summary` の対応費目総括額と比較する。
-   - 紙面上に `row_kind = 'other_aggregate'`（`その他の支出`）行が存在する場合はその金額を照合・採用し、総括額と個別明細計の差額（`summary_amount - itemized_sum`）が正で人件費・光熱水費・記載基準未満（5万円未満等）に相当する場合は、下流 `expense_details` 生成時に **`is_other_aggregate = 1`** レコードとして生成して総額と 100% 一致させる。
+3. **明細合計との突合と `is_other_aggregate = 1` 補完（全分冊横断 `report_uid` 集計）**:
+   - 経常経費（`form_14`）・政治活動費（`form_15`）・交付金支出（`form_16`）の `WHERE report_uid = ? AND row_kind = 'detail'` 合計額を全分冊 PDF を跨いで集計し、`v_base_report_summary` の対応費目総括額と比較する。
+   - 紙面上の `row_kind = 'other_aggregate'`（`その他の支出`）行を照合した上で、総括額と個別明細計の差額（`summary_amount - itemized_sum`）が正で人件費・光熱水費・記載基準未満（5万円未満等）に相当する場合は、下流 `expense_details` 生成時に **`is_other_aggregate = 1`** レコードとして生成して総額と 100% 一致させる。
+4. **複数年度連続性検算（`org_entity_id × fiscal_year`）**:
+   - 同一 `org_entity_id` の連続年度（例：`令和6年` → `令和7年`）について `prev.carry_over_next == curr.carry_over_prev` を横断チェックし、繰越不整合やOCR誤読を検出できる。
 
 ---
 
 ## 6. 基本DB → 統合マスターDB（非公開/公開二層）変換・抜粋・集計マッピング
 
-統合マスター DB（[`political_funds_db.py`](file:///d:/dev/Giin/political_funds_db.py) 全 11 テーブル）は、基本DBの各様式テーブルおよび外部マスタ（`data.js`、`source_urls` CSV、`party_colors.js`）から以下のルールで抜粋・集計・名寄せ生成される。
+統合マスター DB（[`political_funds_db.py`](file:///d:/dev/Giin/political_funds_db.py) 全 11 テーブル）は、基本DBの **`base_reports WHERE is_active = 1`** を起点に `report_uid` 単位で抜粋・集計・名寄せ生成される（複数年度が蓄積された場合は各年度がそのまま `reports.fiscal_year` に展開され、訂正版で `is_active = 0` にされた旧版は自動除外される）。
 
 ### 6.1 テーブル・カラム単位の対応マッピング
 
@@ -822,13 +895,13 @@ LEFT JOIN form_13_expense_summary f13 ON f13.file_id = f.file_id;
 | **`source_urls`** | 収集台帳 (`Reports/2025_download_list.csv` 等) ＋ `pdf_files.source_pdf_url` | 公表一覧 URL の台帳管理（`UNIQUE (pref_code, fiscal_year, target_url)`） |
 | **`parties`** | [`party_colors.js`](file:///d:/dev/Giin/party_colors.js) ＋ `political_funds_db.py` `PARTIES` | 政党略称・正式名・公式 HEX カラーを同期 |
 | **`politicians`** | `data.js`（国会議員マスタ）＋ 基本DB `entities` (`entity_type='politician'`) | `diet_member_id` で直結し、`entity_id` に `entities` の `M...` 13 桁 ID を付与 |
-| **`organizations`** | **基本DB `form_01_cover`** ＋ `pdf_files` (`pref_code`) | ・`org_name` ← `form_01_cover.org_name_raw`（ファイル名フォールバック含む）<br>・`org_category` ← `form_01_cover.org_category_type`（`資金管理団体` / `国会議員関係政治団体` 等優先判定）<br>・`law_clause` ← `form_01_cover.diet_related_clause`<br>・`representative_name` ← `form_01_cover.representative_name_raw`<br>・`treasurer_name` ← `form_01_cover.treasurer_name_raw`<br>・`entity_id` ← `resolve_entity_id(form_01_cover.org_entity_id)` 経由で推移解決後の最新 `D...` / 法人番号 |
-| **`organization_politician_links`** | **基本DB `form_01_cover`** ＋ `politicians` ＋ 既存 `member_name_db` / `seijishikin_member_map` | `form_01_cover.diet_candidate_name`・`fund_mgmt_notifier_name`・`representative_name_raw` を議員マスタ・別名辞書と照合し、年度別多対多リンクを生成（`UNIQUE (org_id, politician_id, fiscal_year)`） |
+| **`organizations`** | **基本DB `base_reports` (`is_active=1`)** ＋ **`form_01_cover`**（`report_uid` 結合） | ・`org_name` ← `COALESCE(NULLIF(form_01_cover.org_name_raw, ''), base_reports.org_name_listed)`<br>・`org_category` ← `form_01_cover.org_category_type`（`資金管理団体` / `国会議員関係政治団体` 等優先判定）<br>・`law_clause` ← `form_01_cover.diet_related_clause`<br>・`representative_name` / `treasurer_name` ← `form_01_cover`（同一団体が複数年度ある場合は最新年度採用）<br>・`entity_id` ← `resolve_entity_id(COALESCE(f1.org_entity_id, r.org_entity_id))` |
+| **`organization_politician_links`** | **基本DB `base_reports` (`is_active=1`)** ＋ **`form_01_cover`** ＋ `politicians` ＋ `member_name_db` | `form_01_cover.diet_candidate_name`・`fund_mgmt_notifier_name`・`representative_name_raw` を議員マスタ・別名辞書と照合し、`base_reports.fiscal_year` ごとに多対多リンクを生成（`UNIQUE (org_id, politician_id, fiscal_year)`） |
 | **`organization_party_links`** | `organizations` (`org_category`, `org_name`) ＋ `organization_politician_links` ＋ `parties` | 議員紐づけ経由・団体区分・団体名ルール（`PARTY_MATCH_RULES`）で `org_id × party_id` の重複なし紐づけを生成 |
-| **`reports`** | **基本DB `v_base_report_summary`**（`pdf_files` + `form_01_cover` + `form_02_summary` + `form_13_expense_summary`）＋ `page_jobs` | ・`carry_over_prev`, `income_current_year`, `total_income`, `total_expense`, `carry_over_next` ← `v_base_report_summary`（会計恒等式検証後）<br>・`grant_expense_total` ← `v_base_report_summary.exp_grants`<br>・`grant_expense_itemized_total` ← `SUM(form_15[item_category='寄附・交付金', row_kind='detail'].amount)` + `form_16[row_kind='detail']`<br>・`grant_expense_other_total` ← `form_15` の `other_aggregate` または差額補完値<br>・`verified_status` / `*_reconcile_status` ← §5.2 突合結果および `page_jobs.needs_review` 集約 |
-| **`donors`** | **基本DB `form_07_donations`** / **`form_05_grant_income`** / **`form_11_party_payments`**（`row_kind='detail'`）＋ `entities` | ・**13 桁統合 ID 優先集約**: `resolve_entity_id(row.entity_id)` で推移解決した最新 ID ごとに `entities.canonical_name`, `prefecture`, `occupation` と統合し、`donor_key` を一意生成<br>・`full_address`（非公開のみ）← `row.cleaned_address`<br>・`office_address` ← 法人・政治団体のみ `row.cleaned_address`、個人は `''`（空文字）<br>・`occupation_raw` / `occupation_category` ← `row.cleaned_occupation` および `normalize_occupation()` |
-| **`income_details`** | **基本DB `form_07_donations`**（主対象）、**`form_05_grant_income`**、**`form_11_party_payments`**（必要に応じ `form_08`）※ **`WHERE row_kind = 'detail'`** | ・`donor_type` ← `form_07.donor_category` / `form_11.payer_category`（`form_05` は `'政治団体'`）<br>・`category` ← 様式別区分（`個人からの寄附` / `法人・その他の団体からの寄附` / `政治団体からの寄附` / `本部・支部交付金収入` / `パーティー対価` 等）<br>・`payer_name` / `org_payer_name` ← `cleaned_name` / `*_name_raw`<br>・`payer_address`（非公開のみ）← `cleaned_address`（※公開 DB では列を物理除外）<br>・`payer_prefecture` ← `prefecture`<br>・`payer_occupation` / `occupation_category` ← `cleaned_occupation` / `normalize_occupation()`<br>・`amount` / `transaction_date` ← `amount` / `date_str`（or `date_iso`）<br>・`donor_entity_id` ← `resolve_entity_id(entity_id)` |
-| **`expense_details`** | **基本DB `form_14_ordinary_expenses`** (`'経常経費'`)、**`form_15_political_expenses`** (`'政治活動費'`)、**`form_16_grant_expenses`** (`'政治活動費'` 交付金)、＋ `v_base_report_summary` 差額補完 | ・個別行: `WHERE row_kind = 'detail'` のみ抜粋（`page_subtotal`/`total` 除外で二重計上防止）<br>・集約行: `row_kind = 'other_aggregate'`（`その他の支出`）および §5.2 差額補完（人件費・光熱水費・5万円未満等）を `is_other_aggregate = 1` として投入<br>・`expense_group` ← `form_14`=`'経常経費'` / `form_15`,`form_16`=`'政治活動費'`<br>・`category` / `sub_category` ← `item_category` / `sub_category`<br>・`purpose` ← `purpose_raw`（`form_16` は `expense_item_raw`）<br>・`payee_name` / `org_payee_name` ← `cleaned_name` / `payee_name_raw`（`recipient_name_raw`）<br>・`payee_address`（非公開のみ）← `cleaned_address`（※公開 DB では列を物理除外）<br>・`recipient_org_id` ← 支出先が `organizations` に一致する政治団体の場合に解決<br>・`payee_entity_id` ← `resolve_entity_id(entity_id)` |
+| **`reports`** | **基本DB `v_base_report_summary`** (`WHERE is_active = 1`・`report_uid` 単位) ＋ `pdf_files` (`part_no = 1` 代表) | ・`org_id, fiscal_year` ← `organizations` × `base_reports.fiscal_year`（複数年度・複数分冊を 1 報告書 1 行へ統合）<br>・`pdf_url` / `local_pdf_path` ← 同一 `report_uid` の代表分冊（`ORDER BY part_no ASC LIMIT 1`）<br>・`carry_over_prev`, `income_current_year`, `total_income`, `total_expense`, `carry_over_next` ← `v_base_report_summary`<br>・`grant_expense_total` ← `v_base_report_summary.exp_grants`<br>・`grant_expense_itemized_total` ← 同一 `report_uid` 配下全分冊の `form_15[item_category='寄附・交付金', row_kind='detail']` + `form_16[row_kind='detail']` 合計<br>・`verified_status` / `*_reconcile_status` ← §5.2 突合結果および分冊完遂状態 |
+| **`donors`** | **基本DB `form_07_donations`** / **`form_05_grant_income`** / **`form_11_party_payments`**（`is_active=1` の `report_uid`、`row_kind='detail'`）＋ `entities` | ・**複数年度・全分冊横断 13 桁 ID 集約**: `resolve_entity_id(row.entity_id)` で推移解決した最新 ID ごとに `entities.canonical_name`, `prefecture`, `occupation` と統合し、`donor_key` を一意生成<br>・`full_address`（非公開のみ）← `row.cleaned_address`<br>・`office_address` ← 法人・政治団体のみ `row.cleaned_address`、個人は `''`（空文字） |
+| **`income_details`** | **基本DB `form_07_donations`**（主対象）、**`form_05_grant_income`**、**`form_11_party_payments`**（必要に応じ `form_08`）※ `report_uid` 経由で `is_active=1` かつ **`row_kind = 'detail'`** | ・全分冊 PDF に散在する明細を `report_uid` で束ねて該当 `reports.report_id` へ投入<br>・`donor_type` / `category` / `payer_name` / `payer_address`（非公開のみ）/ `payer_prefecture` / `payer_occupation` / `occupation_category` / `amount` / `transaction_date`<br>・`donor_entity_id` ← `resolve_entity_id(entity_id)` |
+| **`expense_details`** | **基本DB `form_14_ordinary_expenses`** (`'経常経費'`)、**`form_15_political_expenses`** (`'政治活動費'`)、**`form_16_grant_expenses`** (`'政治活動費'` 交付金)、＋ `v_base_report_summary` 差額補完 | ・全分冊 PDF に散在する `report_uid` 配下の **`WHERE row_kind = 'detail'`** のみ抜粋（`page_subtotal`/`total` 除外で二重計上防止）<br>・集約行: `row_kind = 'other_aggregate'` および §5.2 差額補完を `is_other_aggregate = 1` として投入<br>・`expense_group` / `category` / `sub_category` / `purpose` / `payee_name` / `payee_address`（非公開のみ）/ `recipient_org_id` / `payee_entity_id` |
 
 ### 6.2 二層 DB 個人情報保護ルール & 基本DB限定保持項目
 
@@ -837,6 +910,7 @@ LEFT JOIN form_13_expense_summary f13 ON f13.file_id = f.file_id;
    - `donors.office_address`・`income_details.office_address`・`expense_details.office_address` は `donor_type = '個人'` / `recipient_type = '個人'` の場合 `''`（空文字）とし、法人・政治団体の事務所所在地のみ格納する。
 2. **基本DBにのみ保持し統合マスターDBへは抜粋しない項目**:
    - 表紙（`form_01_cover`）の `clerk_name_raw`（事務担当者氏名）、`phone_number_raw`（電話番号）、`admin_stamps_json`（選管受付スタンプ）、指定/特例適用期間詳細。
+   - 論理管理上の非採用版（`base_reports.is_active = 0` の訂正前旧版）および分冊別メタ（`pdf_files.part_no`, `part_label`）。
    - 明細テーブルの小計行（`row_kind = 'page_subtotal'`）・合計行（`row_kind = 'total'`）・行生テキスト（`raw_text`）・OCR 信頼度（`confidence`, `confidence_flags`）。
    - `form_04_loans`（借入金詳細）、`form_08_donation_mediation`（集めた期間等）、`form_12_party_mediation`、`form_17`〜`form_19`（資産・不動産利用詳細）、`form_20_oath`（押印有無・添付確認詳細）、`form_1015`（徴し難かった事情）、`form_1016`（振込明細目的書）。※これらは将来の分析機能拡張や証憑監査時に基本DBから直接参照・再集計する。
 
@@ -846,10 +920,10 @@ LEFT JOIN form_13_expense_summary f13 ON f13.file_id = f.file_id;
 
 | 公開 DB 分析ビュー | 参照元統合テーブル | 実質的な基本DB原票供給元 |
 |:---|:---|:---|
-| `v_politician_yearly_summary` | `politicians`, `organization_politician_links`, `organizations`, `reports`, `prefectures` | `form_01_cover` ＋ `v_base_report_summary`（`form_02_summary` / `form_13_expense_summary`） |
-| `v_organization_report_overview` | `organizations`, `prefectures`, `reports`, `organization_politician_links`, `politicians` | `form_01_cover` ＋ `v_base_report_summary` |
-| `v_donor_politician_totals` | `income_details`, `donors`, `reports`, `organizations`, `organization_politician_links`, `politicians` | `form_07_donations` / `form_05_grant_income` / `form_11_party_payments` ＋ `entities` |
-| `v_politician_donor_stats` | `v_donor_politician_totals` | 同上（ユニーク人数・総額・平均寄附額集計） |
+| `v_politician_yearly_summary` | `politicians`, `organization_politician_links`, `organizations`, `reports`, `prefectures` | `base_reports` ＋ `form_01_cover` ＋ `v_base_report_summary` |
+| `v_organization_report_overview` | `organizations`, `prefectures`, `reports`, `organization_politician_links`, `politicians` | `base_reports` ＋ `form_01_cover` ＋ `v_base_report_summary` |
+| `v_donor_politician_totals` | `income_details`, `donors`, `reports`, `organizations`, `organization_politician_links`, `politicians` | `base_reports` 配下の `form_07` / `form_05` / `form_11` ＋ `entities` |
+| `v_politician_donor_stats` | `v_donor_politician_totals` | 同上（年度別・ユニーク人数・総額・平均寄附額集計） |
 | `v_grant_reconciliation` | `reports`, `organizations`, `expense_details` | `v_base_report_summary.exp_grants` vs `form_15` / `form_16` 明細集計 |
 | `v_org_fund_flows` | `income_details`, `expense_details`, `reports`, `organizations` | 収入系（`form_05`/`07`/`11`）＋支出系（`form_14`/`15`/`16`）＋差額集約 |
 | `v_organization_party_politician_links` | `organizations`, `organization_party_links`, `parties`, `organization_politician_links`, `politicians` | `form_01_cover` ＋ 政党・議員紐づけルール |
