@@ -27,6 +27,8 @@ BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
+from download_seijishikin import normalize_pdf_filename, strip_pdf_noise
+
 DEFAULT_PUBLIC_DB_PATH = os.path.join(BASE_DIR, "data", "political_funds_public.db")
 DEFAULT_INDEX_META_PATH = os.path.join(BASE_DIR, "seijishikin_reports", "SS20261127", "index_meta.json")
 DEFAULT_NTA_INDEX_DB_PATH = os.path.join(BASE_DIR, "data", "private", "nta_corp", "nta_corp_index.db")
@@ -96,10 +98,11 @@ def atomic_write_text(path: str, content: str, retries: int = 8) -> str:
 
 
 def normalize_org_name(name: Optional[str]) -> str:
-    """Normalize political organization name for comparison across OCR/listed variants."""
+    """Normalize political organization name for comparison across OCR/listed/filename variants."""
     if not name:
         return ""
-    s = unicodedata.normalize("NFKC", str(name))
+    s = strip_pdf_noise(str(name))
+    s = unicodedata.normalize("NFKC", s)
     s = re.sub(r"[\s　「」『』()（）\[\]【】\"'`]+", "", s)
     return s.strip()
 
@@ -113,10 +116,10 @@ def normalize_person_name(name: Optional[str]) -> str:
 
 
 def _sanitize_staged_token(text: str) -> str:
-    cleaned = unicodedata.normalize("NFKC", text or "").strip()
-    cleaned = re.sub(r'[\\/:*?"<>|_]+', "-", cleaned)
+    cleaned = strip_pdf_noise(unicodedata.normalize("NFKC", text or "").strip())
+    cleaned = re.sub(r'[\\/:*?"<>|]+', "-", cleaned)
     cleaned = re.sub(r"[\s　]+", "", cleaned)
-    return cleaned[:48] or "org"
+    return cleaned[:110] or "org"
 
 
 def _default_page_counter(pdf_path: str) -> int:
@@ -177,6 +180,10 @@ def load_ground_truth_pool(
     for row in rows:
         raw_path = row["local_pdf_path"] or ""
         abs_pdf = raw_path if os.path.isabs(raw_path) else os.path.join(repo_root, raw_path)
+        if require_pdf_exists and raw_path and not os.path.exists(abs_pdf):
+            norm_abs = os.path.join(os.path.dirname(abs_pdf), normalize_pdf_filename(os.path.basename(abs_pdf)))
+            if os.path.exists(norm_abs):
+                abs_pdf = norm_abs
         if require_pdf_exists and (not raw_path or not os.path.exists(abs_pdf)):
             continue
 
@@ -192,9 +199,13 @@ def load_ground_truth_pool(
         else:
             stratum = "national_exact"
 
-        org_name = str(meta_entry.get("org_name") or row["org_name"] or "")
+        m_fn_org = re.match(r"^(?:\d{4}|令和\d+年)_[^_]+_(.+)\.pdf$", pdf_bn, re.IGNORECASE)
+        if m_fn_org:
+            org_name = strip_pdf_noise(m_fn_org.group(1)) or str(row["org_name"] or "")
+        else:
+            org_name = strip_pdf_noise(str(meta_entry.get("org_name") or row["org_name"] or "")) or str(row["org_name"] or "")
         safe_org = _sanitize_staged_token(org_name)
-        staged_filename = f"2025_{authority_name}_{safe_org}__{int(row['report_id'])}.pdf"
+        staged_filename = normalize_pdf_filename(f"2025_{authority_name}_{safe_org}__{int(row['report_id'])}.pdf")
 
         pool.append(
             {
@@ -470,6 +481,7 @@ def _compute_segment_metrics(records: Sequence[Dict[str, Any]]) -> Dict[str, Any
     f13_evals = [r for r in records if r["gt"].get("total_expense") is not None]
     f13_grand_exact = sum(1 for r in f13_evals if r["checks"]["form13_grand_total"])
     f13_sub_exact = sum(1 for r in f13_evals if r["checks"]["form13_subtotals_sum"])
+    vsum_exp_exact = sum(1 for r in f13_evals if r["checks"].get("v_summary_expense"))
 
     f17_rows = sum(r["structure"]["form17_total"] for r in records)
     f17_decided = sum(r["structure"]["form17_decided"] for r in records)
@@ -499,6 +511,8 @@ def _compute_segment_metrics(records: Sequence[Dict[str, Any]]) -> Dict[str, Any
         "form13_grand_total_rate": _rate(f13_grand_exact, len(f13_evals)),
         "form13_subtotals_sum_exact": f13_sub_exact,
         "form13_subtotals_sum_rate": _rate(f13_sub_exact, len(f13_evals)),
+        "v_summary_expense_exact": vsum_exp_exact,
+        "v_summary_expense_exact_rate": _rate(vsum_exp_exact, len(f13_evals)),
         "form17_decided": f17_decided,
         "form17_total": f17_rows,
         "form17_decided_rate": _rate(f17_decided, f17_rows),
@@ -547,6 +561,10 @@ def evaluate_base_db(
         f13_by_uid = {
             int(r["report_uid"]): dict(r)
             for r in conn.execute("SELECT * FROM form_13_expense_summary").fetchall()
+        }
+        vsum_exp_by_uid = {
+            int(r["report_uid"]): r["total_expense"]
+            for r in conn.execute("SELECT report_uid, total_expense FROM v_base_report_summary").fetchall()
         }
 
         f17_stats_by_uid: Dict[int, Tuple[int, int]] = {}
@@ -673,6 +691,8 @@ def evaluate_base_db(
             and (int(ord_tot or 0) + int(pol_tot or 0) == int(gt_exp))
         )
         checks["form13_subtotals_sum"] = f13_sub_ok
+        vsum_exp = vsum_exp_by_uid.get(uid) if uid is not None else None
+        checks["v_summary_expense"] = gt_exp is not None and vsum_exp is not None and int(vsum_exp) == int(gt_exp)
 
         # Structural Pareto triggers
         if f17_tot > 0 and f17_dec < f17_tot:
@@ -868,6 +888,9 @@ def render_markdown_report(result_data: Dict[str, Any], comparison: Optional[Dic
 
     lines.extend(
         [
+            "",
+            f"- **参考 (`v_base_report_summary` 統合支出総額一致率・`その2都`含む)**: "
+            f"**{_fmt_rate(ov.get('v_summary_expense_exact_rate'))}** ({ov.get('v_summary_expense_exact', 0)}/{ov.get('count', 0)})",
             "",
             "## 2. `form_02_summary` 主要5項目別 一致率（全体）",
             "",

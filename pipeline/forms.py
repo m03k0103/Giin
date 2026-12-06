@@ -118,9 +118,9 @@ def _match_form_by_title(text: str) -> Optional[int]:
     if any(ex in norm for ex in ("政治資金監査報告書", "政治資金監査意見書", "監査意見書", "(別紙)", "別紙1", "別紙2", "別紙3", "確認書")):
         if "別紙" in norm or "監査報告書" in norm or "監査意見書" in norm or ("確認書" in norm and "宣誓書" not in norm):
             return None
-    if "第16号様式" in norm or "16号様式" in norm or "振込明細書に係る支出目的書" in norm:
+    if re.search(r"第16号様式|16号様式|振込明細書に係る支出目的書", norm):
         return 1016
-    if "第15号様式" in norm or "15号様式" in norm or "領収書等を徴し難かった" in norm:
+    if re.search(r"第15号様式|15号様式|(?:領|潮|徴)収書等を.{0,6}(?:難|新)かった", norm):
         return 1015
     if "収支報告書" in norm and ("政治団体の区分" in norm or "政治団体の名称" in norm):
         return 1
@@ -144,7 +144,7 @@ def _match_form_by_title(text: str) -> Optional[int]:
         return 10
     if "政治資金パーティーの対価" in norm:
         return 12 if "あっせん" in norm else 11
-    if "支出項目別金額の内訳" in norm or "支出の総括表" in norm or ("経常経費" in norm and "政治活動費" in norm and "合計" in norm and "16号" not in norm):
+    if re.search(r"支出項目別金額の内訳|支.{0,2}の総括表", norm) or ("経常経費" in norm and "政治活動費" in norm and "合計" in norm and "16号" not in norm):
         return 13
     if "経常経費の内訳" in norm or ("経常経費" in norm and "内訳" in norm and "支出項目別" not in norm):
         return 14
@@ -559,6 +559,8 @@ def _extract_summary_half_row(
             if cands:
                 amt = cands[-1]
                 break
+        if amt is None and any(re.fullmatch(r"[\s゜°〇○]+", unicodedata.normalize("NFKC", t)) for t in texts[label_idx + 1 :]):
+            amt = 0
 
     compact_lbl = re.sub(r"\s+", "", unicodedata.normalize("NFKC", label))
     is_summary_key = any(kw in compact_lbl for kw in keywords)
@@ -649,10 +651,23 @@ def parse_son13_expense_summary(
     expense_total: Optional[int] = None
     keywords = _SON13_KEYWORDS + ("小計", "合計")
 
+    pending_prev_amount: Optional[int] = None
     for row in recognized_grid:
+        texts_only = [normalize_text(c[0]) or "" for c in row if normalize_text(c[0])]
+        joined_s = " ".join(texts_only)
+        if texts_only and not re.search(r"[\u3040-\u9fff]", joined_s):
+            cand_amt = join_split_amount_cells(texts_only, allow_zero=True)
+            if cand_amt is not None and not any(kw in joined_s for kw in keywords):
+                pending_prev_amount = cand_amt
+                continue
         rec = _extract_summary_half_row(row, section, keywords)
         if rec is None:
             continue
+        if not rec["amount_candidates"] and pending_prev_amount is not None:
+            rec["amount_candidates"] = [pending_prev_amount]
+            pending_prev_amount = None
+        else:
+            pending_prev_amount = None
         compact_lbl = re.sub(r"\s+", "", unicodedata.normalize("NFKC", rec["item_name"] or ""))
         if ("合計" in compact_lbl or "支出総額" in compact_lbl) and rec["amount_candidates"]:
             expense_total = rec["amount_candidates"][0]
@@ -1138,6 +1153,8 @@ def _clean_cover_value(raw: Optional[str]) -> Optional[str]:
     s = re.sub(r"[（(]\s*(?:姓|名|ふりがな|フリガナ)\s*[）)]", " ", s)
     s = re.sub(r"^(?:ふりがな|団体コード)\s*[:：]?\s*", "", s)
     s = re.sub(r"\s+", " ", s).strip(" 　:：|｜[]【】")
+    if re.fullmatch(r"[\(（\)）\]\[、。,.\-]+", s):
+        return None
     return s or None
 
 
@@ -1156,7 +1173,7 @@ def _extract_value_after_label(lines: List[str], label_patterns: Tuple[str, ...]
         # Try inline text after label (allow loose spaces inside label)
         inline = ""
         if not any(ch in matched_pat for ch in r".*+?[](){}|\^$"):
-            cand_inline = re.sub(r"^.*?" + r"\s*".join(list(matched_pat)), "", norm).strip(" 　:：")
+            cand_inline = re.sub(r"^.*?" + r"\s*".join(list(matched_pat)) + r"[\)）]*", "", norm).strip(" 　:：")
             if cand_inline != norm.strip(" 　:："):
                 inline = cand_inline
         # Inline fallback for OCR-garbled labels
@@ -1176,6 +1193,8 @@ def _extract_value_after_label(lines: List[str], label_patterns: Tuple[str, ...]
                         break
         if not inline:
             m_tail = re.search(matched_pat, norm)
+            if not m_tail and "氏名" in matched_pat:
+                m_tail = re.search(r"氏\s*名[\s\}\{]*", norm)
             if m_tail:
                 cand_in = norm[m_tail.end() :].strip(" 　:：")
                 if cand_in:
@@ -1307,9 +1326,9 @@ def parse_son1_cover_structured(
         org_name_raw = re.sub(r"^(?:1\s*)?政.{0,8}?(?:名\s*[称、,]?|主\s*称|科|種)\s*", "", org_name_raw).strip(" 　:：") or None
     org_name_kana = _extract_value_after_label(left_seq, ("ふりがな", "フリガナ"), ("政治団体の名称", r"政.{0,2}団体の名称", "主たる事務所", "たる事務所"))
     if not org_name_kana and left_seq:
-        for idx, ln in enumerate(left_seq[:-1]):
+        for ln in left_seq:
             c_ln = re.sub(r"[\s　]+", "", unicodedata.normalize("NFKC", ln))
-            if re.fullmatch(r"[ぁ-んー]{4,}", c_ln) and idx + 1 < len(left_seq):
+            if re.fullmatch(r"[ぁ-んー]{4,}", c_ln):
                 org_name_kana = _clean_cover_value(ln)
                 break
     # Positional anchor fallback right after ふりがな and before 主たる事務所
@@ -1330,6 +1349,18 @@ def parse_son1_cover_structured(
                 if cand_clean and len(cand_clean) >= 2 and cand_clean != org_name_kana:
                     org_name_raw = cand_clean
                     break
+    # Strip right-column checkbox fragments / trailing punctuation and fix kana-confirmed prefix omissions
+    if org_name_raw:
+        org_name_raw = re.split(r"\s+(?:[X□■☑☒口ロ](?:\s|$)|政\s*党\s*の\s*支\s*部)", org_name_raw)[0]
+        org_name_raw = re.sub(r"[,\.\-、。]+$", "", org_name_raw).strip() or None
+    if org_name_raw and org_name_kana:
+        kana_comp = re.sub(r"\s+", "", unicodedata.normalize("NFKC", org_name_kana))
+        if kana_comp.startswith(("ぜいりしによる", "いりしによる")):
+            org_name_raw = re.sub(
+                r"^(?:理士|理二|理土|胎理士|税理二|税理土)による",
+                "税理士による",
+                org_name_raw,
+            )
     # Remove any leaked kana prefix from org_name_raw if identical
     if org_name_raw and org_name_raw == org_name_kana:
         org_name_raw = None
@@ -1353,11 +1384,20 @@ def parse_son1_cover_structured(
         ("代表者の氏名", r"代表者.{0,2}の氏名", r"代.{0,2}表.{0,2}者.{0,2}の.{0,2}氏.{0,2}名"),
         ("会計責任者の氏名", r"会.?責任者の氏名", "事務担当者の氏名", "務担当者の氏名", "電話番号", "活動区域", "資金管理団体"),
     )
+    if representative_name_raw:
+        representative_name_raw = re.split(r"\s+(?:2以上の|入\s*2|資金管)", representative_name_raw)[0].strip(" 　{}") or None
     treasurer_name_raw = _extract_value_after_label(
         left_seq,
-        ("会計責任者の氏名", r"会.?責任者の氏名"),
+        (
+            "会計責任者の氏名",
+            r"会.{0,5}任.{0,5}の.{0,2}氏名",
+            r"4[^\d\n]{0,10}任.{0,5}の氏名",
+            r"4[^\n]{0,10}者の氏名",
+        ),
         ("事務担当者の氏名", r"事務担\s*当", "務担当者の氏名", "電話番号", "電話", "資金管理団体", "国会議員関係"),
     )
+    if treasurer_name_raw:
+        treasurer_name_raw = re.split(r"\s+(?:資金管|2以上の|有\s*$)", treasurer_name_raw)[0].strip(" 　{}") or None
 
     staff_name_raw = _extract_value_after_label(
         left_seq,
@@ -1921,7 +1961,22 @@ def reconcile_son2_with_identities(
                     return
                 cur_s = str(int(cur_v))
                 sol_s = str(int(solved_val))
-                suffix_match = 1 if (int(cur_v) > 0 and solved_val > 0 and (sol_s.endswith(cur_s) or cur_s.endswith(sol_s))) else 0
+                min_len = min(len(cur_s), len(sol_s))
+                suffix_match = (
+                    1
+                    if (
+                        int(cur_v) > 0
+                        and solved_val > 0
+                        and min_len >= 3
+                        and (
+                            sol_s.endswith(cur_s)
+                            or cur_s.endswith(sol_s)
+                            or sol_s.startswith(cur_s)
+                            or cur_s.startswith(sol_s)
+                        )
+                    )
+                    else 0
+                )
                 if not (ph >= 3 or (ph >= 2 and suffix_match == 1)):
                     return
             sc = (ph, suffix_match, -rank_sum)
@@ -2302,16 +2357,23 @@ _SON17_TEMPLATE_ITEMS: Tuple[Tuple[str, str, str], ...] = (
     ("ア", "土地", r"土地(?!の賃借権)"),
     ("イ", "建物", r"建物(?!の所有)"),
     ("ウ", "建物の所有を目的とする地上権又は土地の賃借権", r"地上権|賃借権"),
-    ("エ", "取得の価額が100万円を超える動産", r"動産"),
-    ("オ", "預金又は貯金", r"預金|貯金|普通預金|当金"),
-    ("カ", "金銭信託", r"金銭信託|金.*信託|力金"),
+    ("エ", "取得の価額が100万円を超える動産", r"動産|^[工エ]取"),
+    ("オ", "預金又は貯金", r"預金|貯金|普通預金|当金|^[オォす]損?預?金"),
+    ("カ", "金銭信託", r"金銭信託|金.*信託|[カ力]金"),
     ("キ", "証券会社等に預託している有価証券", r"有価証券|証\s*券|証\s*巻"),
     ("ク", "出資による権利", r"出資による権利|出.*権利"),
     ("ケ", "貸付先ごとの残高が100万円を超える貸付金", r"貸付金"),
     ("コ", "支払われた金額が100万円を超える敷金", r"敷金"),
-    ("サ", "取得の価額が100万円を超える施設の利用に関する権利", r"施設の利用|利用に関する権"),
+    ("サ", "取得の価額が100万円を超える施設の利用に関する権利", r"施設の利用|利用に関する[権程]|政科の価値"),
     ("シ", "借入先ごとの残高が100万円を超える借入金", r"借入金"),
 )
+
+_SON17_EMPTY_BOX_TOKENS = frozenset({"", "□", "☐", "ロ", "口", ".", "・", "-"})
+_SON17_MARKED_BOX_OCR_TOKENS = frozenset({
+    "■", "☑", "☒", "✓", "✔", "●", "◆", "レ",
+    "囚", "図", "回", "四", "同", "困", "固", "目",
+    "51", "15", "5", "IZ", "Z", "IV", "V",
+})
 
 
 def parse_son17_asset_summary(
@@ -2334,12 +2396,13 @@ def parse_son17_asset_summary(
             col_no = texts.index("無")
             break
     if col_yes is None:
+        box_tokens = _SON17_EMPTY_BOX_TOKENS | _SON17_MARKED_BOX_OCR_TOKENS
         for grid_row in recognized_grid or []:
             if len(grid_row) >= 3:
                 c0 = re.sub(r"\s+", "", unicodedata.normalize("NFKC", grid_row[0][0] or ""))
                 c1 = re.sub(r"\s+", "", unicodedata.normalize("NFKC", grid_row[1][0] or ""))
                 c2 = re.sub(r"\s+", "", unicodedata.normalize("NFKC", grid_row[2][0] or ""))
-                if (c0.startswith("ア") or "土地" in c0) and (c1 in ("□", "■", "☐", "ロ", "口") or c2 in ("■", "□", "51", "15", "同", "四")):
+                if (c0.startswith(("ア", "イ", "ウ")) or "土地" in c0) and (c1 in box_tokens and c2 in box_tokens) and (c1 != "" or c2 != ""):
                     col_yes, col_no = 1, 2
                     break
 
@@ -2362,10 +2425,9 @@ def parse_son17_asset_summary(
                         has_asset = 1
                     elif n_checked and not y_checked:
                         has_asset = 0
-                    elif y_tok in ("□", "☐", "ロ", "口") and n_tok in ("51", "15", "同", "四", "5", "レ"):
-                        # Checked '無' square rendered as 2-char OCR artifact while '有' stays empty square
+                    elif y_tok in _SON17_EMPTY_BOX_TOKENS and n_tok in _SON17_MARKED_BOX_OCR_TOKENS:
                         has_asset = 0
-                    elif n_tok in ("□", "☐", "ロ", "口") and y_tok in ("51", "15", "同", "四", "5", "レ"):
+                    elif n_tok in _SON17_EMPTY_BOX_TOKENS and y_tok in _SON17_MARKED_BOX_OCR_TOKENS:
                         has_asset = 1
                 else:
                     if re.search(r"[■☑✔✓●◆]\s*有", comp):

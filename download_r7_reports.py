@@ -40,6 +40,7 @@ from download_seijishikin import (
     RateLimitOrBlockedError,
     atomic_write_bytes,
     is_valid_existing_pdf,
+    normalize_pdf_filename,
     validate_delay,
 )
 
@@ -71,6 +72,27 @@ def _get_session() -> requests.Session:
     return _thread_local.session
 
 
+def normalize_download_dest_path(dst: str) -> str:
+    """保存先パスのファイル名末尾の (PDF 83.6KB)/(PDF形式) 等を除去して正規化パスを返す。"""
+    if not dst:
+        return ''
+    parent, base = os.path.split(dst)
+    if not base:
+        return dst
+    return os.path.join(parent, normalize_pdf_filename(base))
+
+
+def _reconcile_normalized_dest(raw_dst: str) -> str:
+    """保存先パスを正規化し、旧名称の有効 PDF が存在する場合は正規化パスへ移行する。"""
+    dst = normalize_download_dest_path(raw_dst)
+    if raw_dst and dst and raw_dst != dst and is_valid_existing_pdf(raw_dst) and not os.path.exists(dst):
+        try:
+            os.replace(raw_dst, dst)
+        except OSError:
+            pass
+    return dst
+
+
 def build_round_robin_queue(
     rows: List[Dict[str, str]],
     skip_existing: bool = True,
@@ -85,7 +107,12 @@ def build_round_robin_queue(
         src = (r.get('データソース') or '不明').strip()
         if source_filter and src != source_filter:
             continue
-        dst = r.get('保存先パス') or ''
+        raw_dst = r.get('保存先パス') or ''
+        dst = _reconcile_normalized_dest(raw_dst)
+        if dst and dst != raw_dst:
+            r['保存先パス'] = dst
+            if '保存ファイル名' in r:
+                r['保存ファイル名'] = os.path.basename(dst)
         if skip_existing:
             if r.get('ダウンロード済みフラグ') == '既ダウンロード' and dst and is_valid_existing_pdf(dst):
                 continue
@@ -111,7 +138,8 @@ def _download_one(
     timeout: int = 60,
 ) -> Dict[str, str]:
     url = item['ダウンロードURL']
-    dst = item['保存先パス']
+    raw_dst = item['保存先パス']
+    dst = _reconcile_normalized_dest(raw_dst)
     src = item.get('データソース', '')
 
     if dst and is_valid_existing_pdf(dst):
@@ -152,7 +180,16 @@ def sync_csv_download_flags(list_csv: str):
 
     updated = 0
     for r in rows:
-        dst = r.get('保存先パス') or ''
+        raw_dst = r.get('保存先パス') or ''
+        dst = _reconcile_normalized_dest(raw_dst)
+        if dst != raw_dst:
+            r['保存先パス'] = dst
+            updated += 1
+        if '保存ファイル名' in r and dst:
+            norm_fn = os.path.basename(dst)
+            if r.get('保存ファイル名') != norm_fn:
+                r['保存ファイル名'] = norm_fn
+                updated += 1
         flag = '既ダウンロード' if (dst and is_valid_existing_pdf(dst)) else '未ダウンロード'
         if r.get('ダウンロード済みフラグ') != flag:
             r['ダウンロード済みフラグ'] = flag

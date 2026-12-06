@@ -18,6 +18,7 @@ from bs4 import BeautifulSoup
 import audit_existing_reports as aud
 import build_r7_download_list as bld
 import download_r7_reports as dlr
+import download_seijishikin as dls
 
 
 class TestBuildR7DownloadList(unittest.TestCase):
@@ -41,11 +42,20 @@ class TestBuildR7DownloadList(unittest.TestCase):
 
     def test_strip_pdf_noise_and_sanitize(self):
         self.assertEqual(bld.strip_pdf_noise('公明党小樽総支部 (PDF 399KB)'), '公明党小樽総支部')
+        self.assertEqual(bld.strip_pdf_noise('かじや後援会 (PDF 83.6KB)'), 'かじや後援会')
         self.assertEqual(bld.strip_pdf_noise('ゆりの会（PDF：1,253KB）'), 'ゆりの会')
         self.assertEqual(bld.strip_pdf_noise('かみかべ充後援会 [PDFファイル／253KB]'), 'かみかべ充後援会')
         self.assertEqual(bld.strip_pdf_noise('おがわのりよ後援会 [2385KB]'), 'おがわのりよ後援会')
         self.assertEqual(bld.strip_pdf_noise('自由民主党東京都第五支部（PDF形式：657KB）'), '自由民主党東京都第五支部')
+        self.assertEqual(bld.strip_pdf_noise('日本共産党千葉県中部地区委員会(PDF形式)'), '日本共産党千葉県中部地区委員会')
+        self.assertEqual(bld.strip_pdf_noise('いずみ清久後援会（ＰＤＦ形式 197キロバイト）'), 'いずみ清久後援会')
+        self.assertEqual(bld.strip_pdf_noise('提出文書（ＰＤＦファイル）'), '提出文書')
         self.assertEqual(bld.strip_pdf_noise('公明党（１／４）〔表紙、収支の総括表〕'), '公明党（１／４）〔表紙、収支の総括表〕')
+        self.assertEqual(bld.strip_pdf_noise('税理士による末松信介後援会(010735)'), '税理士による末松信介後援会(010735)')
+        self.assertEqual(
+            dls.normalize_pdf_filename('2025_北海道_1022_自由民主党美唄支部(R080416訂正).pdf (PDF 1.47MB).pdf'),
+            '2025_北海道_1022_自由民主党美唄支部(R080416訂正).pdf',
+        )
 
     def test_extract_present_orgs_and_hop1_sections(self):
         html = """
@@ -152,6 +162,41 @@ class TestRoundRobinDownloader(unittest.TestCase):
             resp_retry = limiter.fetch(session, 'https://example.com/b', retries=3, retry_on_404=True)
             self.assertIs(resp_retry, r200)
             session.cookies.clear.assert_called_once()
+
+    def test_download_normalizes_pdf_suffix_in_dest_and_sync(self):
+        with tempfile.TemporaryDirectory() as tmpd:
+            raw_dst = os.path.join(tmpd, '2025_北海道_かじや後援会 (PDF 83.6KB).pdf')
+            expected_dst = os.path.join(tmpd, '2025_北海道_かじや後援会.pdf')
+            limiter = bld.HostRateLimiter(delay=0.35)
+            r200 = MagicMock(status_code=200, content=b'%PDF-1.4\n' + b'0' * 150)
+            session = MagicMock()
+            session.get.return_value = r200
+
+            with patch('download_r7_reports._get_session', return_value=session), patch('build_r7_download_list.time.sleep'):
+                res = dlr._download_one(
+                    {
+                        'データソース': '北海道',
+                        'ダウンロードURL': 'https://example.com/kajiya.pdf',
+                        '保存先パス': raw_dst,
+                    },
+                    limiter,
+                )
+            self.assertEqual(res['status'], 'downloaded')
+            self.assertEqual(res['dst'], expected_dst)
+            self.assertTrue(os.path.exists(expected_dst))
+            self.assertFalse(os.path.exists(raw_dst))
+
+            csv_path = os.path.join(tmpd, 'list.csv')
+            with open(csv_path, 'w', encoding='utf-8-sig', newline='') as f:
+                f.write('データソース,区分,政治団体名/リンク名,ダウンロードURL,保存ファイル名,保存先パス,ダウンロード済みフラグ\n')
+                f.write(f'北海道,その他,かじや後援会 (PDF 83.6KB),https://example.com/kajiya.pdf,2025_北海道_かじや後援会 (PDF 83.6KB).pdf,{raw_dst},未ダウンロード\n')
+            upd, total = dlr.sync_csv_download_flags(csv_path)
+            self.assertEqual(total, 1)
+            self.assertGreaterEqual(upd, 2)
+            with open(csv_path, 'r', encoding='utf-8-sig') as f:
+                content = f.read()
+            self.assertIn('2025_北海道_かじや後援会.pdf', content)
+            self.assertIn('既ダウンロード', content)
 
 
 if __name__ == '__main__':

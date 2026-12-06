@@ -12,6 +12,7 @@ import time
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 import unicodedata
 
+from download_seijishikin import strip_pdf_noise
 from .entity_id.registry import init_entity_schema
 from .extractor import OcrEngineProtocol, _is_non_form_attachment, extract_structured_form_page
 from .forms import _match_form_by_title, detect_form_number
@@ -821,8 +822,8 @@ def _strip_pdf_part_annotations(org_part: str) -> str:
     s = unicodedata.normalize("NFKC", org_part or "").strip()
     s = re.sub(r"__\d+$", "", s).strip()
     s = re.sub(r"〔.*?〕", "", s).strip()
-    s = re.sub(r"[（(]\s*(?:PDF|pdf)[^）)]*[）)]", "", s).strip()
     s = re.sub(r"【[^】]*訂正[^】]*】", "", s).strip()
+    s = strip_pdf_noise(s)
     return s
 
 
@@ -831,74 +832,82 @@ def _parse_pdf_metadata(
     sibling_stems: Optional[Sequence[str]] = None,
 ) -> Dict[str, Any]:
     """Infer fiscal_year, jurisdiction_type, pref_code, org_name_listed, part_no/total_parts."""
-    stem = re.sub(r"__\d+$", "", Path(file_name).stem)
-    norm = unicodedata.normalize("NFKC", stem)
+    raw_stem = re.sub(r"__\d+$", "", Path(file_name).stem)
+    norm = unicodedata.normalize("NFKC", raw_stem)
     fiscal_year = "令和7年"
     jurisdiction_type = "national"
     pref_code = "00"
-    org_part = norm
+    org_part = raw_stem
+    has_org_in_filename = False
 
-    m_name = re.match(r"^(\d{4}|令和\d+年)_([^_]+)_(.+)$", norm)
+    m_name = re.match(r"^(\d{4}|令和\d+年)_([^_]+)_(.+)$", raw_stem)
     if m_name:
+        has_org_in_filename = True
         yr_tok, authority_tok, org_part = m_name.group(1), m_name.group(2), m_name.group(3)
-        if yr_tok.isdigit():
-            yr_num = int(yr_tok)
+        yr_norm = unicodedata.normalize("NFKC", yr_tok)
+        auth_norm = unicodedata.normalize("NFKC", authority_tok)
+        if yr_norm.isdigit():
+            yr_num = int(yr_norm)
             if yr_num >= 2019:
                 fiscal_year = f"令和{yr_num - 2018}年"
         else:
-            fiscal_year = yr_tok
-        if authority_tok in PREF_NAME_TO_CODE:
-            pref_code = PREF_NAME_TO_CODE[authority_tok]
+            fiscal_year = yr_norm
+        if auth_norm in PREF_NAME_TO_CODE:
+            pref_code = PREF_NAME_TO_CODE[auth_norm]
             jurisdiction_type = "national" if pref_code == "00" else "prefecture"
         else:
             for pname, pcode in PREF_NAME_TO_CODE.items():
-                if pname in authority_tok:
+                if pname in auth_norm:
                     pref_code = pcode
                     jurisdiction_type = "national" if pcode == "00" else "prefecture"
                     break
 
-    org_part = _strip_pdf_part_annotations(org_part)
+    # Clean part annotations & PDF size suffixes while preserving original non-ASCII variants where present
+    org_part_clean = strip_pdf_noise(re.sub(r"【[^】]*訂正[^】]*】", "", re.sub(r"〔.*?〕", "", org_part)).strip())
     part_no = 1
     total_parts = 1
     part_label: Optional[str] = None
 
-    m_slash = re.search(r"[（(]\s*(\d{1,2})\s*[/／]\s*(\d{1,2})\s*[）)]", org_part)
-    m_sono_part = re.search(r"[（(]\s*(?:その|分冊|分割|第)\s*(\d{1,2})\s*(?:分冊)?\s*[）)]", org_part)
+    m_slash = re.search(r"[（(]\s*([0-9０-９]{1,2})\s*[/／]\s*([0-9０-９]{1,2})\s*[）)]", org_part_clean)
+    m_sono_part = re.search(r"[（(]\s*(?:その|分冊|分割|第)\s*([0-9０-９]{1,2})\s*(?:分冊)?\s*[）)]", org_part_clean)
     if m_slash:
-        part_no = int(m_slash.group(1))
-        total_parts = int(m_slash.group(2))
+        part_no = int(unicodedata.normalize("NFKC", m_slash.group(1)))
+        total_parts = int(unicodedata.normalize("NFKC", m_slash.group(2)))
         part_label = f"{part_no}/{total_parts}"
-        org_part = (org_part[: m_slash.start()] + org_part[m_slash.end() :]).strip()
+        org_part_clean = (org_part_clean[: m_slash.start()] + org_part_clean[m_slash.end() :]).strip()
     elif m_sono_part:
-        part_no = int(m_sono_part.group(1))
+        part_no = int(unicodedata.normalize("NFKC", m_sono_part.group(1)))
         part_label = f"part{part_no}"
-        org_part = (org_part[: m_sono_part.start()] + org_part[m_sono_part.end() :]).strip()
+        org_part_clean = (org_part_clean[: m_sono_part.start()] + org_part_clean[m_sono_part.end() :]).strip()
     elif sibling_stems:
-        m_tail = re.match(r"^(.+?)[_\-](\d{1,2})$", org_part)
+        m_tail = re.match(r"^(.+?)[_\-]([0-9０-９]{1,2})$", org_part_clean)
         if m_tail:
-            cand_prefix, cand_num = m_tail.group(1), int(m_tail.group(2))
+            cand_prefix = m_tail.group(1)
+            cand_num = int(unicodedata.normalize("NFKC", m_tail.group(2)))
             if 1 <= cand_num <= 20:
                 norm_siblings = set()
                 for sib in sibling_stems:
                     s_clean = _strip_pdf_part_annotations(re.sub(r"^(?:\d{4}|令和\d+年)_[^_]+_", "", unicodedata.normalize("NFKC", sib)))
                     m_sib = re.match(r"^(.+?)[_\-](\d{1,2})$", s_clean)
-                    if m_sib and m_sib.group(1) == cand_prefix and int(m_sib.group(2)) != cand_num:
+                    if m_sib and unicodedata.normalize("NFKC", m_sib.group(1)) == unicodedata.normalize("NFKC", cand_prefix) and int(m_sib.group(2)) != cand_num:
                         norm_siblings.add(int(m_sib.group(2)))
                 if norm_siblings:
                     part_no = cand_num
                     total_parts = max(norm_siblings | {cand_num})
                     part_label = f"{part_no}/{total_parts}"
-                    org_part = cand_prefix.strip()
+                    org_part_clean = cand_prefix.strip()
 
-    org_clean = re.sub(r"[（(](?:その\d+|PDF[:：].*?)[）)]", "", org_part).strip()
+    org_clean = strip_pdf_noise(org_part_clean)
+    org_clean = re.sub(r"[（(]\s*(?:その[0-9０-９]+|PDF[:：].*?)\s*[）)]", "", org_clean).strip()
     org_clean = re.sub(r"[\s　]+", " ", org_clean).strip()
-    org_key = re.sub(r"[\s　]+", "", org_clean)
+    org_key = re.sub(r"[\s　]+", "", unicodedata.normalize("NFKC", org_clean))
     group_key = f"{fiscal_year}|{pref_code}|{org_key}|regular|0"
     return {
         "fiscal_year": fiscal_year,
         "pref_code": pref_code,
         "jurisdiction_type": jurisdiction_type,
-        "org_name_listed": org_clean or stem,
+        "org_name_listed": org_clean or raw_stem,
+        "has_org_in_filename": has_org_in_filename,
         "report_group_key": group_key,
         "part_no": part_no,
         "total_parts": total_parts,
@@ -962,13 +971,20 @@ def resolve_report_page_forms(pages_info: Sequence[Dict[str, Any]]) -> List[Opti
         if is_first_cover:
             resolved[i] = 1
             continue
-        if is_attach_list[i]:
-            resolved[i] = 0
-            continue
 
         det_fn = p.get("detected_form_no")
         row_fn = p.get("row_form_no")
         hint = raw_hints[i]
+        if is_attach_list[i]:
+            if (
+                det_fn in (20, 1015, 1016)
+                or row_fn in (20, 1015, 1016)
+                or any(k in hint for k in ("宣誓書", "真実に相違ありません", "政治資金規正法に従", "領収書等を徴し", "潮収書等を", "支出の目的書"))
+            ):
+                is_attach_list[i] = False
+            else:
+                resolved[i] = 0
+                continue
 
         # Reject erroneous その1 detections on subsequent pages / subsequent parts
         if part_no >= 2 and page_no == 1 and "収支報告書" in hint and "政治団体の区分" in hint:
@@ -986,9 +1002,11 @@ def resolve_report_page_forms(pages_info: Sequence[Dict[str, Any]]) -> List[Opti
         if ord_val == 1:
             ord_val = None
         if ord_val is not None:
+            if ord_val == 20 and ("宣誓書" in hint or det_fn == 20):
+                weight += 1
             candidates[i] = (ord_val, weight)
 
-    # Digit recovery: after >=10, single-digit misread d (e.g. 7 for 17) is promoted to 10+d when monotonic
+    # Digit recovery: after >=10, single-digit misread d (e.g. 7 for 17) is promoted to 10+d ONLY if monotonic (>= last_ord)
     last_ord = 1
     for i in range(n):
         if resolved[i] is not None:
@@ -999,7 +1017,7 @@ def resolve_report_page_forms(pages_info: Sequence[Dict[str, Any]]) -> List[Opti
         if cand is None:
             continue
         ord_val, wt = cand
-        if last_ord >= 10 and 2 <= ord_val <= 9 and ord_val < last_ord and (10 + ord_val) <= 20:
+        if last_ord >= 10 and 2 <= ord_val <= 9 and ord_val < last_ord and last_ord <= (10 + ord_val) <= 20:
             promoted = 10 + ord_val
             candidates[i] = (promoted, wt)
             ord_val = promoted
@@ -1064,6 +1082,17 @@ def resolve_report_page_forms(pages_info: Sequence[Dict[str, Any]]) -> List[Opti
             resolved[i] = prev_ord
         elif has_rows_list[i] and prev_ord in repeatable_detail and prev_ord <= nxt:
             resolved[i] = prev_ord
+
+    # Classify trailing blank/note/attachment sheets after その17 / その20 as 0 (non-form) rather than NULL
+    cur_ord_tail = 1
+    for i in range(1, n):
+        rv = resolved[i]
+        if rv is not None:
+            if rv >= 1:
+                cur_ord_tail = rv
+            continue
+        if (not has_rows_list[i]) or cur_ord_tail >= 17:
+            resolved[i] = 0
 
     return [_ordinal_to_form(v) for v in resolved]
 
@@ -1768,6 +1797,8 @@ def sync_batch_db_to_base_db(
                                 cover_data["treasurer_name_raw"] = pr.get("payer_or_payee")
                             elif it == "事務担当者の氏名":
                                 cover_data["clerk_name_raw"] = pr.get("payer_or_payee")
+                    if meta.get("has_org_in_filename") and meta.get("org_name_listed"):
+                        cover_data["org_name_raw"] = meta["org_name_listed"]
                     if not cover_data.get("fiscal_year"):
                         cover_data["fiscal_year"] = meta["fiscal_year"]
                     _insert_cover_row(t_conn, report_uid, base_file_id, base_job_id, pno, cover_data, now)

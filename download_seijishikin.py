@@ -13,6 +13,7 @@ import os
 import re
 import sys
 import time
+import unicodedata
 from datetime import datetime, timezone, timedelta
 from urllib.parse import urljoin, urlparse
 
@@ -38,6 +39,46 @@ DEFAULT_OUT_DIR = os.path.join(BASE_DIR, 'seijishikin_reports', 'SS20251128')
 
 MIN_DELAY = 0.35
 DEFAULT_DELAY = 0.7
+
+# ファイル名・団体名末尾の PDF 容量表記・形式注記・別窓表記を除去する正規表現（半角・全角両対応）
+_PDF_SIZE_SUFFIX_RE = re.compile(
+    r'(?:'
+    r'[\s　]*[\(（\[［]\s*(?:PDF|ＰＤＦ)(?:ファイル|形式)?(?:[\s　:：／/,\-－ー]*[\d０-９,，]+(?:[\.．][\d０-９]+)?\s*(?:[KMGkmgＫＭＧｋｍｇ]?[BｂＢ]|キロバイト|メガバイト|ギガバイト|バイト))?\s*[\)）\]］]'
+    r'|[\s　]*[\(（\[［]\s*[\d０-９,，]+(?:[\.．][\d０-９]+)?\s*(?:[KMGkmgＫＭＧｋｍｇ][BｂＢ]|キロバイト|メガバイト|ギガバイト|バイト)\s*[\)）\]］]'
+    r'|[\s　]*[\(（\[［]\s*(?:別ウィンドウ|新しいウィンドウ|別窓|外部リンク)[^\)）\]］]*[\)）\]］]'
+    r')+\s*$',
+    re.IGNORECASE,
+)
+
+
+def strip_pdf_noise(title: str) -> str:
+    """リンク名・団体名末尾の PDF 形式/容量表記・別窓表記・重複 .pdf を繰り返し除去する。"""
+    s = ' '.join((title or '').split())
+    while True:
+        cleaned = _PDF_SIZE_SUFFIX_RE.sub('', s).strip()
+        cleaned = re.sub(
+            r'[\s　]*[\(（\[［]\s*(?:PDF|ＰＤＦ)[^\)）\]］]*[\)）\]］]\s*$',
+            '',
+            cleaned,
+            flags=re.IGNORECASE,
+        ).strip()
+        cleaned = re.sub(r'(?:\.pdf|\.ＰＤＦ)\s*$', '', cleaned, flags=re.IGNORECASE).strip()
+        if cleaned == s:
+            break
+        s = cleaned
+    return s
+
+
+def normalize_pdf_filename(filename: str) -> str:
+    """保存用 PDF ファイル名から末尾の (PDF 83.6KB)/(PDF形式) 等を除去して正規化する。"""
+    raw = (filename or '').strip()
+    if raw.lower().endswith('.pdf'):
+        raw = raw[:-4]
+    cleaned = strip_pdf_noise(raw)
+    cleaned = re.sub(r'[\\/:*?"<>|\r\n\t]+', '_', cleaned).strip(' ._')
+    if not cleaned:
+        cleaned = 'unnamed'
+    return f"{cleaned}.pdf"
 
 # GLOBAL_RULES.md §4-3 に準拠した標準ブラウザヘッダー（User-Agent と Sec-Ch-Ua のバージョン一致）
 DEFAULT_HEADERS = {
@@ -154,8 +195,10 @@ def parse_sg_index_html(html_text, base_url=SG_INDEX_URL):
         else:
             continue
 
+        org_name = strip_pdf_noise(org_name) or org_name
         pdf_url = urljoin(base_url, href)
-        pdf_filename = os.path.basename(urlparse(pdf_url).path)
+        raw_pdf_fn = os.path.basename(urlparse(pdf_url).path)
+        pdf_filename = normalize_pdf_filename(raw_pdf_fn) if raw_pdf_fn else raw_pdf_fn
         entries.append({
             'row_index': len(entries) + 1,
             'index_candidate_name': cur_name,
@@ -232,6 +275,7 @@ def run_crawler(out_dir=None, index_url=SG_INDEX_URL, delay=DEFAULT_DELAY, limit
     unique_urls = []
     seen_urls = set()
     for e in entries:
+        e['pdf_filename'] = normalize_pdf_filename(e['pdf_filename'])
         e['local_rel_path'] = os.path.join('seijishikin_reports', release_id, 'pdfs', e['pdf_filename']).replace('\\', '/')
         if e['source_url'] not in seen_urls:
             seen_urls.add(e['source_url'])
@@ -263,6 +307,7 @@ def run_crawler(out_dir=None, index_url=SG_INDEX_URL, delay=DEFAULT_DELAY, limit
     last_request_ts = time.monotonic()  # 一覧ページ取得直後のタイミングを起点とする
 
     for idx, (pdf_url, filename) in enumerate(targets, start=1):
+        filename = normalize_pdf_filename(filename)
         dest_path = os.path.join(pdfs_dir, filename)
         if is_valid_existing_pdf(dest_path):
             skipped += 1

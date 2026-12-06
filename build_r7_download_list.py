@@ -30,7 +30,15 @@ from typing import Dict, List, Optional, Set, Tuple
 import requests
 from bs4 import BeautifulSoup
 
-from download_seijishikin import DEFAULT_HEADERS, MIN_DELAY, RateLimitOrBlockedError, is_valid_existing_pdf, validate_delay
+from download_seijishikin import (
+    DEFAULT_HEADERS,
+    MIN_DELAY,
+    RateLimitOrBlockedError,
+    is_valid_existing_pdf,
+    normalize_pdf_filename,
+    strip_pdf_noise,
+    validate_delay,
+)
 
 # Windows環境におけるコンソール文字化け（CP932 / UTF-8）対策
 if sys.platform == 'win32':
@@ -71,13 +79,6 @@ EXCLUDE_LINK_TEXT_KEYWORDS = [
     '令和7年分以外', '令和7年以外',
     'R6', 'R5', 'R4', 'R3', '2024', '2023', '2022', '過年', '解散',
 ]
-
-# ファイル名・アンカー末尾の PDF 容量表記・別窓注記を除去するパターン
-_PDF_SIZE_SUFFIX_RE = re.compile(
-    r'(?:[\s　]*[\(（\[]\s*(?:PDF(?:ファイル|形式)?[\s:：／/]*)?[\d,]+(?:\.\d+)?\s*(?:KB|MB|GB|B|キロバイト|メガバイト)\s*[\)）\]])+'
-    r'|[\s　]*[\(（\[]\s*(?:PDF|別ウィンドウ[^)）\]]*|新しいウィンドウ[^)）\]]*|外部リンク)\s*[\)）\]]$',
-    re.IGNORECASE,
-)
 
 
 class HostRateLimiter:
@@ -226,19 +227,6 @@ def is_valid_report_pdf(anchor_text: str, pdf_url: str) -> bool:
         if not re.search(r'(r0?7|2025|令和7年|令和０?７年)', text_for_year, re.IGNORECASE):
             return False
     return True
-
-
-def strip_pdf_noise(title: str) -> str:
-    """リンク名末尾の PDF 容量表記・別窓表記を繰り返し除去する。"""
-    s = ' '.join((title or '').split())
-    while True:
-        cleaned = _PDF_SIZE_SUFFIX_RE.sub('', s).strip()
-        # 末尾に全角/半角スペースのみ残るケースにも対応
-        cleaned = re.sub(r'[\s　]+[\(（\[]\s*PDF[^)）\]]*[\)）\]]\s*$', '', cleaned, flags=re.IGNORECASE).strip()
-        if cleaned == s:
-            break
-        s = cleaned
-    return s
 
 
 def sanitize_filename_part(name: str, max_len: int = 110) -> str:
@@ -709,14 +697,14 @@ def assign_filenames_and_reconcile(
         src = e['source']
         cat = e['category']
         org_clean = sanitize_filename_part(e['title'])
-        base_fn = f"{TARGET_YEAR_PREFIX}_{src}_{org_clean}.pdf"
+        base_fn = normalize_pdf_filename(f"{TARGET_YEAR_PREFIX}_{src}_{org_clean}.pdf")
         target_fn = base_fn
         if target_fn in used_target_filenames:
             url_stem = sanitize_filename_part(Path(urllib.parse.urlparse(e['pdf_url']).path).stem, max_len=30)
-            target_fn = f"{TARGET_YEAR_PREFIX}_{src}_{org_clean}_{url_stem}.pdf"
+            target_fn = normalize_pdf_filename(f"{TARGET_YEAR_PREFIX}_{src}_{org_clean}_{url_stem}.pdf")
             if target_fn in used_target_filenames:
                 h6 = hashlib.sha1(e['pdf_url'].encode('utf-8')).hexdigest()[:6]
-                target_fn = f"{TARGET_YEAR_PREFIX}_{src}_{org_clean}_{h6}.pdf"
+                target_fn = normalize_pdf_filename(f"{TARGET_YEAR_PREFIX}_{src}_{org_clean}_{h6}.pdf")
         used_target_filenames.add(target_fn)
 
         # 既存ファイル突合（1: 完全一致 -> 2: 正規化名一致 -> 3: 先頭番号除去一致）

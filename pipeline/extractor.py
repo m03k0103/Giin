@@ -997,8 +997,22 @@ def _is_non_form_attachment(text: str) -> bool:
     norm = re.sub(r"\s+", "", unicodedata.normalize("NFKC", text or ""))
     if not norm:
         return False
-    # その20 (宣誓書) embeds a checklist mentioning 政治資金監査報告書/確認書; never treat it as an attachment
-    if "宣誓書" in norm or "その20" in norm or ("添付書類" in norm and "領収書等の写し" in norm):
+    # その20 (宣誓書) / 第15号様式 / 第16号様式 must never be discarded as attachments
+    if any(
+        k in norm
+        for k in (
+            "宣誓書",
+            "その20",
+            "真実に相違ありません",
+            "政治資金規正法に従",
+            "記入もれ注意",
+            "領収書等を徴し",
+            "潮収書等を",
+            "支出の目的書",
+            "第15号様式",
+            "第16号様式",
+        )
+    ) or ("添付書類" in norm and "領収書等の写し" in norm):
         return False
     if any(k in norm for k in ("政治資金監査報告書", "政治資金監査意見書", "監査意見書")):
         return True
@@ -1075,7 +1089,9 @@ def _build_2d_text_grid_from_plumber_page(p_page: Any) -> List[List[Tuple[str, f
     for cy, x0, x1, h, txt in items:
         if bands:
             b_cy, b_h, b_words = bands[-1]
-            if abs(cy - b_cy) <= max(6.0, max(b_h, h) * 0.55):
+            x_overlaps = any(not (x1 <= bx0 + 2.0 or x0 >= bx1 - 2.0) for bx0, bx1, _ in b_words)
+            y_tol = max(6.0, max(b_h, h) * 0.55) if x_overlaps else max(9.5, max(b_h, h) * 0.85)
+            if abs(cy - b_cy) <= y_tol:
                 n_w = len(b_words)
                 new_cy = (b_cy * n_w + cy) / (n_w + 1)
                 bands[-1] = (new_cy, max(b_h, h), b_words + [(x0, x1, txt)])
@@ -1121,12 +1137,15 @@ def _inspect_son17_asset_hints(
             break
 
     if col_yes is None:
+        min_w = max(16, int(w * 0.015))
+        max_w = int(w * 0.26)
         for r_boxes in cells_grid:
             if len(r_boxes) >= 3:
+                w0 = r_boxes[0][2] - r_boxes[0][0]
                 for c_idx in range(1, len(r_boxes) - 1):
                     w1 = r_boxes[c_idx][2] - r_boxes[c_idx][0]
                     w2 = r_boxes[c_idx + 1][2] - r_boxes[c_idx + 1][0]
-                    if 18 <= w1 <= int(w * 0.14) and 18 <= w2 <= int(w * 0.14):
+                    if w0 > max(w1, w2) and min_w <= w1 <= max_w and min_w <= w2 <= max_w and abs(w1 - w2) <= max(30, int(w * 0.025)):
                         col_yes, col_no = c_idx, c_idx + 1
                         break
             if col_yes is not None:
@@ -1139,29 +1158,63 @@ def _inspect_son17_asset_hints(
         ("ア", r"^(?:\(ア\)|ア[\s　.])|土地(?!の賃借権)"),
         ("イ", r"^(?:\(イ\)|イ[\s　.])|建物(?!の所有)"),
         ("ウ", r"^(?:\(ウ\)|ウ[\s　.])|地上権|賃借権"),
-        ("エ", r"^(?:\(エ\)|エ[\s　.])|動産"),
-        ("オ", r"^(?:\(オ\)|オ[\s　.])|預金|貯金"),
-        ("カ", r"^(?:\(カ\)|カ[\s　.])|金銭信託|金.*信託|力金"),
+        ("エ", r"^(?:\(エ\)|[エ工][\s　.]|[エ工]取)|動産"),
+        ("オ", r"^(?:\(オ\)|[オォす][\s　.]|[オォす]預)|預金|貯金"),
+        ("カ", r"^(?:\(カ\)|[カ力][\s　.])|金銭信託|金.*信託|[カ力]金"),
         ("キ", r"^(?:\(キ\)|キ[\s　.])|有価証券|証\s*券"),
         ("ク", r"^(?:\(ク\)|ク[\s　.])|出資による権利"),
         ("ケ", r"^(?:\(ケ\)|ケ[\s　.])|貸付金"),
         ("コ", r"^(?:\(コ\)|コ[\s　.])|敷金"),
-        ("サ", r"^(?:\(サ\)|サ[\s　.])|施設の利用|利用に関する権"),
+        ("サ", r"^(?:\(サ\)|サ[\s　.])|施設の利用|利用に関する[権程]|政科の価値"),
         ("シ", r"^(?:\(シ\)|シ[\s　.])|借入金"),
     )
 
-    def _interior_ink_ratio(crop: np.ndarray) -> float:
+    def _checkbox_hole_fill(crop: np.ndarray) -> Optional[float]:
+        ch_c, cw_c = crop.shape[:2]
+        if ch_c < 16 or cw_c < 16:
+            return None
+        pad = min(4, ch_c // 6, cw_c // 6)
+        roi = crop[pad : ch_c - pad, pad : cw_c - pad]
+        if roi.size == 0:
+            return None
+        gray = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY) if roi.ndim == 3 else roi
+        _, bin_inv = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV | cv2.THRESH_OTSU)
+        num_labels, _lbls, stats, _ = cv2.connectedComponentsWithStats(bin_inv, connectivity=8)
+        best_area = 0
+        best_fill: Optional[float] = None
+        for lbl in range(1, num_labels):
+            x, y, bw, bh, _area = stats[lbl]
+            if bw < 14 or bh < 14 or bw > min(ch_c, 68) or bh > min(ch_c, 68):
+                continue
+            aspect = bw / float(max(1, bh))
+            if not (0.65 <= aspect <= 1.50):
+                continue
+            ix1 = x + max(3, bw // 4)
+            ix2 = x + bw - max(3, bw // 4)
+            iy1 = y + max(3, bh // 4)
+            iy2 = y + bh - max(3, bh // 4)
+            if ix2 <= ix1 or iy2 <= iy1:
+                continue
+            inner = bin_inv[iy1:iy2, ix1:ix2]
+            box_area = bw * bh
+            if box_area > best_area:
+                best_area = box_area
+                best_fill = float(np.count_nonzero(inner)) / float(inner.size)
+        return best_fill
+
+    def _interior_ink_stats(crop: np.ndarray) -> Tuple[float, int]:
         ch_c, cw_c = crop.shape[:2]
         if ch_c < 10 or cw_c < 10:
-            return 0.0
-        pad_x = max(4, cw_c // 6)
-        pad_y = max(4, ch_c // 6)
+            return 0.0, 0
+        pad_x = max(6, min(20, cw_c // 10))
+        pad_y = max(4, min(14, ch_c // 6))
         if cw_c - 2 * pad_x < 4 or ch_c - 2 * pad_y < 4:
-            return 0.0
+            return 0.0, 0
         roi = crop[pad_y : ch_c - pad_y, pad_x : cw_c - pad_x]
         gray = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY) if roi.ndim == 3 else roi
         _, bin_inv = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV | cv2.THRESH_OTSU)
-        return float(np.count_nonzero(bin_inv)) / float(bin_inv.size)
+        nz = int(np.count_nonzero(bin_inv))
+        return float(nz) / float(bin_inv.size), nz
 
     for r_boxes, r_texts in zip(cells_grid, recognized_grid):
         if max(col_yes, col_no) >= len(r_boxes):
@@ -1188,12 +1241,22 @@ def _inspect_son17_asset_hints(
             hints[matched_key] = 0
             continue
 
-        ry = _interior_ink_ratio(crop_y)
-        rn = _interior_ink_ratio(crop_n)
-        if max(ry, rn) >= 0.012:
-            if ry >= max(rn * 1.45, rn + 0.008):
+        hy = _checkbox_hole_fill(crop_y)
+        hn = _checkbox_hole_fill(crop_n)
+        if hy is not None and hn is not None:
+            if hy >= 0.07 and hy >= max(hn * 2.0, hn + 0.04):
                 hints[matched_key] = 1
-            elif rn >= max(ry * 1.45, ry + 0.008):
+                continue
+            if hn >= 0.07 and hn >= max(hy * 2.0, hy + 0.04):
+                hints[matched_key] = 0
+                continue
+
+        ry, cnt_y = _interior_ink_stats(crop_y)
+        rn, cnt_n = _interior_ink_stats(crop_n)
+        if max(ry, rn) >= 0.0055 and abs(cnt_y - cnt_n) >= 35:
+            if ry >= max(rn * 1.25, rn + 0.0025):
+                hints[matched_key] = 1
+            elif rn >= max(ry * 1.25, ry + 0.0025):
                 hints[matched_key] = 0
     return hints
 
@@ -1274,20 +1337,40 @@ def _extract_cover_left_lines_and_checkbox_hints(
             prev_x = int(xs_active[0])
             for x_val in xs_active[1:]:
                 xi = int(x_val)
-                if xi - prev_x >= 45:
-                    segments.append((max(0, seg_start - 6), min(left_end_x, prev_x + 6)))
+                if xi - prev_x >= 16:
+                    segments.append((max(0, seg_start - 5), min(left_end_x, prev_x + 5)))
                     seg_start = xi
                 prev_x = xi
-            segments.append((max(0, seg_start - 6), min(left_end_x, prev_x + 6)))
+            segments.append((max(0, seg_start - 5), min(left_end_x, prev_x + 5)))
 
-            # Split any segment straddling the label/value vertical border so label words never taint value crops
+            # Split any segment straddling label/value vertical border or exceeding 6x height for PARSEQ clarity
             split_segments: List[Tuple[int, int]] = []
+            max_seg_w = max(280, (y2 - y1) * 6)
             for sx1, sx2 in segments:
                 if label_div_x is not None and sx1 + 12 < label_div_x < sx2 - 12:
-                    split_segments.append((sx1, max(sx1 + 4, label_div_x - 3)))
-                    split_segments.append((min(sx2 - 4, label_div_x + 4), sx2))
+                    halves_sx = [
+                        (sx1, max(sx1 + 4, label_div_x - 3)),
+                        (min(sx2 - 4, label_div_x + 4), sx2),
+                    ]
                 else:
-                    split_segments.append((sx1, sx2))
+                    halves_sx = [(sx1, sx2)]
+                for hx1, hx2 in halves_sx:
+                    if hx2 - hx1 <= max_seg_w:
+                        split_segments.append((hx1, hx2))
+                    else:
+                        sub_cp = col_proj[hx1:hx2]
+                        zero_runs = np.where(sub_cp <= 1)[0]
+                        if len(zero_runs) > 0:
+                            # Find widest gap nearest midpoint
+                            mid_rel = (hx2 - hx1) // 2
+                            best_gap_x = int(zero_runs[int(np.argmin(np.abs(zero_runs - mid_rel)))]) + hx1
+                            if best_gap_x - hx1 >= 12 and hx2 - best_gap_x >= 12:
+                                split_segments.append((hx1, best_gap_x))
+                                split_segments.append((best_gap_x, hx2))
+                            else:
+                                split_segments.append((hx1, hx2))
+                        else:
+                            split_segments.append((hx1, hx2))
 
             seg_texts: List[str] = []
             for sx1, sx2 in split_segments:
