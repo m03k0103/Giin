@@ -487,6 +487,10 @@ def _compute_segment_metrics(records: Sequence[Dict[str, Any]]) -> Dict[str, Any
     f17_decided = sum(r["structure"]["form17_decided"] for r in records)
     f20_detected = sum(1 for r in records if r["structure"]["form20_count"] > 0)
 
+    son7_match = sum(1 for r in records if r["checks"].get("son2_vs_son7_donation_match"))
+    son15_match = sum(1 for r in records if r["checks"].get("son2_13_vs_son15_political_match"))
+    both_son7_15_match = sum(1 for r in records if r["checks"].get("both_son7_son15_match"))
+
     total_pages = sum(r["structure"]["total_pages"] for r in records)
     unclassified_pages = sum(r["structure"]["unclassified_pages"] for r in records)
 
@@ -513,6 +517,12 @@ def _compute_segment_metrics(records: Sequence[Dict[str, Any]]) -> Dict[str, Any
         "form13_subtotals_sum_rate": _rate(f13_sub_exact, len(f13_evals)),
         "v_summary_expense_exact": vsum_exp_exact,
         "v_summary_expense_exact_rate": _rate(vsum_exp_exact, len(f13_evals)),
+        "son2_vs_son7_donation_match": son7_match,
+        "son2_vs_son7_donation_match_rate": _rate(son7_match, n),
+        "son2_13_vs_son15_political_match": son15_match,
+        "son2_13_vs_son15_political_match_rate": _rate(son15_match, n),
+        "both_son7_son15_match": both_son7_15_match,
+        "both_son7_son15_match_rate": _rate(both_son7_15_match, n),
         "form17_decided": f17_decided,
         "form17_total": f17_rows,
         "form17_decided_rate": _rate(f17_decided, f17_rows),
@@ -562,10 +572,46 @@ def evaluate_base_db(
             int(r["report_uid"]): dict(r)
             for r in conn.execute("SELECT * FROM form_13_expense_summary").fetchall()
         }
-        vsum_exp_by_uid = {
-            int(r["report_uid"]): r["total_expense"]
-            for r in conn.execute("SELECT report_uid, total_expense FROM v_base_report_summary").fetchall()
+        existing_objs = {
+            str(r[0])
+            for r in conn.execute("SELECT name FROM sqlite_master WHERE type IN ('table', 'view')").fetchall()
         }
+        vsum_exp_by_uid: Dict[int, Optional[int]] = {}
+        vsum_pol_by_uid: Dict[int, Optional[int]] = {}
+        if "v_base_report_summary" in existing_objs:
+            for r in conn.execute("SELECT report_uid, total_expense, political_expense_total FROM v_base_report_summary").fetchall():
+                vsum_exp_by_uid[int(r["report_uid"])] = r["total_expense"]
+                vsum_pol_by_uid[int(r["report_uid"])] = r["political_expense_total"]
+
+        f07_sum_by_uid: Dict[int, int] = defaultdict(int)
+        f07_cnt_by_uid: Dict[int, int] = defaultdict(int)
+        if "form_07_donations" in existing_objs:
+            for r in conn.execute(
+                """
+                SELECT report_uid,
+                       SUM(CASE WHEN row_kind IN ('detail', 'other_aggregate') THEN COALESCE(amount, 0) ELSE 0 END) AS s_amt,
+                       SUM(CASE WHEN row_kind IN ('detail', 'other_aggregate') AND amount IS NOT NULL THEN 1 ELSE 0 END) AS row_cnt
+                FROM form_07_donations
+                GROUP BY report_uid
+                """
+            ).fetchall():
+                f07_sum_by_uid[int(r["report_uid"])] = int(r["s_amt"] or 0)
+                f07_cnt_by_uid[int(r["report_uid"])] = int(r["row_cnt"] or 0)
+
+        f15_sum_by_uid: Dict[int, int] = defaultdict(int)
+        f15_cnt_by_uid: Dict[int, int] = defaultdict(int)
+        if "form_15_political_expenses" in existing_objs:
+            for r in conn.execute(
+                """
+                SELECT report_uid,
+                       SUM(CASE WHEN row_kind IN ('detail', 'other_aggregate') THEN COALESCE(amount, 0) ELSE 0 END) AS s_amt,
+                       SUM(CASE WHEN row_kind IN ('detail', 'other_aggregate') AND amount IS NOT NULL THEN 1 ELSE 0 END) AS row_cnt
+                FROM form_15_political_expenses
+                GROUP BY report_uid
+                """
+            ).fetchall():
+                f15_sum_by_uid[int(r["report_uid"])] = int(r["s_amt"] or 0)
+                f15_cnt_by_uid[int(r["report_uid"])] = int(r["row_cnt"] or 0)
 
         f17_stats_by_uid: Dict[int, Tuple[int, int]] = {}
         for r in conn.execute(
@@ -694,6 +740,34 @@ def evaluate_base_db(
         vsum_exp = vsum_exp_by_uid.get(uid) if uid is not None else None
         checks["v_summary_expense"] = gt_exp is not None and vsum_exp is not None and int(vsum_exp) == int(gt_exp)
 
+        # Cross-form reconciliation checks: その2 <-> その7 and その2/13 <-> その15
+        d_sub = f02.get("donation_subtotal")
+        d_tot = f02.get("donation_total")
+        d_anon = f02.get("donation_anonymous")
+        if d_anon is not None and int(d_anon) > 0 and d_sub is not None:
+            s2_don_ref = int(d_sub)
+        elif d_tot is not None:
+            s2_don_ref = int(d_tot)
+        elif d_sub is not None:
+            s2_don_ref = int(d_sub)
+        else:
+            s2_don_ref = None
+        s7_sum = f07_sum_by_uid.get(uid, 0) if uid is not None else 0
+        don_match = uid is not None and s2_don_ref is not None and int(s2_don_ref) == int(s7_sum)
+        checks["son2_vs_son7_donation_match"] = don_match
+        if not don_match:
+            _add_cause("SON2_SON7_DONATION_MISMATCH", item, f"s2_don={s2_don_ref}, s7_sum={s7_sum}")
+
+        pol_exp_ref = vsum_pol_by_uid.get(uid) if uid is not None else None
+        if pol_exp_ref is None:
+            pol_exp_ref = pol_tot if pol_tot is not None else f02.get("political_expense_total")
+        s15_sum = f15_sum_by_uid.get(uid, 0) if uid is not None else 0
+        pol_match = uid is not None and pol_exp_ref is not None and int(pol_exp_ref) == int(s15_sum)
+        checks["son2_13_vs_son15_political_match"] = pol_match
+        if not pol_match:
+            _add_cause("SON2_13_SON15_POLITICAL_MISMATCH", item, f"pol_exp={pol_exp_ref}, s15_sum={s15_sum}")
+        checks["both_son7_son15_match"] = don_match and pol_match
+
         # Structural Pareto triggers
         if f17_tot > 0 and f17_dec < f17_tot:
             _add_cause("FORM17_HAS_ASSET_UNDECIDED", item, f"decided={f17_dec}/{f17_tot}")
@@ -745,6 +819,14 @@ def evaluate_base_db(
                         "expense_grand_total": got_f13_grand,
                         "confidence_flags": f13.get("confidence_flags"),
                     },
+                    "reconciliation": {
+                        "s2_donation_total": s2_don_ref,
+                        "s7_detail_sum": s7_sum,
+                        "s7_row_count": f07_cnt_by_uid.get(uid, 0) if uid is not None else 0,
+                        "political_expense_total": pol_exp_ref,
+                        "s15_detail_sum": s15_sum,
+                        "s15_row_count": f15_cnt_by_uid.get(uid, 0) if uid is not None else 0,
+                    },
                 },
                 "structure": {
                     "total_pages": tot_p,
@@ -784,6 +866,15 @@ def evaluate_base_db(
         "elapsed_sec": elapsed_sec,
         "sec_per_page": sec_per_page,
         "run_meta": run_meta or {},
+        "son7_son15_reconciliation": {
+            "total": total_reports,
+            "son2_vs_son7_donation_match": segments["overall"].get("son2_vs_son7_donation_match", 0),
+            "son2_vs_son7_donation_match_rate": segments["overall"].get("son2_vs_son7_donation_match_rate"),
+            "son2_13_vs_son15_political_match": segments["overall"].get("son2_13_vs_son15_political_match", 0),
+            "son2_13_vs_son15_political_match_rate": segments["overall"].get("son2_13_vs_son15_political_match_rate"),
+            "both_son7_son15_match": segments["overall"].get("both_son7_son15_match", 0),
+            "both_son7_son15_match_rate": segments["overall"].get("both_son7_son15_match_rate"),
+        },
         "segments": segments,
         "pareto_causes": pareto_causes,
         "records": records,
@@ -839,6 +930,8 @@ def compare_benchmark_results(baseline_data: Dict[str, Any], current_data: Dict[
             "form01_org_name_exact_rate_delta": _delta("form01_org_name_exact_rate"),
             "form13_grand_total_rate_delta": _delta("form13_grand_total_rate"),
             "form17_decided_rate_delta": _delta("form17_decided_rate"),
+            "son2_vs_son7_donation_match_rate_delta": _delta("son2_vs_son7_donation_match_rate"),
+            "son2_13_vs_son15_political_match_rate_delta": _delta("son2_13_vs_son15_political_match_rate"),
         },
     }
 
@@ -891,6 +984,9 @@ def render_markdown_report(result_data: Dict[str, Any], comparison: Optional[Dic
             "",
             f"- **参考 (`v_base_report_summary` 統合支出総額一致率・`その2都`含む)**: "
             f"**{_fmt_rate(ov.get('v_summary_expense_exact_rate'))}** ({ov.get('v_summary_expense_exact', 0)}/{ov.get('count', 0)})",
+            f"- **`その2 ↔ その7` 寄附一致率**: **{_fmt_rate(ov.get('son2_vs_son7_donation_match_rate'))}** ({ov.get('son2_vs_son7_donation_match', 0)}/{ov.get('count', 0)})",
+            f"- **`その2/13 ↔ その15` 政治活動費一致率**: **{_fmt_rate(ov.get('son2_13_vs_son15_political_match_rate'))}** ({ov.get('son2_13_vs_son15_political_match', 0)}/{ov.get('count', 0)})",
+            f"- **`その7`・`その15` 両方一致率**: **{_fmt_rate(ov.get('both_son7_son15_match_rate'))}** ({ov.get('both_son7_son15_match', 0)}/{ov.get('count', 0)})",
             "",
             "## 2. `form_02_summary` 主要5項目別 一致率（全体）",
             "",
@@ -940,8 +1036,8 @@ def render_markdown_report(result_data: Dict[str, Any], comparison: Optional[Dic
             "",
             "## 5. 個別報告書スコア一覧",
             "",
-            "| ID | 区分 | 団体名 | 頁 | 5項目 | 収入総額 (正解 / 抽出) | 支出総額 (正解 / 抽出) | 団体名一致 | `その13` |",
-            "|---:|:---:|:---|---:|:---:|---:|---:|:---:|:---:|",
+            "| ID | 区分 | 団体名 | 頁 | 5項目 | 収入総額 (正解 / 抽出) | 支出総額 (正解 / 抽出) | 団体名一致 | `その13` | `その2=7` | `政治=15` |",
+            "|---:|:---:|:---|---:|:---:|---:|---:|:---:|:---:|:---:|:---:|",
         ]
     )
     for r in result_data.get("records") or []:
@@ -952,7 +1048,9 @@ def render_markdown_report(result_data: Dict[str, Any], comparison: Optional[Dic
             f"{r['gt']['total_income']} / {r['extracted']['form02']['total_income']} | "
             f"{r['gt']['total_expense']} / {r['extracted']['form02']['total_expense']} | "
             f"{'OK' if chk['form01_org_name'] else 'NG'} | "
-            f"{'OK' if chk['form13_grand_total'] else 'NG'} |"
+            f"{'OK' if chk['form13_grand_total'] else 'NG'} | "
+            f"{'OK' if chk.get('son2_vs_son7_donation_match') else 'NG'} | "
+            f"{'OK' if chk.get('son2_13_vs_son15_political_match') else 'NG'} |"
         )
     return "\n".join(lines) + "\n"
 
@@ -1023,7 +1121,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         f"elapsed={result_data.get('elapsed_sec')}s "
         f"all5={ov.get('form02_all5_exact_rate')}% "
         f"org_name={ov.get('form01_org_name_exact_rate')}% "
-        f"f13_grand={ov.get('form13_grand_total_rate')}%"
+        f"f13_grand={ov.get('form13_grand_total_rate')}% "
+        f"s2_vs_s7={ov.get('son2_vs_son7_donation_match_rate')}% "
+        f"pol_vs_s15={ov.get('son2_13_vs_son15_political_match_rate')}%"
     )
     print(f"[EVAL] report={md_path}")
     print(f"[EVAL] json={json_path}")

@@ -255,6 +255,19 @@ class EvalBenchmarkTest(unittest.TestCase):
                     conn.execute(
                         "INSERT INTO form_17_asset_summary(report_uid, file_id, job_id, page_no, extracted_at, asset_code, has_asset) VALUES (1, 1, 11, 2, 'now', 'ア', 0)"
                     )
+                    conn.execute(
+                        "INSERT INTO form_07_donations(report_uid, file_id, job_id, page_no, row_index, extracted_at, row_kind, donor_name_raw, amount) VALUES (1, 1, 11, 3, 0, 'now', 'detail', '甲氏', 200)"
+                    )
+                    conn.execute(
+                        "INSERT INTO form_07_donations(report_uid, file_id, job_id, page_no, row_index, extracted_at, row_kind, donor_name_raw, amount) VALUES (1, 1, 11, 3, 1, 'now', 'total', '合計', 200)"
+                    )
+                    conn.execute("UPDATE form_02_summary SET donation_subtotal=200, donation_total=200 WHERE report_uid=1")
+                    conn.execute(
+                        "INSERT INTO form_15_political_expenses(report_uid, file_id, job_id, page_no, row_index, extracted_at, row_kind, purpose_raw, amount) VALUES (1, 1, 11, 4, 0, 'now', 'detail', '会合費', 300)"
+                    )
+                    conn.execute(
+                        "INSERT INTO form_15_political_expenses(report_uid, file_id, job_id, page_no, row_index, extracted_at, row_kind, purpose_raw, amount) VALUES (1, 1, 11, 4, 1, 'now', 'total', '合計', 300)"
+                    )
 
                 # uid=2: org_name NULL, carry_over_prev NULL, total_income shifted (2000 == income_current_year), total_expense scaled (5000 vs 500)
                 if init_base_db_schema is None:
@@ -293,6 +306,10 @@ class EvalBenchmarkTest(unittest.TestCase):
             self.assertEqual(ov["form17_decided_rate"], 50.0)
             self.assertEqual(ov["form20_detected_rate"], 50.0)
             self.assertEqual(ov["unclassified_page_rate"], 50.0)
+            if init_base_db_schema is not None:
+                self.assertEqual(ov["son2_vs_son7_donation_match_rate"], 50.0)
+                self.assertEqual(ov["son2_13_vs_son15_political_match_rate"], 50.0)
+                self.assertEqual(ov["both_son7_son15_match_rate"], 50.0)
 
             rec2 = [r for r in res["records"] if r["report_id"] == 102][0]
             self.assertEqual(rec2["mismatch_details"]["carry_over_prev"], "FORM02_NULL_MISS:carry_over_prev")
@@ -302,6 +319,9 @@ class EvalBenchmarkTest(unittest.TestCase):
             causes = {c["cause"]: c["affected_reports"] for c in res["pareto_causes"]}
             self.assertEqual(causes["UNCLASSIFIED_PAGES_PRESENT"], 2)
             self.assertEqual(causes["FORM01_ORG_NAME_NULL"], 1)
+            if init_base_db_schema is not None:
+                self.assertEqual(causes["SON2_SON7_DONATION_MISMATCH"], 1)
+                self.assertEqual(causes["SON2_13_SON15_POLITICAL_MISMATCH"], 1)
 
             # Regression detection CLI check via --reuse-base-db + --compare + --fail-on-regression
             baseline = json.loads(json.dumps(res))

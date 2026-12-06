@@ -190,7 +190,30 @@ def validate_page_rows(
     else:
         row_cands = [[] for _ in range(len(df))]
 
-    resolved_amounts, total_matched = resolve_amounts_subset_sum(row_cands, page_total)
+    # Keep 'その他の寄附' / 'その他の支出' separate from 'この頁の小計' (which totals numbered detail rows only)
+    is_other_mask = [
+        (str(r.get("row_kind") or "") == "other_aggregate")
+        or (
+            not r.get("date_str")
+            and any(
+                kw in str(r.get("payer_or_payee") or r.get("item_name") or "").replace(" ", "")
+                for kw in ("その他の寄附", "の他の寄附", "そ他寄附", "その他の支出", "の他の支出", "そ他支出", "1件10万円未満", "1件5万円未満")
+            )
+        )
+        for r in raw_rows
+    ]
+    if page_total is not None and any(is_other_mask):
+        detail_indices = [i for i, is_oth in enumerate(is_other_mask) if not is_oth]
+        detail_cands = [row_cands[i] for i in detail_indices]
+        detail_resolved, total_matched = resolve_amounts_subset_sum(detail_cands, page_total) if detail_indices else ([], True)
+        resolved_amounts: List[Optional[int]] = [None] * len(row_cands)
+        for d_pos, orig_idx in enumerate(detail_indices):
+            resolved_amounts[orig_idx] = detail_resolved[d_pos]
+        for i, is_oth in enumerate(is_other_mask):
+            if is_oth:
+                resolved_amounts[i] = row_cands[i][0] if row_cands[i] else None
+    else:
+        resolved_amounts, total_matched = resolve_amounts_subset_sum(row_cands, page_total)
 
     final_rows: List[Dict[str, Any]] = []
     any_low_conf = False
@@ -202,22 +225,23 @@ def validate_page_rows(
         conf = float(rec["confidence"])
         if conf < min_confidence:
             any_low_conf = True
-        if amt is None:
+        if amt is None and not is_other_mask[idx]:
             any_missing_amount = True
-        final_rows.append(
-            {
-                "section_type": rec["section_type"],
-                "item_name": rec["item_name"],
-                "amount": int(amt) if amt is not None else None,
-                "date_str": rec["date_str"],
-                "payer_or_payee": rec["payer_or_payee"],
-                "address": rec["address"],
-                "occupation": rec["occupation"],
-                "remarks": rec["remarks"],
-                "raw_text": rec["raw_text"],
-                "confidence": round(conf, 4),
-            }
-        )
+        row_out: Dict[str, Any] = {
+            "section_type": rec["section_type"],
+            "item_name": rec["item_name"],
+            "amount": int(amt) if amt is not None else None,
+            "date_str": rec["date_str"],
+            "payer_or_payee": rec["payer_or_payee"],
+            "address": rec["address"],
+            "occupation": rec["occupation"],
+            "remarks": rec["remarks"],
+            "raw_text": rec["raw_text"],
+            "confidence": round(conf, 4),
+        }
+        if raw_rows[idx].get("row_kind"):
+            row_out["row_kind"] = raw_rows[idx]["row_kind"]
+        final_rows.append(row_out)
 
     total_mismatch = page_total is not None and not total_matched
     needs_review = 1 if (has_red_stamp or total_mismatch or any_low_conf or any_missing_amount) else 0

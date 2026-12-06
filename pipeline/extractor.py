@@ -745,6 +745,42 @@ def detect_table_cells(img_bgr: np.ndarray) -> List[List[Tuple[int, int, int, in
     ys = _cluster_line_coords(y_indices, tol=max(5, h // 250))
     xs = _cluster_line_coords(x_indices, tol=max(5, w // 250))
 
+    # Recover faint/dashed internal horizontal row dividers inside abnormally tall multi-column body bands
+    if len(xs) >= 4 and len(ys) >= 2:
+        table_x1, table_x2 = xs[0], xs[-1]
+        table_w = max(1, table_x2 - table_x1)
+        tall_gap = max(180, int(h * 0.055))
+        min_sub_h = max(36, int(h * 0.015))
+        # Suppress tall vertical character strokes before bridging dashed horizontal rules
+        tall_chars = cv2.morphologyEx(binary, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, 16)))
+        thin_bin = cv2.subtract(binary, tall_chars)
+        bridged_h = cv2.morphologyEx(thin_bin, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_RECT, (15, 1)))
+        dashed_h = cv2.morphologyEx(
+            bridged_h,
+            cv2.MORPH_OPEN,
+            cv2.getStructuringElement(cv2.MORPH_RECT, (max(20, table_w // 28), 1)),
+        )
+        extra_ys: List[int] = []
+        for idx_y in range(len(ys) - 1):
+            ya, yb = ys[idx_y], ys[idx_y + 1]
+            if yb - ya <= tall_gap:
+                continue
+            band = dashed_h[ya + 12 : yb - 12, table_x1:table_x2]
+            if band.size == 0:
+                continue
+            proj = np.sum(band > 0, axis=1)
+            cand_rel = np.where(proj >= int(table_w * 0.45))[0]
+            if cand_rel.size == 0:
+                continue
+            sub_ys = _cluster_line_coords(cand_rel + ya + 12, tol=max(6, h // 220))
+            last_kept = ya
+            for sy in sub_ys:
+                if sy - last_kept >= min_sub_h and yb - sy >= min_sub_h:
+                    extra_ys.append(sy)
+                    last_kept = sy
+        if extra_ys:
+            ys = sorted(set(ys) | set(extra_ys))
+
     if len(ys) < 2 or len(xs) < 2:
         return []
 
@@ -962,7 +998,7 @@ def _parse_grid_rows(
 
 
 def is_garbled_scanner_text(text: str) -> bool:
-    """Detect scanner-embedded OCR text layers corrupted by ruling lines ('I'/'l'/'＇')."""
+    """Detect scanner-embedded OCR text layers corrupted by ruling lines ('I'/'l'/'＇') or replacement symbols."""
     if not text:
         return False
     norm = unicodedata.normalize("NFKC", text)
@@ -970,7 +1006,27 @@ def is_garbled_scanner_text(text: str) -> bool:
     standalone_pipes = len(re.findall(r"(?:^|\s)[Iil｜|](?=\s|$)", norm))
     quote_hits = len(re.findall(r"['＇’`]{2,}|(?:^|\s)['＇’](?:\s+['＇’]){2,}", text))
     digit_grid_hits = len(re.findall(r"(?=\d\s*[Iil｜|]\s*\d)", norm))
-    return grid_hits >= 2 or standalone_pipes >= 3 or quote_hits >= 2 or digit_grid_hits >= 3
+    cid_hits = len(re.findall(r"\(cid:\d+\)", text))
+    is_non_checkbox_form = not re.search(
+        r"その\s*(?:1\b|2\b|17|20)|収支の総括表|政治団体の区分|資産等の有無|宣誓書|第15号|第16号",
+        re.sub(r"\s+", "", norm),
+    )
+    broken_box_lines = 0
+    for ln in norm.splitlines():
+        lns = ln.strip()
+        if "■" in lns and not re.search(r"政党|支部|団体|区域|法第|有|無|領収書|監査|確認書|第\d号", lns):
+            if is_non_checkbox_form or re.search(r"[ぁ-んァ-ン0-9「」\s]■|■[ぁ-んァ-ン0-9「」\s]", lns):
+                broken_box_lines += 1
+    broken_glyph_hits = len(re.findall(r"[′'＇][lIi1][ヽヾ]|月[ヽヾ]|一ユ|ヨ■", text))
+    return (
+        grid_hits >= 2
+        or standalone_pipes >= 3
+        or quote_hits >= 2
+        or digit_grid_hits >= 3
+        or cid_hits >= 1
+        or broken_box_lines >= (1 if is_non_checkbox_form else 2)
+        or broken_glyph_hits >= 2
+    )
 
 
 def _looks_like_usable_text(text: str) -> bool:
@@ -1088,13 +1144,11 @@ def _build_2d_text_grid_from_plumber_page(p_page: Any) -> List[List[Tuple[str, f
     bands: List[Tuple[float, float, List[Tuple[float, float, str]]]] = []
     for cy, x0, x1, h, txt in items:
         if bands:
-            b_cy, b_h, b_words = bands[-1]
+            anchor_cy, b_h, b_words = bands[-1]
             x_overlaps = any(not (x1 <= bx0 + 2.0 or x0 >= bx1 - 2.0) for bx0, bx1, _ in b_words)
-            y_tol = max(6.0, max(b_h, h) * 0.55) if x_overlaps else max(9.5, max(b_h, h) * 0.85)
-            if abs(cy - b_cy) <= y_tol:
-                n_w = len(b_words)
-                new_cy = (b_cy * n_w + cy) / (n_w + 1)
-                bands[-1] = (new_cy, max(b_h, h), b_words + [(x0, x1, txt)])
+            y_tol = max(4.2, max(b_h, h) * 0.42) if x_overlaps else max(6.2, max(b_h, h) * 0.60)
+            if abs(cy - anchor_cy) <= y_tol:
+                bands[-1] = (anchor_cy, max(b_h, h), b_words + [(x0, x1, txt)])
                 continue
         bands.append((cy, h, [(x0, x1, txt)]))
 
@@ -1105,7 +1159,11 @@ def _build_2d_text_grid_from_plumber_page(p_page: Any) -> List[List[Tuple[str, f
         cur_txt = b_words[0][2]
         prev_x1 = b_words[0][1]
         for x0, x1, txt in b_words[1:]:
-            if x0 - prev_x1 < 14.0:
+            split_on_date = (
+                (_DATE_RE.search(txt) and not re.search(r"[RSH令和平成昭和]\s*$", cur_txt))
+                or (_DATE_RE.search(cur_txt) and not re.match(r"^\d{1,2}\s*[./月日]", txt))
+            )
+            if (x0 - prev_x1 < 7.5) and not split_on_date:
                 cur_txt = f"{cur_txt} {txt}"
             else:
                 cells.append((cur_txt, 1.0))
@@ -1625,8 +1683,13 @@ def extract_page_raw(
             recognized_grid.append(row_res)
 
         header_preview = " ".join(c[0] for r in recognized_grid[:3] for c in r)
+        full_grid_preview = " ".join(c[0] for r in recognized_grid for c in r if c[0])
         if form_no is None:
-            form_no = parse_sono_number_from_text(header_preview) or _match_form_by_title(header_preview)
+            form_no = (
+                parse_sono_number_from_text(header_preview)
+                or _match_form_by_title(header_preview)
+                or _match_form_by_title(full_grid_preview)
+            )
         left_lines: Optional[List[str]] = None
         checkbox_hints: Optional[Dict[str, int]] = None
         asset_hints: Optional[Dict[str, int]] = None
@@ -1639,7 +1702,7 @@ def extract_page_raw(
         raw_rows, page_total = _route_grid_by_form(
             form_no,
             recognized_grid,
-            fallback_text=header_preview,
+            fallback_text=full_grid_preview or header_preview,
             left_lines=left_lines,
             checkbox_hints=checkbox_hints,
             asset_hints=asset_hints,
@@ -1651,7 +1714,7 @@ def extract_page_raw(
             has_red_stamp=has_red_stamp,
             cell_count=cell_count,
             detected_form_no=form_no,
-            is_attachment=_is_non_form_attachment(header_preview),
+            is_attachment=_is_non_form_attachment(full_grid_preview or header_preview),
         )
 
     # Fallback when no table borders exist: full-page stamp check + region OCR
