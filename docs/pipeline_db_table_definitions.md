@@ -2,7 +2,7 @@
 
 > 対象システム: 政治資金収支報告書 PDF バッチ抽出・クレンジング・名寄せパイプライン (`D:\dev\Giin`)  
 > スキーマ定義ソース: [`pipeline/db.py`](file:///d:/dev/Giin/pipeline/db.py)、[`pipeline/entity_id/registry.py`](file:///d:/dev/Giin/pipeline/entity_id/registry.py)、[`political_funds_db.py`](file:///d:/dev/Giin/political_funds_db.py)  
-> 関連ドキュメント: [`docs/template_table_definitions.md`](file:///d:/dev/Giin/docs/template_table_definitions.md)（様式別テンプレート列定義書）
+> 関連ドキュメント: [`docs/template_table_definitions.md`](file:///d:/dev/Giin/docs/template_table_definitions.md)（様式テンプレート列定義書） / [`docs/base_db_table_definitions.md`](file:///d:/dev/Giin/docs/base_db_table_definitions.md)（全 22 様式別 基本DB & 統合マスターDB変換設計書）
 
 ---
 
@@ -22,6 +22,9 @@
 ## 2. 第1部：Pipeline バッチ抽出 DB（全 6 テーブル）
 
 `run_batch.py` が PDF をページ単位で OCR・テキスト抽出・クレンジング・名寄せした結果を格納する SQLite DB のテーブル定義です（`pipeline/db.py` `init_schema()` ＋ `pipeline/entity_id/registry.py` `init_entity_schema()` により構築）。
+
+> [!NOTE]
+> **次期「様式別 基本DB」との位置づけ**: 現行の `extracted_rows` は全様式を汎用 22 列へ縦持ち格納する構造です。様式固有項目（表紙の団体区分・資金管理団体/国会議員関係区分、あっせん期間、パーティー支払者数・開催場所、資産・不動産利用現況、宣誓書、15号・16号様式等）を欠落なく保持し、下流の統合マスターDBへ抜粋・集計する次期アーキテクチャは [`docs/base_db_table_definitions.md`](file:///d:/dev/Giin/docs/base_db_table_definitions.md) に定義されています。
 
 ### 2.1 ER 図
 

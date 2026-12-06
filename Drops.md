@@ -27,6 +27,7 @@
 | **Track [Search-Filter-UX]** | **`[GI]` フリーワード検索（漢字・ふりがな）& 出身地フィルタ拡張** | **氏名/ふりがなインクリメンタル検索 & 出身地フィルタ（グラフ連動）**<br>- 氏名・ふりがなによるリアルタイムインクリメンタル検索ボックスの実装<br>- 出身地ドロップダウンフィルタの追加および棒グラフ行クリック時の連動絞り込み | 特定議員の即時検索、出身地軸での議員探索UXの大幅向上 | **低優先（保留）** |
 | **Track [Analytics-Expansion]** | **`[GI]` 属性分析チャートの拡充（学歴・当選回数・年代別）** | **出身校上位ランキング・当選回数分布・年代別ヒストグラム**<br>- 年代別（20代〜80代）の棒グラフ可視化 & 性別色分け切替機能<br>- 出身校別（トップ20等）の棒グラフ可視化<br>- 当選回数別の構成比チャート（新人・中堅・ベテラン比率） | 多角的な議会デモグラフィックス分析ダッシュボードへの進化 | **一部完了(Drop 14) / 低優先（保留）** |
 | **Track [Repo-Three-Way-Split]** | **`[DP]` / `[GI]` / `[FM]` 3リポジトリ責務分離 & 公開DB 100MB上限対応** | **Phase 2・公開DB 100MB到達を契機とした3リポジトリ独立化と配布基盤整備**<br>- 将来の Phase 2（47都道府県全団体約5.2万件拡充）または `data/political_funds_public.db`（現在 `84.7 MB`）の GitHub 単一ファイル上限（`100 MB`）到達をトリガーに、現行2リポジトリ構成（`Giin`［`[DP]`+`[GI]`］＋`FundMesh`［`[FM]`］）を 3 リポジトリ（`PoliticalFundsData`［`[DP]`］／`Giin`［`[GI]`］／`FundMesh`［`[FM]`］）へ責務分離<br>- 公開 DB バイナリの Git 管理外化（GitHub Releases / R2 配信または静的 JSON 分割）と、各アプリからの参照パス統一（`GIIN_DIR` / `DATA_REPO_DIR` 等の環境変数契約） | 1リポジトリ＝1責務の明確化、`Giin` GitHub Pages 公開リポジトリの軽量化、GitHub 100MB 上限による運用停止リスクの解消 | **構想（DB 100MB到達 / Phase 2 着手時に移行判断）** |
+| **Track [DP-Base-DB-Architecture]** | **`[DP]` 様式別 基本DB（全22テーブル）構築 & 基本DB→統合マスターDB ETL 移行** | **全22様式テーブルでの原票全項目保持と下流統合マスターDB生成の二段階分離**<br>- **Drop 51（完了）**: `Template/*.xlsx`（総務省22シート・都道府県21シート）準拠の全22様式テーブル＋共通管理5テーブルを定義し、`PDF → Pipeline → 基本DB → 抜粋・集計・名寄せ ETL → 統合マスターDB（非公開/公開二層）` の設計書（`docs/base_db_table_definitions.md`）を策定<br>- 次段階として、基本DB DDL・様式別パーサー出力（`その1`〜`その20`, `15号様式`, `16号様式`）および `v_base_report_summary` 経由の統合マスターDB ETL を実装予定 | 報告書全記載項目のロスなき保持（小計・合計・資産・不動産・15/16号様式含む）と二重計上・個人情報漏洩の構造的防止 | **CR-BD-01 完了 (Drop 51) / 実装構想** |
 
 ---
 
@@ -165,10 +166,23 @@ Giin（国会議員 属性データ可視化ダッシュボード）は当面新
 
 ---
 
-## 3. 実装済 Drop一覧（Drop 1 〜 Drop 50）
+### 【Track: DP-Base-DB-Architecture】`[DP]` 様式別 基本DB（全22テーブル）構築 & 基本DB→統合マスターDB ETL 移行
+
+現行の汎用縦持ちテーブル `extracted_rows`（22 列）では収支報告書の様式固有項目（表紙 `その1` の団体区分・資金管理団体・国会議員関係区分、総括表細目、あっせん期間、パーティー支払者数・開催場所、資産・不動産利用現況、宣誓書・添付書類、`15号様式`・`16号様式` 等）をロスなく保持できないため、様式 ID ごとに専用テーブルを持つ「基本DB（`data/private/political_funds_base.db`）」を上流原票 DB として定義し、統合マスターDB（`political_funds_private.db` / `political_funds_public.db`）はその抜粋・集計・名寄せ層として生成する。
+
+| CR ID | 分類 | 内容 | 対象ファイル | 状態 |
+|:---:|:---:|:---|:---|:---:|
+| **CR-BD-01** | スキーマ設計・マッピング定義 | **基本DBテーブル定義書（全22様式＋共通管理5テーブル）& 統合マスターDB変換アーキテクチャ策定**<br>`Template/総務省.xlsx`（22シート）・`Template/都道府県.xlsx`（21シート）準拠の全22様式テーブル（`form_01_cover`〜`form_20_oath`, `form_1015`, `form_1016`）、総務省/都道府県差分吸収ビュー `v_base_report_summary`、会計恒等式・明細突合検算ルール、および統合マスターDB（11テーブル＋分析ビュー）へのカラム単位マッピング・個人情報二層分離仕様を策定 | [`docs/base_db_table_definitions.md`](file:///d:/dev/Giin/docs/base_db_table_definitions.md)<br>[`docs/pipeline_db_table_definitions.md`](file:///d:/dev/Giin/docs/pipeline_db_table_definitions.md) | **完了 (Drop 51)** |
+| **CR-BD-02** | 基本DB DDL & パーサー移行 | **全22様式テーブル DDL 実装 & パイプライン出力の基本DB移行**<br>`pipeline/db.py` に共通管理5テーブル拡張＋全22様式テーブル DDL＋`v_base_report_summary` を実装し、`pipeline/forms.py` / `pipeline/extractor.py` の抽出結果を `row_kind` 分類・非破壊 `raw_text` とともに各様式テーブルへ保存する | `pipeline/db.py`<br>`pipeline/forms.py`<br>`pipeline/extractor.py`<br>`run_batch.py` | 構想 |
+| **CR-BD-03** | 統合マスターDB ETL 構築 | **基本DB → 統合マスターDB（非公開/公開二層）抜粋・集計・名寄せ ETL 実装**<br>`political_funds_base.db` の `v_base_report_summary` および各様式テーブル（`row_kind='detail'` 抽出＋`is_other_aggregate=1` 差額補完＋13桁 `entity_id` 推移解決）から `political_funds_private.db` / `political_funds_public.db` を生成する ETL を実装し、既存検証スクリプトの完全一致を確認する | `political_funds_db.py`<br>`pipeline/` | 構想 |
+
+---
+
+## 3. 実装済 Drop一覧（Drop 1 〜 Drop 51）
 
 | Drop ID | 完了日 | 施策名 | 主な変更対象 | 到達成果・定量数値 | ステータス |
 |:---:|:---:|:---|:---|:---|:---:|
+| **Drop 51** | **2026-12-06** | **Track [DP-Base-DB-Architecture]: 全22様式 基本DBテーブル定義書 & 基本DB→統合マスターDB変換アーキテクチャ設計 (`CR-BD-01`)** | `docs/base_db_table_definitions.md` (新規)<br>`docs/pipeline_db_table_definitions.md`<br>`Drops.md` | 1. **全22様式 基本DB定義策定**: `Template/総務省.xlsx`（22シート）・`Template/都道府県.xlsx`（21シート）および `pipeline/form_specs.json` に基づき、共通管理5テーブル（`pdf_files`・`page_jobs`・`entities`・`entity_id_aliases`・`entity_sequences`）＋様式別22テーブル（`form_01_cover`〜`form_20_oath`, `form_1015_no_receipt_expenses`, `form_1016_transfer_purpose`）、共通メタ9列・`row_kind` 二重計上防止・名寄せ8列の完全定義とER図を策定。<br>2. **差分吸収・ETLマッピング定義**: 総務省 `その2（全国）`＋`その13` vs 都道府県 `その2都` の差分を統合ビュー `v_base_report_summary` で吸収し、下流統合マスターDB 11テーブル＋分析ビューへのカラム単位抜粋・集計・`is_other_aggregate` 補完・二層個人情報除外仕様を明文化。 | **【完了】** |
 | **Drop 50** | **2026-12-06** | **Track [Repo-Three-Way-Split]: `FundMesh/AGENTS.md` 新設 & `export_from_giin.py` の `GIIN_DIR` 疎結合化 (`CR-RS-01`)** | `FundMesh/AGENTS.md` (新規)<br>`FundMesh/scripts/export_from_giin.py`<br>`FundMesh/scripts/test_export_from_giin.py`<br>`FundMesh/README.md`<br>`Drops.md` | 1. **リポジトリ間契約の明文化**: `D:\dev\FundMesh\AGENTS.md` を新設し、`D:\dev\Giin\Drops.md` を親マスター文書とする運用および `Giin` からの片方向 2 ファイル参照契約（`data/political_funds_public.db`, `party_colors.js`）を明文化。<br>2. **`GIIN_DIR` 環境変数・CLI 引数対応**: `export_from_giin.py` へ `resolve_giin_dir()` / `resolve_giin_paths()` および `--giin-dir` / `--palette` 引数を追加し、ハードコードされていた `D:\dev\Giin` 絶対パスを「引数 → `GIIN_DIR` → 兄弟フォルダ `../Giin`」の動的解決へ変更。`test_export_from_giin.py`（8/8）・`npm test`・`npm run build` 全合格。 | **【完了】** |
 | **Drop 49** | **2026-12-06** | **Track [Political-Funds-OCR-Quality]: OCR高精度化（小計統一・外周罫線除去・列別制約）＋FundMeshクレンジング＋ABR＋国税庁586万件ローカル索引・13桁統合ID 本番統合 (`CR-OQ-01`, `02`, `04`)** | `pipeline/extractor.py`<br>`pipeline/forms.py`<br>`pipeline/db.py`<br>`pipeline/column_constraints.py` (新規)<br>`pipeline/postprocess.py` (新規)<br>`pipeline/cleansing/` (新規一式)<br>`pipeline/entity_id/` (新規一式)<br>`political_funds_db.py`<br>`run_batch.py`<br>`testing/test_cleansing.py`<br>`testing/test_entity_id.py`<br>`testing/test_abr_and_nta_api.py`<br>`testing/test_pipeline_integration.py` | 1. **OCR前段高精度化 & 列別語彙制約 (`CR-OQ-04`)**: スキャナゴミ除去・外周切り残り罫線白塗り・日付列以降の固定位置マッピングにより「矢作 彰」職業誤読 (`0` → `会社役員`) を解消し、`(小計)`・ページ跨ぎ同一人物グループ統一を実装。さらに `PARSEQ` ONNX出力ロジットへの列別語彙マスク (`amount`/`date`/`occupation`、追加遅延 `+0.47ms/セル`、希少職業安全弁付) を本番統合。<br>2. **FundMeshクレンジング & ABRジオコーダー (`CR-OQ-01`)**: `raw_text` 非破壊のまま住所（郵便番号分離・番地のみ漢数字/ハイフン変換）・氏名（法人格統一・異体字 `entity_key`）・職業（編集距離1一意補正・ページ/表境界引継ぎガード）・同一報告書横断異常値検知を実装。`AbrGeocoderResolver`（SQLiteキャッシュ＋サーキットブレーカ付自動フォールバック）を統合。<br>3. **国税庁586万件ローカル索引 & 13桁統合ID (`CR-OQ-02`)**: `00_zenkoku_all_20261130.zip` より最新 **5,860,838件** をストリーミング索引化（`77.97s`）し、法人番号（13桁）・非法人政治団体 (`D`)・未特定法人 (`U`)・国会議員 (`M`)・個人 (`P`) の5系統13桁IDおよび昇格エイリアス管理を `extracted_rows` / 二層DBへ統合。実PDF 25ページ検証（**98.15s / 3.93秒/p**）で主要寄附者全件の `P` ID 名寄せ・職業統一を確認し、`pytest`（**17/17**）・`run_test_suite.py`（Gate 1〜4）全合格。 | **【完了】** |
 | **Drop 48** | **2026-12-05** | **Track [Political-Funds-OCR-Quality]: 本番パイプライン ハイブリッド NPU 統合（`CR-OQ-07`）& Phase 1/2 NPU PoC（`CR-OQ-05`/`06`）** | `pipeline/ov_backend.py` (新規)<br>`pipeline/extractor.py`<br>`run_batch.py`<br>`requirements.txt`<br>`testing/test_pipeline_batch.py`<br>`scripts/poc_npu_ocr_bench.py`<br>`scripts/poc_npu_embedding_bench.py` | 1. **本番ハイブリッド NPU 統合 (`CR-OQ-07`)**: `OpenVinoDeimDetector` (`CPU`, 静的 `N=1`) ＋ `OpenVinoParseqRecognizer` (`NPU`, `.ov_cache/ndlocr_npu` 永続キャッシュ) を実装し、`NdlOcrEngine` / `run_batch.py` の `--device {auto,npu,cpu}`（デフォルト `auto`：NPU 不可時は ORT CPU へ自動フォールバック）を統合。実 PDF `001010_0026.pdf`（`--limit 3`）で `cpu` (`16.292s`) vs `npu` (`8.187s` = **1.99x**) / `auto` (`8.045s`) 全 **35/35 行 100% 一致**、`test_pipeline_batch.py`（**17/17**）および `run_test_suite.py`（Gate 1〜4）全合格。<br>2. **Phase 1/2 NPU PoC (`CR-OQ-05`/`06`)**: OCR 単体ベンチマーク（12頁/465行クロップ）で `ov_npu` ハイブリッドが **3.01x**（`12.227s`・`58.9 pages/min`・システムCPU `7.1%`・完全一致 `100.0%`）を達成。Embedding 検証（`multilingual-e5-small` 10,000件）で `ov_npu_b16` `37.652s`（**1.55x**・CPU `0.2%`）・`ov_gpu_b16` `18.810s`（**3.11x**）を確認しつつ、汎用 Embedding 単体自動名寄せは偽陽性のため不適（候補検索限定）と判定。 | **【完了】** |
@@ -223,6 +237,15 @@ Giin（国会議員 属性データ可視化ダッシュボード）は当面新
 ---
 
 ## 4. アーカイブ：実装済み一覧（詳細）
+
+### 【Drop 51】Track [DP-Base-DB-Architecture]: 全22様式 基本DBテーブル定義書 & 基本DB→統合マスターDB変換アーキテクチャ設計（2026-12-06）
+- **背景・課題**: 現行の汎用バッチ抽出 DB（`extracted_rows`：22列縦持ち）では、表紙（`その1`）の政治団体区分・活動区域・資金管理団体/国会議員関係政治団体区分・事務担当者情報、総括表（`その2`・`その13`）の収支細目、寄附・パーティーあっせん期間（`その8`・`その12`）、特定パーティー支払者数・開催場所（`その10`）、資産・不動産利用現況（`その17`〜`その19`）、宣誓書・添付確認（`その20`）、`15号様式`・`16号様式` の固有項目をそのまま保持できず、下流統合マスターDBとの責務境界の設計明文化が必要であった。
+- **技術的変更内容**:
+  1. **[`docs/base_db_table_definitions.md`](file:///d:/dev/Giin/docs/base_db_table_definitions.md) 新設**:
+     - `PDF → Pipeline → 基本DB (data/private/political_funds_base.db) → 抜粋・集計・名寄せ・検算 ETL → 統合マスターDB（非公開/公開二層） → Giin / FundMesh` の全体アーキテクチャと各層の機微情報ポリシーを定義。
+     - 共通管理・名寄せ基盤 5 テーブル（`pdf_files`, `page_jobs`, `entities`, `entity_id_aliases`, `entity_sequences`）および全 22 様式テーブル（`form_01_cover`〜`form_20_oath`, `form_1015_no_receipt_expenses`, `form_1016_transfer_purpose`）の全列・制約・インデックス・ER図を策定（`row_kind` による小計/合計/その他一括の分離保持＋原票 `*_raw` 非破壊保持）。
+     - 総務省（`その2（全国）`＋`その3〜6`＋`その13`）と都道府県（`その2都` 左右2カラム並列）の差異を吸収する `v_base_report_summary` ビュー SQL、会計恒等式・`is_other_aggregate = 1` 補完算出式、統合マスター DB 11 テーブル＋分析ビューへのカラム単位マッピング・個人情報物理除外仕様を定義。
+  2. **[`docs/pipeline_db_table_definitions.md`](file:///d:/dev/Giin/docs/pipeline_db_table_definitions.md)・[`Drops.md`](file:///d:/dev/Giin/Drops.md) 連携更新**: 現行抽出 DB と次期基本DBの関係注記および `Track [DP-Base-DB-Architecture]`（`CR-BD-01`〜`03`）を追加。
 
 ### 【Drop 30】Track [Donor-Analytics-And-Privacy-DB]: 二層SQLite DB（非公開/公開分離）・寄附明細抽出・寄附者分析＆個人/団体別逆引きUI（2026-12-01）
 - **背景・課題**: `political_funds_colab_pipeline.py` のスキーマを発展させ、政治団体×国会議員の紐づけおよび収入・支出管理を行う SQLite DB を整備するとともに、Web ダッシュボード上で「政治家全体・政党ごと・政治家ごとの寄附者人数・平均寄附額・職業割合・都道府県割合」と「個人・団体ごとの政党別/政治家別寄附逆引き」を可視化することが求められた。あわせて個人情報保護のため、詳細住所（市区町村以下）は非公開用 DB のみに保持し、公開用 DB および Web サイトには一切露出させない仕組みが必要であった。
