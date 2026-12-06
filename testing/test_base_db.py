@@ -18,14 +18,16 @@ from pipeline.base_db import (
     connect_base_db,
     export_base_db_to_csv,
     init_base_db_schema,
+    resolve_report_page_forms,
     sync_batch_db_to_base_db,
     validate_form02_consistency,
     validate_form13_consistency,
 )
 from pipeline.db import commit_page_result, connect_db, init_schema, register_pdf_files
-from pipeline.extractor import _is_non_form_attachment, _preprocess_horizontal_ltr
+from pipeline.extractor import _inspect_son17_asset_hints, _is_non_form_attachment, _preprocess_horizontal_ltr
 from pipeline.forms import (
     _match_form_by_title,
+    extract_row_amount_candidates,
     is_suspicious_multi_zero_cells,
     join_split_amount_cells,
     parse_form_detail_grid,
@@ -33,6 +35,7 @@ from pipeline.forms import (
     parse_son17_asset_summary,
     parse_son1_cover_structured,
     parse_son2_summary_structured,
+    reconcile_son13_with_summary2,
 )
 
 
@@ -342,6 +345,138 @@ class BaseDbTest(unittest.TestCase):
         self.assertEqual(s13["ordinary_expense_total"], 161429)
         self.assertEqual(s13["political_expense_total"], 2024665)
         self.assertEqual(s13["expense_grand_total"], 2186094)
+
+    def test_multipart_grouping_and_monotonic_form_sequence(self):
+        m1 = _parse_pdf_metadata("2025_総務省_れいわ新選組（１／４）〔表紙、収支の総括表、収入(1)〕.pdf")
+        m2 = _parse_pdf_metadata("2025_総務省_れいわ新選組（２／４）〔収入(2)〕.pdf")
+        self.assertEqual(m1["report_group_key"], m2["report_group_key"])
+        self.assertEqual((m1["part_no"], m1["total_parts"]), (1, 4))
+        self.assertEqual((m2["part_no"], m2["total_parts"]), (2, 4))
+
+        h1 = _parse_pdf_metadata("2025_北海道_1012_日本共産党石狩地区委員会(その1) (PDF 2.31MB).pdf")
+        h2 = _parse_pdf_metadata("2025_北海道_1012_日本共産党石狩地区委員会(その2) (PDF 2.2MB).pdf")
+        self.assertEqual(h1["report_group_key"], h2["report_group_key"])
+        self.assertEqual((h1["part_no"], h2["part_no"]), (1, 2))
+
+        hyogo = _parse_pdf_metadata("2025_兵庫県_21世紀研究所(011025).pdf")
+        self.assertEqual((hyogo["part_no"], hyogo["total_parts"]), (1, 1))
+        self.assertIn("011025", hyogo["org_name_listed"])
+
+        pages_info = [
+            {"part_no": 1, "page_no": 1, "detected_form_no": None, "row_form_no": None, "is_attachment": 0, "has_rows": True, "raw_text_hint": ""},
+            {"part_no": 1, "page_no": 2, "detected_form_no": 2, "row_form_no": 2, "is_attachment": 0, "has_rows": True, "raw_text_hint": ""},
+            {"part_no": 1, "page_no": 3, "detected_form_no": 7, "row_form_no": 7, "is_attachment": 0, "has_rows": True, "raw_text_hint": ""},
+            {"part_no": 2, "page_no": 1, "detected_form_no": None, "row_form_no": None, "is_attachment": 0, "has_rows": True, "raw_text_hint": ""},
+            {"part_no": 2, "page_no": 2, "detected_form_no": 7, "row_form_no": 7, "is_attachment": 0, "has_rows": True, "raw_text_hint": ""},
+            {"part_no": 2, "page_no": 3, "detected_form_no": 15, "row_form_no": 15, "is_attachment": 0, "has_rows": True, "raw_text_hint": ""},
+            {"part_no": 2, "page_no": 4, "detected_form_no": 1, "row_form_no": 1, "is_attachment": 0, "has_rows": True, "raw_text_hint": "資産等の有無"},
+            {"part_no": 2, "page_no": 5, "detected_form_no": 7, "row_form_no": None, "is_attachment": 0, "has_rows": True, "raw_text_hint": ""},
+            {"part_no": 2, "page_no": 6, "detected_form_no": 20, "row_form_no": None, "is_attachment": 0, "has_rows": False, "raw_text_hint": "宣誓書"},
+            {"part_no": 2, "page_no": 7, "detected_form_no": None, "row_form_no": None, "is_attachment": 1, "has_rows": False, "raw_text_hint": "政治資金監査報告書"},
+        ]
+        resolved = resolve_report_page_forms(pages_info)
+        # p1=1, continuation across part 2 page 1 -> 7, (その17) misread as 1 -> 17, 7 after 15 -> 17, oath -> 20, audit -> 0
+        self.assertEqual(resolved, [1, 2, 7, 7, 7, 15, 17, 17, 20, 0])
+
+    def test_son20_not_discarded_as_attachment_and_son17_title(self):
+        oath_txt = "宣誓書 添付書類（領収書等の写し・政治資金監査報告書・確認書）"
+        self.assertFalse(_is_non_form_attachment(oath_txt))
+        self.assertEqual(_match_form_by_title(oath_txt), 20)
+        self.assertEqual(_match_form_by_title("資産等の有無 資産等の項目別区分"), 17)
+        self.assertTrue(_is_non_form_attachment("政治資金監査報告書 1 監査の概要"))
+
+    def test_son2_candidate_and_equation_solver(self):
+        self.assertEqual(join_split_amount_cells(["2,938,2098"]), 2938209)
+        self.assertEqual(join_split_amount_cells(["1 0 0", "○ ○ ○"]), 100000)
+        self.assertIn(761056, extract_row_amount_candidates(["761.056 -57 204"]))
+        self.assertIn(4348354, extract_row_amount_candidates(["4.348,354 4,538206"]))
+
+        # Double-strikethrough + trailing border digit reconciled by both equations
+        grid = [
+            [("収入総額", 0.99), ("5,109,410", 0.99)],
+            [("(前年からの繰越額)", 0.99), ("5,109,410", 0.99)],
+            [("(本年の収入額)", 0.99), ("0", 0.99)],
+            [("支出総額", 0.99), ("761.056 -57 204", 0.99)],
+            [("翌年への繰越額", 0.99), ("4.348,354 4,538206", 0.99)],
+        ]
+        s2 = parse_son2_summary_structured(grid)
+        self.assertEqual(s2["total_income"], 5109410)
+        self.assertEqual(s2["total_expense"], 761056)
+        self.assertEqual(s2["carry_over_next"], 4348354)
+
+        # Split-box leading '111' border vs real leading '11'
+        grid_split = [
+            [("収入総額", 0.99), ("4 5", 0.99), ("3 5 7", 0.99), ("2 1 0", 0.99)],
+            [("(前年からの繰越額)", 0.99), ("2 9", 0.99), ("7 9 5", 0.99), ("0 0 0", 0.99)],
+            [("(本年の収入額)", 0.99), ("1 5", 0.99), ("5 6 2", 0.99), ("2 1 0", 0.99)],
+            [("支出総額", 0.99), ("1", 0.99), ("1 1", 0.99), ("0 3 1", 0.99), ("3 6 1", 0.99)],
+            [("翌年への繰越額", 0.99), ("3 4", 0.99), ("3 2 5", 0.99), ("8 4 9", 0.99)],
+        ]
+        s2_split = parse_son2_summary_structured(grid_split)
+        self.assertEqual(s2_split["total_expense"], 11031361)
+
+    def test_son17_pixel_yes_no_hints(self):
+        import numpy as np
+
+        img = np.full((120, 320, 3), 255, dtype=np.uint8)
+        # Header row + 2 item rows: ア marked in 無 (col 2), イ marked in 有 (col 1)
+        boxes = [
+            [(10, 10, 200, 38), (205, 10, 250, 38), (255, 10, 300, 38)],
+            [(10, 42, 200, 74), (205, 42, 250, 74), (255, 42, 300, 74)],
+            [(10, 78, 200, 110), (205, 78, 250, 110), (255, 78, 300, 110)],
+        ]
+        rec_grid = [
+            [("資産等の項目別区分", 0.99), ("有", 0.99), ("無", 0.99)],
+            [("ア 土地", 0.99), ("□", 0.60), ("Z", 0.40)],
+            [("イ 建物", 0.99), ("V", 0.40), ("□", 0.60)],
+        ]
+        # Draw solid mark in ア-無 (220..235 in row 1 col 2 -> x=265..290, y=48..68)
+        img[48:68, 265:290, :] = 0
+        # Draw solid mark in イ-有 (row 2 col 1 -> x=215..240, y=84..104)
+        img[84:104, 215:240, :] = 0
+        hints = _inspect_son17_asset_hints(img, boxes, rec_grid)
+        self.assertEqual(hints.get("ア"), 0)
+        self.assertEqual(hints.get("イ"), 1)
+        rows17, _ = parse_son17_asset_summary(rec_grid, asset_hints=hints)
+        by_key = {r["item_key"]: r["has_asset"] for r in rows17}
+        self.assertEqual(by_key["ア"], 0)
+        self.assertEqual(by_key["イ"], 1)
+
+    def test_solver_never_overwrites_zero_or_anchored_son13(self):
+        # Pattern 1 (ID=3087): explicit carry_over_prev=0 must never be overwritten while
+        # income_current_year corrupted as '-2,100,0000' -> 2,100,000 is repaired to 12,100,000.
+        grid_3087 = [
+            [("収", 0.99), ("入 総 額", 0.99), ("12, 100,0000", 0.99)],
+            [("(前年からの繰越額)", 0.99), ("0", 0.99)],
+            [("(本年の収入額)", 0.99), ("-2,100,0000", 0.99)],
+            [("支", 0.99), ("出 総 額", 0.99), ("1, 158, 560", 0.99)],
+            [("翌", 0.99), ("年への繰越額", 0.99), ("10,941,440", 0.99)],
+            [("金額", 0.99), ("0", 0.99)],
+            [("(ウ)政治団体からの寄附", 0.99), ("12,000,0000", 0.99)],
+            [("小 計", 0.99), ("12,100,0000", 0.99)],
+            [("合計", 0.99), ("12,100,0000", 0.99)],
+        ]
+        s2_3087 = parse_son2_summary_structured(grid_3087)
+        self.assertEqual(s2_3087["carry_over_prev"], 0)
+        self.assertEqual(s2_3087["income_current_year"], 12100000)
+        self.assertEqual(s2_3087["total_income"], 12100000)
+        self.assertEqual(s2_3087["total_expense"], 1158560)
+        self.assertEqual(s2_3087["carry_over_next"], 10941440)
+
+        # Pattern 2 (ID=41639): primary (12691, 50000, 152691) must not collapse to secondary (2691, 50000, 52691)
+        # before or after anchoring against Form 2 total_expense=152691.
+        grid_41639 = [
+            [("小 計", 0.99), ("1", 0.99), ("2", 0.99), ("6 9 1", 0.99)],
+            [("2政治活動費 (1)組費", 0.99), ("5 0", 0.99), ("0 0 0", 0.99)],
+            [("小 計", 0.99), ("5 0", 0.99), ("0 0 0", 0.99)],
+            [("合 計", 0.99), ("1 5 2", 0.99), ("6 9 1", 0.99)],
+        ]
+        s13_41639 = parse_son13_expense_summary_structured(grid_41639)
+        self.assertEqual(s13_41639["ordinary_expense_total"], 12691)
+        self.assertEqual(s13_41639["expense_grand_total"], 152691)
+        reconcile_son13_with_summary2(s13_41639, 152691)
+        self.assertEqual(s13_41639["expense_grand_total"], 152691)
+        self.assertEqual(s13_41639["ordinary_expense_total"], 12691)
 
 
 if __name__ == "__main__":

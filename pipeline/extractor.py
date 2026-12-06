@@ -43,6 +43,8 @@ class PageExtractionResult:
     page_total: Optional[int] = None
     has_red_stamp: bool = False
     cell_count: int = 0
+    detected_form_no: Optional[int] = None
+    is_attachment: bool = False
 
 
 class PdfDocumentCache:
@@ -995,6 +997,9 @@ def _is_non_form_attachment(text: str) -> bool:
     norm = re.sub(r"\s+", "", unicodedata.normalize("NFKC", text or ""))
     if not norm:
         return False
+    # その20 (宣誓書) embeds a checklist mentioning 政治資金監査報告書/確認書; never treat it as an attachment
+    if "宣誓書" in norm or "その20" in norm or ("添付書類" in norm and "領収書等の写し" in norm):
+        return False
     if any(k in norm for k in ("政治資金監査報告書", "政治資金監査意見書", "監査意見書")):
         return True
     if ("(別紙)" in norm or re.search(r"別紙[1-9０-９]", norm)) and "第16号様式" not in norm:
@@ -1041,6 +1046,158 @@ def _inspect_checkbox_fill(crop: np.ndarray) -> Optional[int]:
     return best_score
 
 
+def _build_2d_text_grid_from_plumber_page(p_page: Any) -> List[List[Tuple[str, float]]]:
+    """Reconstruct a 2D row-and-column text grid using pdfplumber word bounding boxes."""
+    try:
+        words = p_page.extract_words(x_tolerance=3, y_tolerance=3, keep_blank_chars=False) or []
+    except Exception:
+        words = []
+    if not words:
+        return []
+
+    items = []
+    for w in words:
+        txt = normalize_text(w.get("text"))
+        if not txt:
+            continue
+        x0 = float(w.get("x0", 0.0))
+        x1 = float(w.get("x1", x0))
+        top = float(w.get("top", 0.0))
+        bot = float(w.get("bottom", top))
+        cy = (top + bot) * 0.5
+        h = max(4.0, bot - top)
+        items.append((cy, x0, x1, h, txt))
+    if not items:
+        return []
+
+    items.sort(key=lambda t: (t[0], t[1]))
+    bands: List[Tuple[float, float, List[Tuple[float, float, str]]]] = []
+    for cy, x0, x1, h, txt in items:
+        if bands:
+            b_cy, b_h, b_words = bands[-1]
+            if abs(cy - b_cy) <= max(6.0, max(b_h, h) * 0.55):
+                n_w = len(b_words)
+                new_cy = (b_cy * n_w + cy) / (n_w + 1)
+                bands[-1] = (new_cy, max(b_h, h), b_words + [(x0, x1, txt)])
+                continue
+        bands.append((cy, h, [(x0, x1, txt)]))
+
+    grid: List[List[Tuple[str, float]]] = []
+    for _cy, _h, b_words in bands:
+        b_words.sort(key=lambda t: t[0])
+        cells: List[Tuple[str, float]] = []
+        cur_txt = b_words[0][2]
+        prev_x1 = b_words[0][1]
+        for x0, x1, txt in b_words[1:]:
+            if x0 - prev_x1 < 14.0:
+                cur_txt = f"{cur_txt} {txt}"
+            else:
+                cells.append((cur_txt, 1.0))
+                cur_txt = txt
+            prev_x1 = max(prev_x1, x1)
+        cells.append((cur_txt, 1.0))
+        grid.append(cells)
+    return grid
+
+
+def _inspect_son17_asset_hints(
+    img_bgr: Optional[np.ndarray],
+    cells_grid: List[List[Tuple[int, int, int, int]]],
+    recognized_grid: List[List[Tuple[str, float]]],
+) -> Dict[str, int]:
+    """Detect 有 (1) vs 無 (0) marks in その17 rows by comparing OpenCV cell pixel densities."""
+    hints: Dict[str, int] = {}
+    if img_bgr is None or img_bgr.size == 0 or not cells_grid or not recognized_grid:
+        return hints
+
+    h, w = img_bgr.shape[:2]
+    col_yes: Optional[int] = None
+    col_no: Optional[int] = None
+    for row_texts in recognized_grid:
+        comp_cells = [re.sub(r"\s+", "", unicodedata.normalize("NFKC", c[0] or "")) for c in row_texts]
+        if "有" in comp_cells and "無" in comp_cells:
+            col_yes = comp_cells.index("有")
+            col_no = comp_cells.index("無")
+            break
+
+    if col_yes is None:
+        for r_boxes in cells_grid:
+            if len(r_boxes) >= 3:
+                for c_idx in range(1, len(r_boxes) - 1):
+                    w1 = r_boxes[c_idx][2] - r_boxes[c_idx][0]
+                    w2 = r_boxes[c_idx + 1][2] - r_boxes[c_idx + 1][0]
+                    if 18 <= w1 <= int(w * 0.14) and 18 <= w2 <= int(w * 0.14):
+                        col_yes, col_no = c_idx, c_idx + 1
+                        break
+            if col_yes is not None:
+                break
+
+    if col_yes is None or col_no is None:
+        return hints
+
+    son17_pats: Tuple[Tuple[str, str], ...] = (
+        ("ア", r"^(?:\(ア\)|ア[\s　.])|土地(?!の賃借権)"),
+        ("イ", r"^(?:\(イ\)|イ[\s　.])|建物(?!の所有)"),
+        ("ウ", r"^(?:\(ウ\)|ウ[\s　.])|地上権|賃借権"),
+        ("エ", r"^(?:\(エ\)|エ[\s　.])|動産"),
+        ("オ", r"^(?:\(オ\)|オ[\s　.])|預金|貯金"),
+        ("カ", r"^(?:\(カ\)|カ[\s　.])|金銭信託|金.*信託|力金"),
+        ("キ", r"^(?:\(キ\)|キ[\s　.])|有価証券|証\s*券"),
+        ("ク", r"^(?:\(ク\)|ク[\s　.])|出資による権利"),
+        ("ケ", r"^(?:\(ケ\)|ケ[\s　.])|貸付金"),
+        ("コ", r"^(?:\(コ\)|コ[\s　.])|敷金"),
+        ("サ", r"^(?:\(サ\)|サ[\s　.])|施設の利用|利用に関する権"),
+        ("シ", r"^(?:\(シ\)|シ[\s　.])|借入金"),
+    )
+
+    def _interior_ink_ratio(crop: np.ndarray) -> float:
+        ch_c, cw_c = crop.shape[:2]
+        if ch_c < 10 or cw_c < 10:
+            return 0.0
+        pad_x = max(4, cw_c // 6)
+        pad_y = max(4, ch_c // 6)
+        if cw_c - 2 * pad_x < 4 or ch_c - 2 * pad_y < 4:
+            return 0.0
+        roi = crop[pad_y : ch_c - pad_y, pad_x : cw_c - pad_x]
+        gray = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY) if roi.ndim == 3 else roi
+        _, bin_inv = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV | cv2.THRESH_OTSU)
+        return float(np.count_nonzero(bin_inv)) / float(bin_inv.size)
+
+    for r_boxes, r_texts in zip(cells_grid, recognized_grid):
+        if max(col_yes, col_no) >= len(r_boxes):
+            continue
+        row_label = re.sub(r"\s+", "", unicodedata.normalize("NFKC", " ".join(c[0] or "" for c in r_texts[:col_yes])))
+        matched_key: Optional[str] = None
+        for ikey, pat in son17_pats:
+            if re.search(pat, row_label):
+                matched_key = ikey
+                break
+        if matched_key is None or matched_key in hints:
+            continue
+
+        x1y, y1y, x2y, y2y = r_boxes[col_yes]
+        x1n, y1n, x2n, y2n = r_boxes[col_no]
+        crop_y = img_bgr[y1y:y2y, x1y:x2y]
+        crop_n = img_bgr[y1n:y2n, x1n:x2n]
+        sy = _inspect_checkbox_fill(crop_y)
+        sn = _inspect_checkbox_fill(crop_n)
+        if sy == 1 and sn != 1:
+            hints[matched_key] = 1
+            continue
+        if sn == 1 and sy != 1:
+            hints[matched_key] = 0
+            continue
+
+        ry = _interior_ink_ratio(crop_y)
+        rn = _interior_ink_ratio(crop_n)
+        if max(ry, rn) >= 0.012:
+            if ry >= max(rn * 1.45, rn + 0.008):
+                hints[matched_key] = 1
+            elif rn >= max(ry * 1.45, ry + 0.008):
+                hints[matched_key] = 0
+    return hints
+
+
 def _extract_cover_left_lines_and_checkbox_hints(
     img_bgr: np.ndarray,
     cells_grid: List[List[Tuple[int, int, int, int]]],
@@ -1050,21 +1207,37 @@ def _extract_cover_left_lines_and_checkbox_hints(
     """Recover open-layout left-half lines (address, rep, treasurer) & checkbox states on その1表紙."""
     left_lines: List[str] = []
     checkbox_hints: Dict[str, int] = {}
-    if img_bgr is None or img_bgr.size == 0 or not cells_grid:
+    if img_bgr is None or img_bgr.size == 0:
         return left_lines, checkbox_hints
 
     h, w = img_bgr.shape[:2]
-    all_x1 = [box[0] for row in cells_grid for box in row]
-    right_x1 = min(all_x1) if all_x1 else w
+    all_x1 = [box[0] for row in (cells_grid or []) for box in row]
+    mid_cands = [x for x in all_x1 if w * 0.35 <= x <= w * 0.65]
+    if mid_cands:
+        left_end_x = int(min(mid_cands))
+    else:
+        raw_min = min(all_x1) if all_x1 else 0
+        left_end_x = int(raw_min) if raw_min > w * 0.35 else int(w * 0.54)
     cell_fn = getattr(ocr_engine, "recognize_cell", ocr_engine.recognize_region)
 
-    # 1. Left-half line extraction when table detector captured only the right checkbox grid
-    if right_x1 > w * 0.30:
-        left_crop = img_bgr[:, :right_x1].copy()
+    # 1. Left-half line extraction with label/value vertical-divider splitting
+    if left_end_x > w * 0.30:
+        left_crop = img_bgr[:, :left_end_x].copy()
         gray = cv2.cvtColor(left_crop, cv2.COLOR_BGR2GRAY)
         _, bin_inv = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV | cv2.THRESH_OTSU)
         h_lines = cv2.morphologyEx(bin_inv, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (90, 1)))
         v_lines = cv2.morphologyEx(bin_inv, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, 70)))
+
+        # Locate an inner vertical border separating printed field labels (e.g. '1政治団体の名称') from values
+        label_div_x: Optional[int] = None
+        v_col_sums = (v_lines > 0).sum(axis=0)
+        x_lo = int(left_end_x * 0.22)
+        x_hi = int(left_end_x * 0.46)
+        if x_hi > x_lo:
+            best_rel = int(np.argmax(v_col_sums[x_lo:x_hi]))
+            if int(v_col_sums[x_lo + best_rel]) >= int(h * 0.20):
+                label_div_x = x_lo + best_rel
+
         line_mask = cv2.bitwise_or(h_lines, v_lines)
         line_mask = cv2.dilate(line_mask, np.ones((3, 3), np.uint8), iterations=1)
         clean_bin = cv2.bitwise_and(bin_inv, cv2.bitwise_not(line_mask))
@@ -1102,13 +1275,22 @@ def _extract_cover_left_lines_and_checkbox_hints(
             for x_val in xs_active[1:]:
                 xi = int(x_val)
                 if xi - prev_x >= 45:
-                    segments.append((max(0, seg_start - 6), min(right_x1, prev_x + 6)))
+                    segments.append((max(0, seg_start - 6), min(left_end_x, prev_x + 6)))
                     seg_start = xi
                 prev_x = xi
-            segments.append((max(0, seg_start - 6), min(right_x1, prev_x + 6)))
+            segments.append((max(0, seg_start - 6), min(left_end_x, prev_x + 6)))
+
+            # Split any segment straddling the label/value vertical border so label words never taint value crops
+            split_segments: List[Tuple[int, int]] = []
+            for sx1, sx2 in segments:
+                if label_div_x is not None and sx1 + 12 < label_div_x < sx2 - 12:
+                    split_segments.append((sx1, max(sx1 + 4, label_div_x - 3)))
+                    split_segments.append((min(sx2 - 4, label_div_x + 4), sx2))
+                else:
+                    split_segments.append((sx1, sx2))
 
             seg_texts: List[str] = []
-            for sx1, sx2 in segments:
+            for sx1, sx2 in split_segments:
                 if sx2 - sx1 < 8:
                     continue
                 seg_crop = clean_bgr[y1:y2, sx1:sx2]
@@ -1136,7 +1318,7 @@ def _extract_cover_left_lines_and_checkbox_hints(
         ("is_cat_other_branch", r"その他の政治団体の支部"),
         ("is_cat_other", r"その他の政治団体(?!の支部)"),
     )
-    for row_boxes, row_texts in zip(cells_grid, recognized_grid):
+    for row_boxes, row_texts in zip(cells_grid or [], recognized_grid or []):
         for (x1, y1, x2, y2), (txt, _cf) in zip(row_boxes, row_texts):
             comp = re.sub(r"[\s□■☑☐●◆区レL\.]+", "", unicodedata.normalize("NFKC", txt or ""))
             if not comp:
@@ -1158,6 +1340,7 @@ def _route_grid_by_form(
     fallback_text: str = "",
     left_lines: Optional[List[str]] = None,
     checkbox_hints: Optional[Dict[str, int]] = None,
+    asset_hints: Optional[Dict[str, int]] = None,
 ) -> Tuple[List[Dict[str, Any]], Optional[int]]:
     if _is_non_form_attachment(fallback_text):
         return [], None
@@ -1218,7 +1401,7 @@ def _route_grid_by_form(
     if form_no == 13:
         return parse_son13_expense_summary(grid)
     if form_no == 17:
-        return parse_son17_asset_summary(grid, fallback_text=fallback_text)
+        return parse_son17_asset_summary(grid, fallback_text=fallback_text, asset_hints=asset_hints)
     if form_no == 20:
         return parse_son20_oath(grid, fallback_text=fallback_text)
     if form_no == 1015:
@@ -1286,7 +1469,13 @@ def extract_page_raw(
         all_raw_rows: List[Dict[str, Any]] = []
         page_total: Optional[int] = None
 
-        if tables:
+        grid_2d = _build_2d_text_grid_from_plumber_page(p_page)
+        if grid_2d and (not tables or form_no in (1, 2, 13, 17, 20)):
+            cell_count = sum(len(r) for r in grid_2d)
+            rows, tbl_total = _route_grid_by_form(form_no, grid_2d, fallback_text=page_text)
+            all_raw_rows.extend(rows)
+            page_total = tbl_total
+        elif tables:
             cell_count = sum(len(r) for tbl in tables for r in tbl)
             for tbl in tables:
                 grid = [[((cell or ""), 1.0) for cell in r] for r in tbl]
@@ -1308,6 +1497,8 @@ def extract_page_raw(
             page_total=page_total,
             has_red_stamp=False,
             cell_count=cell_count,
+            detected_form_no=form_no,
+            is_attachment=_is_non_form_attachment(page_text),
         )
 
     # Step 1b: Scanned image page -> render at 300 DPI via cached pypdfium2
@@ -1355,16 +1546,20 @@ def extract_page_raw(
             form_no = parse_sono_number_from_text(header_preview) or _match_form_by_title(header_preview)
         left_lines: Optional[List[str]] = None
         checkbox_hints: Optional[Dict[str, int]] = None
+        asset_hints: Optional[Dict[str, int]] = None
         if form_no == 1:
             left_lines, checkbox_hints = _extract_cover_left_lines_and_checkbox_hints(
                 img_bgr, cells_grid, recognized_grid, ocr_engine
             )
+        elif form_no == 17:
+            asset_hints = _inspect_son17_asset_hints(img_bgr, cells_grid, recognized_grid)
         raw_rows, page_total = _route_grid_by_form(
             form_no,
             recognized_grid,
             fallback_text=header_preview,
             left_lines=left_lines,
             checkbox_hints=checkbox_hints,
+            asset_hints=asset_hints,
         )
         return PageExtractionResult(
             source_type="ocr",
@@ -1372,6 +1567,8 @@ def extract_page_raw(
             page_total=page_total,
             has_red_stamp=has_red_stamp,
             cell_count=cell_count,
+            detected_form_no=form_no,
+            is_attachment=_is_non_form_attachment(header_preview),
         )
 
     # Fallback when no table borders exist: full-page stamp check + region OCR
@@ -1388,6 +1585,8 @@ def extract_page_raw(
         page_total=page_total,
         has_red_stamp=page_stamped,
         cell_count=len(lines),
+        detected_form_no=form_no,
+        is_attachment=_is_non_form_attachment(full_txt),
     )
 
 
@@ -1419,15 +1618,22 @@ def extract_structured_form_page(
     recognized_grid: List[List[Tuple[str, float]]] = []
     left_lines: Optional[List[str]] = None
     checkbox_hints: Optional[Dict[str, int]] = None
+    asset_hints: Optional[Dict[str, int]] = None
 
-    if has_text and tables:
+    if has_text:
+        with pdfplumber.open(file_path) as pdoc:
+            if 1 <= page_no <= len(pdoc.pages):
+                grid_2d = _build_2d_text_grid_from_plumber_page(pdoc.pages[page_no - 1])
+                if grid_2d and (not tables or form_no in (1, 2, 13, 17, 20)):
+                    recognized_grid = grid_2d
+    if has_text and not recognized_grid and tables:
         for tbl in tables:
             recognized_grid.extend([[((c or ""), 1.0) for c in r] for r in tbl])
-    elif has_text:
+    elif has_text and not recognized_grid:
         lines = [ln.strip() for ln in page_text.splitlines() if ln.strip()]
         recognized_grid = [[(ln, 1.0) for ln in re.split(r"\s{2,}", line)] for line in lines]
 
-    # For その1 and その17 (checkboxes drawn as vector boxes), render and OCR grid cells directly
+    # Render image only when PDF lacks usable text OR to inspect vector checkboxes / 有無 boxes
     if not has_text or form_no in (1, 17):
         pdoc_img = pdfium.PdfDocument(file_path)
         try:
@@ -1436,20 +1642,34 @@ def extract_structured_form_page(
                 pil_img = bitmap.to_pil().convert("RGB")
                 img_bgr = np.ascontiguousarray(np.array(pil_img)[:, :, ::-1])
                 cells_grid = detect_table_cells(img_bgr)
-                if cells_grid and ((not has_text) or form_no in (1, 17)) and ocr_engine is not None:
+                ocr_img_grid: List[List[Tuple[str, float]]] = []
+                if cells_grid and ocr_engine is not None:
                     cell_fn = getattr(ocr_engine, "recognize_cell", ocr_engine.recognize_region)
-                    recognized_grid = [
+                    ocr_img_grid = [
                         [_call_cell_ocr(cell_fn, img_bgr[y1:y2, x1:x2], "free") for (x1, y1, x2, y2) in rboxes]
                         for rboxes in cells_grid
                     ]
-                if form_no == 1 and cells_grid and ocr_engine is not None:
-                    left_lines, checkbox_hints = _extract_cover_left_lines_and_checkbox_hints(
-                        img_bgr, cells_grid, recognized_grid, ocr_engine
-                    )
-                elif not has_text and not cells_grid and ocr_engine is not None:
+                if not has_text and ocr_img_grid:
+                    recognized_grid = ocr_img_grid
+
+                if form_no == 1 and ocr_engine is not None:
+                    grid_for_hints = ocr_img_grid or recognized_grid
+                    if not has_text:
+                        left_lines, checkbox_hints = _extract_cover_left_lines_and_checkbox_hints(
+                            img_bgr, cells_grid, grid_for_hints, ocr_engine
+                        )
+                    else:
+                        # Text-layer PDF: preserve crisp embedded left text; only extract checkbox fill states
+                        _ignored_lines, checkbox_hints = _extract_cover_left_lines_and_checkbox_hints(
+                            img_bgr, cells_grid, grid_for_hints, ocr_engine
+                        )
+                elif form_no == 17 and cells_grid:
+                    asset_hints = _inspect_son17_asset_hints(img_bgr, cells_grid, ocr_img_grid or recognized_grid)
+                if not has_text and ocr_engine is not None and (not cells_grid or form_no == 20):
                     full_txt, full_conf = ocr_engine.recognize_region(img_bgr)
                     page_text = full_txt
-                    recognized_grid = [[(ln.strip(), full_conf)] for ln in full_txt.splitlines() if ln.strip()]
+                    if not cells_grid:
+                        recognized_grid = [[(ln.strip(), full_conf)] for ln in full_txt.splitlines() if ln.strip()]
         finally:
             try:
                 pdoc_img.close()
@@ -1471,7 +1691,7 @@ def extract_structured_form_page(
     if form_no == 13:
         return {"form_no": 13, "data": parse_son13_expense_summary_structured(recognized_grid, fallback_text=page_text)}
     if form_no == 17:
-        rows17, _ = parse_son17_asset_summary(recognized_grid, fallback_text=page_text)
+        rows17, _ = parse_son17_asset_summary(recognized_grid, fallback_text=page_text, asset_hints=asset_hints)
         return {"form_no": 17, "data": rows17}
     if form_no == 20:
         rows20, _ = parse_son20_oath(recognized_grid, fallback_text=page_text)
