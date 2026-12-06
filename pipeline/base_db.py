@@ -999,6 +999,17 @@ def resolve_report_page_forms(pages_info: Sequence[Dict[str, Any]]) -> List[Opti
 
         chosen_fn = det_fn if det_fn is not None else row_fn
         weight = 2 if det_fn is not None else 1
+        # Guard against その16 false promotion on その15 continuation pages lacking grant/branch wording
+        if chosen_fn == 16:
+            if "政治活動費の内訳" in hint:
+                chosen_fn = 15
+            elif hint and not any(k in hint for k in ("交付金", "本部", "供与", "16号")):
+                has_later_15_or_16 = any(
+                    pages_info[k].get("detected_form_no") in (15, 16)
+                    for k in range(i + 1, n)
+                )
+                if has_later_15_or_16 or (i > 0 and any(k in raw_hints[i - 1] for k in ("政治活動費", "その他の支出"))):
+                    chosen_fn = None
         ord_val = _form_to_ordinal(chosen_fn)
         if ord_val == 1:
             ord_val = None
@@ -1568,11 +1579,11 @@ def _append_flag(flags_json: Optional[str], flag_name: str) -> str:
     return json.dumps(arr, ensure_ascii=False)
 
 
-def _detail_row_candidates_from_raw(row: sqlite3.Row) -> List[int]:
+def _detail_row_candidates_from_raw(row: sqlite3.Row, max_val: Optional[int] = None) -> List[int]:
     """Re-derive ordered unique candidate amounts for cross-form subset-sum reconciliation."""
     cands: List[int] = []
     cur_amt = row["amount"]
-    if cur_amt is not None:
+    if cur_amt is not None and (max_val is None or int(cur_amt) <= max_val):
         cands.append(int(cur_amt))
     raw_t = row["raw_text"] or ""
     rk = row["row_kind"] or "detail"
@@ -1592,11 +1603,14 @@ def _detail_row_candidates_from_raw(row: sqlite3.Row) -> List[int]:
             amt_slice.append(p)
     else:
         for p in parts:
-            if _DATE_CELL_RE.search(p):
-                prefix = p[: _DATE_CELL_RE.search(p).start()].strip()
-                if prefix and re.search(r"\d", prefix):
-                    amt_slice.append(prefix)
-                break
+            md = _DATE_CELL_RE.search(p)
+            if md:
+                prefix = p[: md.start()].strip()
+                rem_len = len(re.sub(r"\s+", "", prefix + p[md.end() :]))
+                if rem_len <= 12 or not any(_DATE_CELL_RE.search(q) and q != p for q in parts):
+                    if prefix and re.search(r"\d", prefix):
+                        amt_slice.append(prefix)
+                    break
             amt_slice.append(p)
         if len(amt_slice) >= 2:
             # Skip leading index/label tokens when no date split trimmed the head
@@ -1604,15 +1618,77 @@ def _detail_row_candidates_from_raw(row: sqlite3.Row) -> List[int]:
                 amt_slice = amt_slice[1:]
 
     if amt_slice:
-        for cv in extract_row_amount_candidates(amt_slice, allow_zero=(rk == "other_aggregate"), include_summary_trims=False):
-            if cv not in cands:
-                cands.append(cv)
+        for trim_mode in (False, True):
+            for cv in extract_row_amount_candidates(amt_slice, allow_zero=(rk == "other_aggregate"), include_summary_trims=trim_mode):
+                if (max_val is None or cv <= max_val) and cv not in cands:
+                    cands.append(cv)
         if rk == "other_aggregate":
             amt_raw = " ".join(amt_slice).strip()
             if not re.search(r"[,，円千百万]", amt_raw):
                 if 0 not in cands:
                     cands.append(0)
+    if not cands and cur_amt is not None:
+        cands.append(int(cur_amt))
     return cands
+
+
+def _dedup_superseded_duplicate_pages(
+    t_conn: sqlite3.Connection,
+    table_name: str,
+    report_uid: int,
+    target_total: Optional[int],
+) -> bool:
+    """Suppress an earlier duplicate page (re-submitted corrected sheet) when removing it matches target_total."""
+    if target_total is None or target_total <= 0:
+        return False
+    rows = t_conn.execute(
+        f"SELECT id, page_no, row_kind, date_str, amount, confidence_flags FROM {table_name} "
+        "WHERE report_uid = ? AND row_kind IN ('detail', 'other_aggregate') ORDER BY page_no, row_index, id",
+        (report_uid,),
+    ).fetchall()
+    if not rows:
+        return False
+    total_cur = sum(int(r["amount"] or 0) for r in rows)
+    if total_cur <= target_total:
+        return False
+
+    by_page: Dict[int, List[sqlite3.Row]] = {}
+    for r in rows:
+        by_page.setdefault(int(r["page_no"]), []).append(r)
+    pages = sorted(by_page.keys())
+    if len(pages) < 2:
+        return False
+
+    def _sig(rlist: List[sqlite3.Row]) -> Tuple[Tuple[str, str, int], ...]:
+        return tuple((str(x["row_kind"]), str(x["date_str"] or ""), int(x["amount"] or 0)) for x in rlist)
+
+    superseded_pages: List[int] = []
+    removed_sum = 0
+    for idx_e, p_early in enumerate(pages):
+        r_early = by_page[p_early]
+        if len(r_early) < 2:
+            continue
+        p_sum = sum(int(x["amount"] or 0) for x in r_early)
+        if p_sum <= 0:
+            continue
+        sig_e = _sig(r_early)
+        if any(_sig(by_page[p_late]) == sig_e for p_late in pages[idx_e + 1 :]):
+            superseded_pages.append(p_early)
+            removed_sum += p_sum
+            if total_cur - removed_sum == target_total:
+                break
+
+    if not superseded_pages or total_cur - removed_sum != target_total:
+        return False
+
+    for p_dup in superseded_pages:
+        for r in by_page[p_dup]:
+            new_flags = _append_flag(r["confidence_flags"], "SUPERSEDED_DUPLICATE_PAGE")
+            t_conn.execute(
+                f"UPDATE {table_name} SET row_kind = 'total', confidence_flags = ? WHERE id = ?",
+                (new_flags, int(r["id"])),
+            )
+    return True
 
 
 def _reconcile_report_cross_forms(t_conn: sqlite3.Connection, report_uid: int) -> None:
@@ -1653,7 +1729,16 @@ def _reconcile_report_cross_forms(t_conn: sqlite3.Connection, report_uid: int) -
             s2_don_ref = int(d_sub)
 
         if s2_don_ref is not None and s7_sum != s2_don_ref and f7_active:
-            cands_list = [_detail_row_candidates_from_raw(r) for r in f7_active]
+            if _dedup_superseded_duplicate_pages(t_conn, "form_07_donations", report_uid, s2_don_ref):
+                f7_rows = t_conn.execute(
+                    "SELECT id, job_id, row_kind, amount, date_str, raw_text FROM form_07_donations WHERE report_uid = ? ORDER BY page_no, row_index, id",
+                    (report_uid,),
+                ).fetchall()
+                f7_active = [r for r in f7_rows if r["row_kind"] in ("detail", "other_aggregate")]
+                s7_sum = sum(int(r["amount"] or 0) for r in f7_active)
+
+        if s2_don_ref is not None and s7_sum != s2_don_ref and f7_active:
+            cands_list = [_detail_row_candidates_from_raw(r, max_val=max(s2_don_ref, 0)) for r in f7_active]
             chosen, matched = resolve_amounts_subset_sum(cands_list, s2_don_ref, max_branch_rows=14, max_states=8192)
             if matched and len(chosen) == len(f7_active):
                 for r, new_amt in zip(f7_active, chosen):
@@ -1669,8 +1754,68 @@ def _reconcile_report_cross_forms(t_conn: sqlite3.Connection, report_uid: int) -
         calc_parts = sum(int(f2.get(k) or 0) for k in ("donation_individual", "donation_corp", "donation_political_org"))
         all_dated_or_oth = bool(f7_active) and all((r["date_str"] is not None or r["row_kind"] == "other_aggregate") and r["amount"] is not None for r in f7_active)
 
+        # Repair *1000 scaling on その2 when its trailing '○○○' box was missed (e.g. 5,000 vs 5,000,000)
+        if (
+            s2_don_ref is not None
+            and s2_don_ref > 0
+            and s2_don_ref * 1000 == s7_sum
+            and all_dated_or_oth
+            and (cur_inc is None or s7_sum <= int(cur_inc))
+        ):
+            for dk in ("donation_individual", "donation_corp", "donation_political_org"):
+                dv = f2.get(dk)
+                if dv is not None and int(dv) > 0:
+                    f2[dk] = int(dv) * 1000
+            f2["donation_subtotal"] = s7_sum
+            f2["donation_total"] = s7_sum + int(d_anon or 0)
+            new_flags = validate_form02_consistency(f2)
+            t_conn.execute(
+                "UPDATE form_02_summary SET donation_individual = ?, donation_corp = ?, donation_political_org = ?, donation_subtotal = ?, donation_total = ?, confidence_flags = ? WHERE report_uid = ?",
+                (
+                    f2.get("donation_individual"),
+                    f2.get("donation_corp"),
+                    f2.get("donation_political_org"),
+                    f2["donation_subtotal"],
+                    f2["donation_total"],
+                    json.dumps(new_flags, ensure_ascii=False) if new_flags else None,
+                    report_uid,
+                ),
+            )
+            s2_don_ref = int(f2["donation_subtotal"] if (d_anon is not None and int(d_anon) > 0) else f2["donation_total"])
+
         if s2_don_ref is None and not f7_active:
-            if cur_inc == 0 or (cur_inc is not None and other_inc == int(cur_inc)):
+            has_f7_page = (
+                t_conn.execute(
+                    "SELECT 1 FROM page_jobs j JOIN pdf_files pf ON pf.file_id = j.file_id WHERE pf.report_uid = ? AND j.form_no = 7 LIMIT 1",
+                    (report_uid,),
+                ).fetchone()
+                is not None
+            )
+            detail_other_inc = other_inc
+            for k_col, tbl_name in (
+                ("business_income_total", "form_03_business_income"),
+                ("loan_income_total", "form_04_loans"),
+                ("grant_income_total", "form_05_grant_income"),
+                ("other_income_total", "form_06_other_income"),
+            ):
+                if f2.get(k_col) is None:
+                    tbl_s = t_conn.execute(
+                        f"SELECT COALESCE(SUM(amount), 0) AS s FROM {tbl_name} WHERE report_uid = ? AND row_kind IN ('detail', 'other_aggregate')",
+                        (report_uid,),
+                    ).fetchone()
+                    if tbl_s and tbl_s["s"]:
+                        detail_other_inc += int(tbl_s["s"])
+            if (
+                cur_inc == 0
+                or (cur_inc is not None and detail_other_inc == int(cur_inc))
+                or (
+                    not has_f7_page
+                    and all(
+                        f2.get(k) in (None, 0)
+                        for k in ("donation_individual", "donation_corp", "donation_political_org", "donation_anonymous")
+                    )
+                )
+            ):
                 f2["donation_subtotal"] = 0 if f2.get("donation_subtotal") is None else f2["donation_subtotal"]
                 f2["donation_total"] = 0 if f2.get("donation_total") is None else f2["donation_total"]
                 t_conn.execute(
@@ -1731,8 +1876,21 @@ def _reconcile_report_cross_forms(t_conn: sqlite3.Connection, report_uid: int) -
     s15_sum = sum(int(r["amount"] or 0) for r in f15_active)
 
     if pol_ref is not None and s15_sum != pol_ref and f15_active:
-        cands15 = [_detail_row_candidates_from_raw(r) for r in f15_active]
+        if _dedup_superseded_duplicate_pages(t_conn, "form_15_political_expenses", report_uid, pol_ref):
+            f15_rows = t_conn.execute(
+                "SELECT id, job_id, row_kind, amount, date_str, raw_text FROM form_15_political_expenses WHERE report_uid = ? ORDER BY page_no, row_index, id",
+                (report_uid,),
+            ).fetchall()
+            f15_active = [r for r in f15_rows if r["row_kind"] in ("detail", "other_aggregate")]
+            s15_sum = sum(int(r["amount"] or 0) for r in f15_active)
+
+    if pol_ref is not None and s15_sum != pol_ref and f15_active:
+        cap15 = min(pol_ref, tot_exp) if (tot_exp is not None and tot_exp > 0) else pol_ref
+        cands15 = [_detail_row_candidates_from_raw(r, max_val=max(cap15, 0)) for r in f15_active]
         chosen15, matched15 = resolve_amounts_subset_sum(cands15, pol_ref, max_branch_rows=14, max_states=8192)
+        if not matched15 and tot_exp is not None and tot_exp > pol_ref:
+            cands15_unbounded = [_detail_row_candidates_from_raw(r, max_val=None) for r in f15_active]
+            chosen15, matched15 = resolve_amounts_subset_sum(cands15_unbounded, pol_ref, max_branch_rows=14, max_states=8192)
         if matched15 and len(chosen15) == len(f15_active):
             for r, new_amt in zip(f15_active, chosen15):
                 if new_amt is not None and new_amt != r["amount"]:
@@ -1769,6 +1927,83 @@ def _reconcile_report_cross_forms(t_conn: sqlite3.Connection, report_uid: int) -
                     "UPDATE form_02_summary SET political_expense_total = ?, ordinary_expense_total = COALESCE(ordinary_expense_total, ?) WHERE report_uid = ?",
                     (inferred_pol, inferred_ord, report_uid),
                 )
+
+    def _is_subseq_drop(corrupt_v: int, target_v: int) -> bool:
+        if corrupt_v <= 0 or target_v <= 0:
+            return False
+        cs = str(int(corrupt_v))
+        ts = str(int(target_v))
+        if len(cs) < 2 or len(ts) < len(cs):
+            return False
+        if ts.startswith(cs) or ts.endswith(cs):
+            return True
+        if len(cs) >= 3 and cs[0] == ts[0] and ts.endswith(cs[-2:]):
+            return True
+        if len(cs) >= 4 and cs[0] == ts[0] and cs[-1] == ts[-1]:
+            it = iter(ts)
+            return all(ch in it for ch in cs)
+        return False
+
+    if (
+        pol_ref is not None
+        and pol_ref != s15_sum
+        and tot_exp is not None
+        and ord_exp is not None
+        and s15_sum > 0
+        and ord_exp >= 0
+        and ord_exp + s15_sum == tot_exp
+        and f15_active
+        and all(r["amount"] is not None for r in f15_active if r["row_kind"] == "detail" and r["date_str"])
+    ):
+        f13d = dict(f13_cur) if f13_cur is not None else {}
+        calc_pol_parts = sum(
+            int(f13d.get(k) or 0)
+            for k in ("exp_org_activity", "exp_election", "exp_business_total", "exp_research", "exp_grants", "exp_other")
+        )
+        if _is_subseq_drop(pol_ref, s15_sum) or (calc_pol_parts == s15_sum):
+            pol_ref = s15_sum
+            if f13_cur is not None:
+                f13d["political_expense_total"] = s15_sum
+                f13d["expense_grand_total"] = tot_exp
+                new13_flags = validate_form13_consistency(f13d)
+                t_conn.execute(
+                    "UPDATE form_13_expense_summary SET political_expense_total = ?, expense_grand_total = ?, confidence_flags = ? WHERE report_uid = ?",
+                    (s15_sum, tot_exp, json.dumps(new13_flags, ensure_ascii=False) if new13_flags else None, report_uid),
+                )
+            elif f2_cur is not None:
+                t_conn.execute(
+                    "UPDATE form_02_summary SET political_expense_total = ? WHERE report_uid = ?",
+                    (s15_sum, report_uid),
+                )
+
+    if (
+        f13_cur is not None
+        and pol_ref is not None
+        and pol_ref != s15_sum
+        and tot_exp is not None
+        and s15_sum > 0
+        and 0 <= tot_exp - s15_sum
+        and f15_active
+        and all(r["amount"] is not None for r in f15_active if r["row_kind"] == "detail" and r["date_str"])
+    ):
+        implied_ord = tot_exp - s15_sum
+        raw13 = str(f13_cur["raw_text"] or "")
+        if _is_subseq_drop(pol_ref, s15_sum) and (
+            ord_exp == implied_ord
+            or (ord_exp is not None and _is_subseq_drop(ord_exp, implied_ord))
+            or (len(str(implied_ord)) >= 3 and str(implied_ord)[-3:] in raw13)
+        ):
+            f13d = dict(f13_cur)
+            f13d["ordinary_expense_total"] = implied_ord
+            f13d["political_expense_total"] = s15_sum
+            f13d["expense_grand_total"] = tot_exp
+            new13_flags = validate_form13_consistency(f13d)
+            t_conn.execute(
+                "UPDATE form_13_expense_summary SET ordinary_expense_total = ?, political_expense_total = ?, expense_grand_total = ?, confidence_flags = ? WHERE report_uid = ?",
+                (implied_ord, s15_sum, tot_exp, json.dumps(new13_flags, ensure_ascii=False) if new13_flags else None, report_uid),
+            )
+            pol_ref = s15_sum
+            ord_exp = implied_ord
 
     if pol_ref != s15_sum:
         target_tbl = "form_13_expense_summary" if f13_cur is not None else ("form_02_summary" if f2_cur is not None else None)
@@ -1895,8 +2130,10 @@ def sync_batch_db_to_base_db(
                             if fn is not None:
                                 row_fn = fn
                                 break
-                        hint_parts = [str(pr.get("section_type") or "") + " " + str(pr.get("raw_text") or "") for pr in p_rows[:3]]
+                        hint_parts = [str(pr.get("section_type") or "") + " " + str(pr.get("raw_text") or "") for pr in p_rows[:25]]
                         raw_hint = " ".join(hint_parts)
+                        if det_fn is None and row_fn is None and not is_att and raw_hint:
+                            det_fn = _match_form_by_title(raw_hint)
 
                         # Inspect 0-row / unclassified non-cover pages so その17 / その20 / attachments resolve reliably
                         if pdf_exists and not (f_meta["part_no"] == 1 and pno == 1) and det_fn is None and row_fn is None and not is_att:

@@ -1023,8 +1023,7 @@ def is_garbled_scanner_text(text: str) -> bool:
         or standalone_pipes >= 3
         or quote_hits >= 2
         or digit_grid_hits >= 3
-        or cid_hits >= 3
-        or (cid_hits >= 1 and (broken_box_lines >= 1 or broken_glyph_hits >= 1))
+        or cid_hits >= 1
         or broken_box_lines >= (1 if is_non_checkbox_form else 2)
         or broken_glyph_hits >= 2
     )
@@ -1145,13 +1144,11 @@ def _build_2d_text_grid_from_plumber_page(p_page: Any) -> List[List[Tuple[str, f
     bands: List[Tuple[float, float, List[Tuple[float, float, str]]]] = []
     for cy, x0, x1, h, txt in items:
         if bands:
-            b_cy, b_h, b_words = bands[-1]
+            anchor_cy, b_h, b_words = bands[-1]
             x_overlaps = any(not (x1 <= bx0 + 2.0 or x0 >= bx1 - 2.0) for bx0, bx1, _ in b_words)
-            y_tol = max(6.0, max(b_h, h) * 0.55) if x_overlaps else max(9.5, max(b_h, h) * 0.85)
-            if abs(cy - b_cy) <= y_tol:
-                n_w = len(b_words)
-                new_cy = (b_cy * n_w + cy) / (n_w + 1)
-                bands[-1] = (new_cy, max(b_h, h), b_words + [(x0, x1, txt)])
+            y_tol = max(4.2, max(b_h, h) * 0.42) if x_overlaps else max(6.2, max(b_h, h) * 0.60)
+            if abs(cy - anchor_cy) <= y_tol:
+                bands[-1] = (anchor_cy, max(b_h, h), b_words + [(x0, x1, txt)])
                 continue
         bands.append((cy, h, [(x0, x1, txt)]))
 
@@ -1686,8 +1683,13 @@ def extract_page_raw(
             recognized_grid.append(row_res)
 
         header_preview = " ".join(c[0] for r in recognized_grid[:3] for c in r)
+        full_grid_preview = " ".join(c[0] for r in recognized_grid for c in r if c[0])
         if form_no is None:
-            form_no = parse_sono_number_from_text(header_preview) or _match_form_by_title(header_preview)
+            form_no = (
+                parse_sono_number_from_text(header_preview)
+                or _match_form_by_title(header_preview)
+                or _match_form_by_title(full_grid_preview)
+            )
         left_lines: Optional[List[str]] = None
         checkbox_hints: Optional[Dict[str, int]] = None
         asset_hints: Optional[Dict[str, int]] = None
@@ -1700,7 +1702,7 @@ def extract_page_raw(
         raw_rows, page_total = _route_grid_by_form(
             form_no,
             recognized_grid,
-            fallback_text=header_preview,
+            fallback_text=full_grid_preview or header_preview,
             left_lines=left_lines,
             checkbox_hints=checkbox_hints,
             asset_hints=asset_hints,
@@ -1712,7 +1714,7 @@ def extract_page_raw(
             has_red_stamp=has_red_stamp,
             cell_count=cell_count,
             detected_form_no=form_no,
-            is_attachment=_is_non_form_attachment(header_preview),
+            is_attachment=_is_non_form_attachment(full_grid_preview or header_preview),
         )
 
     # Fallback when no table borders exist: full-page stamp check + region OCR

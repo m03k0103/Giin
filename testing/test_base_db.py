@@ -36,6 +36,7 @@ from pipeline.forms import (
     parse_son1_cover_structured,
     parse_son2_summary_structured,
     reconcile_son13_with_summary2,
+    reconcile_son2_with_identities,
 )
 
 
@@ -665,6 +666,111 @@ class BaseDbTest(unittest.TestCase):
             bc.close()
             self.assertEqual(f7_amt, 50000)
             self.assertEqual(f2_pol, 20000)
+
+    def test_drop58_cr_bd_07_grid_amounts_solvers_and_dedup(self):
+        """Drop 58 (CR-BD-07): split-box amount guards, その2/その13 solvers, その15 page parsing, and cross-form repair."""
+        # 1. Split-box amount edge cases & no IndexError on trailing '1 1'
+        self.assertEqual(join_split_amount_cells(["1 1"]), 11)
+        self.assertEqual(join_split_amount_cells(["1円", "610", "010"]), 610010)
+        self.assertEqual(join_split_amount_cells(["1", "12 0 0"]), 1200)
+        self.assertEqual(join_split_amount_cells(["19,4 1 2", "円 3 7 0"]), 12370)
+        self.assertEqual(join_split_amount_cells(["2. 5 7", "5 4 0"], allow_zero=True), 257540)
+
+        # Detail mode must not emit spurious 2nd candidate for normal 10k/40k boxes or normalized '3,0000, 000'
+        self.assertEqual(extract_row_amount_candidates(["1 0", "9 0 0"], include_summary_trims=False), [10900])
+        self.assertEqual(extract_row_amount_candidates(["3,0000, 000"], include_summary_trims=False), [3000000])
+        # 3-box million-column border noise allows alternate candidate
+        self.assertEqual(extract_row_amount_candidates(["15", "2 7 5", "0 8 0"], include_summary_trims=False), [15275080, 275080])
+        self.assertEqual(extract_row_amount_candidates(["百7", "5 0 0", "0 0 0"], include_summary_trims=False), [7500000, 500000])
+
+        # 2. Detail grid parsing: '2. 5 7' other_aggregate, merged 'そ今ロの他支計出' on 0-detail page, slash date, and 'の頁の小叶'
+        rows_2766, _ = parse_form_detail_grid(15, [[("その他の支出", 1.0), ("", 1.0), ("2. 5 7", 1.0), ("5 4 0", 1.0)]])
+        self.assertEqual(rows_2766[0]["row_kind"], "other_aggregate")
+        self.assertEqual(rows_2766[0]["amount_candidates"], [257540])
+
+        rows_3065_p10, _ = parse_form_detail_grid(15, [[("そ 今ロ の 他 の 支 計 出", 1.0), ("480,850 480,850 ゜", 1.0)]])
+        self.assertEqual(len(rows_3065_p10), 1)
+        self.assertEqual(rows_3065_p10[0]["row_kind"], "other_aggregate")
+        self.assertEqual(rows_3065_p10[0]["amount_candidates"], [480850])
+
+        rows_3065_p17, pt_3065_p17 = parse_form_detail_grid(
+            15,
+            [
+                [("20,000", 1.0), ("/11/26", 1.0), ("さいとう健", 1.0)],
+                [("‘ ヽ", 1.0), ("の 頁 の 小 叶", 1.0), ("44,840", 1.0)],
+            ],
+        )
+        self.assertEqual(len(rows_3065_p17), 1)
+        self.assertEqual(rows_3065_p17[0]["amount_candidates"], [20000])
+        self.assertEqual(rows_3065_p17[0]["date_str"], "/11/26")
+        self.assertEqual(pt_3065_p17, 44840)
+
+        # 3. その2 identity solver + tail-clipped donation_total repair (16,965,020 vs 16,965,026)
+        s2_out = {
+            "carry_over_prev": 1000000,
+            "income_current_year": 500000,
+            "total_income": 1500000,
+            "total_expense": 300000,
+            "carry_over_next": 120000,
+        }
+        reconcile_son2_with_identities(s2_out, {})
+        self.assertEqual(s2_out["carry_over_next"], 1200000)
+
+        s2_clip = parse_son2_summary_structured([
+            [("個人からの寄附", 0.99), ("16,965,026", 0.99)],
+            [("小計(ア)+(イ)+(ウ)", 0.99), ("16,965,026", 0.99)],
+            [("合計(ア+イ)", 0.99), ("16,965,020", 0.99)],
+        ])
+        self.assertEqual(s2_clip["donation_subtotal"], 16965026)
+        self.assertEqual(s2_clip["donation_total"], 16965026)
+
+        # 4. その13 split-cell 小計 + anchored recovery inside reconcile_son13_with_summary2
+        f13_split = parse_son13_expense_summary_structured([
+            [("(1)人", 1.0), ("件", 1.0), ("費", 1.0), ("1,786,852", 1.0)],
+            [("(4)事 小", 1.0), ("ぁマタ勺", 1.0), ("所", 1.0), ("計", 1.0), ("費", 1.0), ("2,938,572 270,989", 1.0), ("゜", 1.0)],
+            [("(6)そ 小", 1.0), ("0)", 1.0), ("他", 1.0), ("0)", 1.0), ("経 計", 1.0), ("費", 1.0), ("4,097,073 215,280", 1.0)],
+            [("合", 1.0), ("計", 1.0), ("7,035,645", 1.0)],
+        ])
+        self.assertEqual(f13_split["ordinary_expense_total"], 2938572)
+        self.assertEqual(f13_split["political_expense_total"], 4097073)
+        self.assertEqual(f13_split["expense_grand_total"], 7035645)
+
+        f13_anch = {"ordinary_expense_total": 3475044, "political_expense_total": 10825, "expense_grand_total": 14309869}
+        reconcile_son13_with_summary2(f13_anch, 14309869)
+        self.assertEqual(f13_anch["political_expense_total"], 10834825)
+
+        # 5. End-to-end DB cross-form repair: subsequence drop on その13 + zero-donation completion without その7 pages
+        with tempfile.TemporaryDirectory() as tmp:
+            b_db = os.path.join(tmp, "batch.db")
+            base_db = os.path.join(tmp, "base.db")
+            conn = connect_db(b_db)
+            init_schema(conn)
+            with conn:
+                conn.execute("INSERT INTO pdf_files(file_id, file_path, file_hash, total_pages, registered_at) VALUES (1, '2025_総務省_検査会__888.pdf', 'h2', 4, 'now')")
+                for p, fn in ((1, 1), (2, 2), (3, 13), (4, 15)):
+                    conn.execute("INSERT INTO page_jobs(job_id, file_id, page_no, status, detected_form_no, updated_at) VALUES (?, 1, ?, 'done', ?, 'now')", (p, p, fn))
+                conn.execute("INSERT INTO extracted_rows(job_id, file_id, page_no, section_type, item_name, payer_or_payee, raw_text) VALUES (1, 1, 1, 'その1(表紙)', '政治団体の名称', '検査会', '検査会')")
+                for lbl, amt in (("収入総額", 200000), ("本年の収入額", 200000), ("支出総額", 6851598), ("翌年への繰越額", 0)):
+                    conn.execute(
+                        "INSERT INTO extracted_rows(job_id, file_id, page_no, section_type, item_name, amount, raw_text) VALUES (2, 1, 2, 'その2(収支の総括表)', ?, ?, ?)",
+                        (lbl, amt, f"{lbl} | {amt}"),
+                    )
+                for lbl, amt in (("小計", 311402), ("組織活動費", 374096), ("政治活動費小計", 374096), ("合計", 6851598)):
+                    conn.execute(
+                        "INSERT INTO extracted_rows(job_id, file_id, page_no, section_type, item_name, amount, raw_text) VALUES (3, 1, 3, 'その13(支出の総括表)', ?, ?, ?)",
+                        (lbl, amt, f"{lbl} | {amt}"),
+                    )
+                conn.execute(
+                    "INSERT INTO extracted_rows(job_id, file_id, page_no, section_type, item_name, amount, date_str, payer_or_payee, raw_text) VALUES (4, 1, 4, 'その15(政治活動費の内訳)', '印刷費', 3740196, 'R7/7/1', '印刷社', '1 | 印刷費 | 3,740,196 | R7/7/1 | 印刷社')"
+                )
+            conn.close()
+            sync_batch_db_to_base_db(b_db, base_db)
+            bc = connect_base_db(base_db)
+            f2_don = bc.execute("SELECT donation_subtotal, donation_total FROM form_02_summary").fetchone()
+            f13_r = bc.execute("SELECT ordinary_expense_total, political_expense_total, expense_grand_total FROM form_13_expense_summary").fetchone()
+            bc.close()
+            self.assertEqual((f2_don[0], f2_don[1]), (0, 0))
+            self.assertEqual((f13_r[0], f13_r[1], f13_r[2]), (3111402, 3740196, 6851598))
 
 
 if __name__ == "__main__":
