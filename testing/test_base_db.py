@@ -14,10 +14,13 @@ if BASE_DIR not in sys.path:
 
 from pipeline.base_db import (
     ALL_BASE_EXPORT_OBJECTS,
+    _parse_pdf_metadata,
     connect_base_db,
     export_base_db_to_csv,
     init_base_db_schema,
     sync_batch_db_to_base_db,
+    validate_form02_consistency,
+    validate_form13_consistency,
 )
 from pipeline.db import commit_page_result, connect_db, init_schema, register_pdf_files
 from pipeline.extractor import _is_non_form_attachment
@@ -222,6 +225,70 @@ class BaseDbTest(unittest.TestCase):
             with open(exported["form_03_business_income"], "r", encoding="utf-8-sig", newline="") as f:
                 rows3 = list(csv.reader(f))
             self.assertEqual(len(rows3), 2)
+
+    def test_fiscal_year_inference_and_summary_consistency_validators(self):
+        # 2025 PDFs map to 令和7年
+        meta25 = _parse_pdf_metadata("2025_総務省_新時代政策研究会(髙市 早苗).pdf")
+        self.assertEqual(meta25["fiscal_year"], "令和7年")
+        meta25_pref = _parse_pdf_metadata("2025_奈良県_高市早苗連合後援会.pdf")
+        self.assertEqual(meta25_pref["fiscal_year"], "令和7年")
+
+        # Valid Form 2 & Form 13 produce no mismatch flags
+        self.assertEqual(
+            validate_form02_consistency({
+                "carry_over_prev": 87269536,
+                "income_current_year": 121811390,
+                "total_income": 209080926,
+                "total_expense": 54443215,
+                "carry_over_next": 154637711,
+                "donation_individual": 121800248,
+                "donation_corp": 0,
+                "donation_political_org": 8000,
+                "donation_subtotal": 121808248,
+                "donation_anonymous": 0,
+                "donation_total": 121808248,
+            }),
+            [],
+        )
+        # Missing 8,000 political-org donation triggers DONATION_SUBTOTAL_MISMATCH
+        flags2 = validate_form02_consistency({
+            "donation_individual": 121800248,
+            "donation_corp": 0,
+            "donation_political_org": 0,
+            "donation_subtotal": 121808248,
+            "donation_total": 121808248,
+        })
+        self.assertTrue(any("DONATION_SUBTOTAL_MISMATCH:calc=121800248,sub=121808248,diff=-8000" in f for f in flags2))
+
+        flags2_tot = validate_form02_consistency({
+            "donation_individual": 0,
+            "donation_corp": 0,
+            "donation_political_org": 2100000,
+            "donation_subtotal": 2100000,
+            "donation_total": 210000,
+        })
+        self.assertTrue(any("DONATION_TOTAL_MISMATCH" in f for f in flags2_tot))
+
+        self.assertEqual(
+            validate_form13_consistency({
+                "ordinary_expense_total": 161429,
+                "exp_personnel": 0,
+                "exp_utility": 0,
+                "exp_supplies": 6018,
+                "exp_office": 155411,
+                "political_expense_total": 2024665,
+                "exp_org_activity": 1974665,
+                "exp_grants": 50000,
+                "expense_grand_total": 2186094,
+            }),
+            [],
+        )
+        flags13 = validate_form13_consistency({
+            "ordinary_expense_total": 161429,
+            "political_expense_total": 2024665,
+            "expense_grand_total": 218609,
+        })
+        self.assertTrue(any("EXPENSE_GRAND_TOTAL_MISMATCH" in f for f in flags13))
 
 
 if __name__ == "__main__":

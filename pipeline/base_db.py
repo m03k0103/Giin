@@ -262,6 +262,8 @@ COLUMN_LOGICAL_NAMES: Dict[str, str] = {
     "part_count": "登録分冊数",
     "expected_parts": "想定分冊数",
     "pending_page_count": "未完了ページ数",
+    "form02_consistency_flags": "その2検算不整合フラグ",
+    "form13_consistency_flags": "その13検算不整合フラグ",
 }
 
 
@@ -764,7 +766,9 @@ def init_base_db_schema(conn: sqlite3.Connection) -> None:
             COALESCE(f13.exp_business_other, f2.exp_business_other) AS exp_business_other,
             COALESCE(f13.exp_research, f2.exp_research) AS exp_research,
             COALESCE(f13.exp_grants, f2.exp_grants) AS exp_grants,
-            COALESCE(f13.exp_other, f2.exp_other) AS exp_other
+            COALESCE(f13.exp_other, f2.exp_other) AS exp_other,
+            f2.confidence_flags AS form02_consistency_flags,
+            f13.confidence_flags AS form13_consistency_flags
         FROM base_reports r
         LEFT JOIN form_01_cover f1 ON f1.report_uid = r.report_uid
         LEFT JOIN form_02_summary f2 ON f2.report_uid = r.report_uid
@@ -816,7 +820,7 @@ def _parse_pdf_metadata(file_name: str) -> Dict[str, Any]:
     """Infer fiscal_year, jurisdiction_type, pref_code, org_name_listed, part_no/total_parts."""
     stem = Path(file_name).stem
     norm = unicodedata.normalize("NFKC", stem)
-    fiscal_year = "令和6年"
+    fiscal_year = "令和7年"
     jurisdiction_type = "national"
     pref_code = "00"
     org_part = norm
@@ -826,10 +830,7 @@ def _parse_pdf_metadata(file_name: str) -> Dict[str, Any]:
         yr_tok, authority_tok, org_part = m_name.group(1), m_name.group(2), m_name.group(3)
         if yr_tok.isdigit():
             yr_num = int(yr_tok)
-            if yr_num == 2025:
-                # Published in 2025 -> typically 令和6年分; updated if cover sheet specifies era
-                fiscal_year = "令和6年"
-            elif yr_num >= 2019:
+            if yr_num >= 2019:
                 fiscal_year = f"令和{yr_num - 2018}年"
         else:
             fiscal_year = yr_tok
@@ -1018,6 +1019,76 @@ def _insert_cover_row(
     )
 
 
+def validate_form02_consistency(data: Dict[str, Any]) -> List[str]:
+    """Verify cross-field accounting identities in form_02_summary and return mismatch flags."""
+    flags: List[str] = []
+    prev_co = _clean_val(data.get("carry_over_prev"))
+    cur_inc = _clean_val(data.get("income_current_year"))
+    tot_inc = _clean_val(data.get("total_income"))
+    tot_exp = _clean_val(data.get("total_expense"))
+    next_co = _clean_val(data.get("carry_over_next"))
+
+    if prev_co is not None and cur_inc is not None and tot_inc is not None:
+        if prev_co + cur_inc != tot_inc:
+            flags.append(f"SUMMARY_INCOME_MISMATCH:calc={prev_co + cur_inc},total={tot_inc},diff={prev_co + cur_inc - tot_inc}")
+
+    if tot_inc is not None and tot_exp is not None and next_co is not None:
+        if tot_inc - tot_exp != next_co:
+            flags.append(f"SUMMARY_CARRYOVER_MISMATCH:calc={tot_inc - tot_exp},next={next_co},diff={tot_inc - tot_exp - next_co}")
+
+    d_ind = _clean_val(data.get("donation_individual"))
+    d_spec = _clean_val(data.get("donation_specified"))
+    d_corp = _clean_val(data.get("donation_corp"))
+    d_pol = _clean_val(data.get("donation_political_org"))
+    d_sub = _clean_val(data.get("donation_subtotal"))
+    d_anon = _clean_val(data.get("donation_anonymous"))
+    d_tot = _clean_val(data.get("donation_total"))
+
+    if d_sub is not None and any(v is not None for v in (d_ind, d_corp, d_pol)):
+        calc_sub = (d_ind or 0) + (d_corp or 0) + (d_pol or 0)
+        if calc_sub != d_sub:
+            flags.append(f"DONATION_SUBTOTAL_MISMATCH:calc={calc_sub},sub={d_sub},diff={calc_sub - d_sub}")
+
+    if d_sub is not None and d_tot is not None:
+        calc_tot = d_sub + (d_anon or 0)
+        if calc_tot != d_tot:
+            flags.append(f"DONATION_TOTAL_MISMATCH:calc={calc_tot},total={d_tot},diff={calc_tot - d_tot}")
+
+    if d_spec is not None and d_ind is not None and d_spec > d_ind:
+        flags.append(f"DONATION_SPECIFIED_EXCEEDS_IND:spec={d_spec},ind={d_ind}")
+
+    return flags
+
+
+def validate_form13_consistency(data: Dict[str, Any]) -> List[str]:
+    """Verify cross-field accounting identities in form_13_expense_summary and return mismatch flags."""
+    flags: List[str] = []
+    ord_tot = _clean_val(data.get("ordinary_expense_total"))
+    ord_parts = [_clean_val(data.get(c)) for c in ("exp_personnel", "exp_utility", "exp_supplies", "exp_office")]
+    if ord_tot is not None and any(v is not None for v in ord_parts):
+        calc_ord = sum(v or 0 for v in ord_parts)
+        if calc_ord != ord_tot:
+            flags.append(f"ORDINARY_EXPENSE_SUM_MISMATCH:calc={calc_ord},total={ord_tot},diff={calc_ord - ord_tot}")
+
+    pol_tot = _clean_val(data.get("political_expense_total"))
+    pol_parts = [
+        _clean_val(data.get(c))
+        for c in ("exp_org_activity", "exp_election", "exp_business_total", "exp_research", "exp_grants", "exp_other")
+    ]
+    if pol_tot is not None and any(v is not None for v in pol_parts):
+        calc_pol = sum(v or 0 for v in pol_parts)
+        if calc_pol != pol_tot:
+            flags.append(f"POLITICAL_EXPENSE_SUM_MISMATCH:calc={calc_pol},total={pol_tot},diff={calc_pol - pol_tot}")
+
+    grand_tot = _clean_val(data.get("expense_grand_total"))
+    if ord_tot is not None and pol_tot is not None and grand_tot is not None:
+        calc_grand = ord_tot + pol_tot
+        if calc_grand != grand_tot:
+            flags.append(f"EXPENSE_GRAND_TOTAL_MISMATCH:calc={calc_grand},total={grand_tot},diff={calc_grand - grand_tot}")
+
+    return flags
+
+
 def _insert_summary2_row(
     base_conn: sqlite3.Connection,
     report_uid: int,
@@ -1027,7 +1098,7 @@ def _insert_summary2_row(
     layout_variant: str,
     data: Dict[str, Any],
     now: str,
-) -> None:
+) -> List[str]:
     cols = (
         "total_income", "carry_over_prev", "income_current_year", "total_expense", "carry_over_next",
         "dues_amount", "dues_member_count",
@@ -1041,6 +1112,8 @@ def _insert_summary2_row(
         "exp_business_total", "exp_business_media", "exp_business_pr", "exp_business_party", "exp_business_other",
         "exp_research", "exp_grants", "exp_other", "expense_remarks",
     )
+    flags = validate_form02_consistency(data)
+    cflags = json.dumps(flags, ensure_ascii=False) if flags else None
     vals = [_clean_val(data.get(c)) for c in cols]
     placeholders = ", ".join(["?"] * (9 + len(cols)))
     col_sql = ", ".join(cols)
@@ -1051,8 +1124,9 @@ def _insert_summary2_row(
             layout_variant, {col_sql}
         ) VALUES ({placeholders}, ?)
         """,
-        [report_uid, file_id, job_id, page_no, 0, _clean_val(data.get("confidence")), None, _clean_val(data.get("raw_text")), now, layout_variant] + vals,
+        [report_uid, file_id, job_id, page_no, 0, _clean_val(data.get("confidence")), cflags, _clean_val(data.get("raw_text")), now, layout_variant] + vals,
     )
+    return flags
 
 
 def _insert_expense_summary13_row(
@@ -1063,13 +1137,15 @@ def _insert_expense_summary13_row(
     page_no: int,
     data: Dict[str, Any],
     now: str,
-) -> None:
+) -> List[str]:
     cols = (
         "ordinary_expense_total", "exp_personnel", "exp_utility", "exp_supplies", "exp_office",
         "political_expense_total", "exp_org_activity", "exp_election",
         "exp_business_total", "exp_business_media", "exp_business_pr", "exp_business_party", "exp_business_other",
         "exp_research", "exp_grants", "exp_other", "expense_grand_total", "remarks_json",
     )
+    flags = validate_form13_consistency(data)
+    cflags = json.dumps(flags, ensure_ascii=False) if flags else None
     vals = [_clean_val(data.get(c)) for c in cols]
     placeholders = ", ".join(["?"] * (9 + len(cols)))
     col_sql = ", ".join(cols)
@@ -1080,8 +1156,9 @@ def _insert_expense_summary13_row(
             {col_sql}
         ) VALUES ({placeholders})
         """,
-        [report_uid, file_id, job_id, page_no, 0, _clean_val(data.get("confidence")), None, _clean_val(data.get("raw_text")), now] + vals,
+        [report_uid, file_id, job_id, page_no, 0, _clean_val(data.get("confidence")), cflags, _clean_val(data.get("raw_text")), now] + vals,
     )
+    return flags
 
 
 def _insert_detail_row(
@@ -1405,7 +1482,9 @@ def sync_batch_db_to_base_db(
                         fb_txt = "\n".join(str(pr.get("raw_text") or "") for pr in p_rows if pr.get("raw_text"))
                         s2_data = parse_son2_summary_structured(synth_grid, fallback_text=fb_txt)
                     lv = "prefecture" if meta["jurisdiction_type"] == "prefecture" else "national"
-                    _insert_summary2_row(t_conn, report_uid, base_file_id, base_job_id, pno, lv, s2_data, now)
+                    s2_flags = _insert_summary2_row(t_conn, report_uid, base_file_id, base_job_id, pno, lv, s2_data, now)
+                    if s2_flags:
+                        t_conn.execute("UPDATE page_jobs SET needs_review = 1 WHERE job_id = ?", (base_job_id,))
                     stats["fixed_forms"] += 1
 
                 elif form_no == 13:
@@ -1426,7 +1505,9 @@ def sync_batch_db_to_base_db(
                         ]
                         fb_txt = "\n".join(str(pr.get("raw_text") or "") for pr in p_rows if pr.get("raw_text"))
                         s13_data = parse_son13_expense_summary_structured(synth_grid, fallback_text=fb_txt)
-                    _insert_expense_summary13_row(t_conn, report_uid, base_file_id, base_job_id, pno, s13_data, now)
+                    s13_flags = _insert_expense_summary13_row(t_conn, report_uid, base_file_id, base_job_id, pno, s13_data, now)
+                    if s13_flags:
+                        t_conn.execute("UPDATE page_jobs SET needs_review = 1 WHERE job_id = ?", (base_job_id,))
                     stats["fixed_forms"] += 1
 
                 elif form_no == 17:

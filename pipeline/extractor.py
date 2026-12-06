@@ -1087,7 +1087,7 @@ def _extract_cover_left_lines_and_checkbox_hints(
             prev_x = int(xs_active[0])
             for x_val in xs_active[1:]:
                 xi = int(x_val)
-                if xi - prev_x >= 28:
+                if xi - prev_x >= 45:
                     segments.append((max(0, seg_start - 6), min(right_x1, prev_x + 6)))
                     seg_start = xi
                 prev_x = xi
