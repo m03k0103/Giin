@@ -8,6 +8,7 @@ from pathlib import Path
 import threading
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+import cv2
 import numpy as np
 import yaml
 
@@ -113,6 +114,15 @@ class OpenVinoParseqRecognizer(PARSEQ):
         self.output_names = [out.get_any_name() for out in compiled.outputs]
         self.input_shape = list(compiled.inputs[0].shape)
         self.input_height, self.input_width = int(self.input_shape[2]), int(self.input_shape[3])
+
+    def preprocess(self, img: np.ndarray) -> np.ndarray:
+        """Enforce horizontal LTR orientation without 90-degree rotation for vertical classical texts."""
+        resized = cv2.resize(img, (self.input_width, self.input_height), interpolation=cv2.INTER_LINEAR)
+        input_image = np.ascontiguousarray(resized[:, :, ::-1]).astype(np.float32)
+        input_image /= 127.5
+        input_image -= 1.0
+        input_image = input_image.transpose(2, 0, 1)
+        return input_image[np.newaxis, :, :, :]
 
 
 def _load_charlist(classes_path: str) -> List[str]:

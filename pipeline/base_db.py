@@ -1057,6 +1057,10 @@ def validate_form02_consistency(data: Dict[str, Any]) -> List[str]:
     if d_spec is not None and d_ind is not None and d_spec > d_ind:
         flags.append(f"DONATION_SPECIFIED_EXCEEDS_IND:spec={d_spec},ind={d_ind}")
 
+    for mz in data.get("_multi_zero_flags") or []:
+        if mz not in flags:
+            flags.append(mz)
+
     return flags
 
 
@@ -1085,6 +1089,10 @@ def validate_form13_consistency(data: Dict[str, Any]) -> List[str]:
         calc_grand = ord_tot + pol_tot
         if calc_grand != grand_tot:
             flags.append(f"EXPENSE_GRAND_TOTAL_MISMATCH:calc={calc_grand},total={grand_tot},diff={calc_grand - grand_tot}")
+
+    for mz in data.get("_multi_zero_flags") or []:
+        if mz not in flags:
+            flags.append(mz)
 
     return flags
 
@@ -1176,6 +1184,19 @@ def _insert_detail_row(
     cflags = _clean_val(r.get("confidence_flags"))
     raw_t = _clean_val(r.get("raw_text"))
     amt = _clean_val(r.get("amount"))
+    if amt is None and raw_t:
+        from .forms import is_suspicious_multi_zero_cells
+        raw_parts = [p.strip() for p in str(raw_t).split("|")]
+        if is_suspicious_multi_zero_cells(raw_parts):
+            try:
+                cur_flags = json.loads(cflags) if cflags else []
+                if not isinstance(cur_flags, list):
+                    cur_flags = [str(cur_flags)]
+            except Exception:
+                cur_flags = []
+            if "SUSPICIOUS_MULTI_ZERO_AMOUNT" not in cur_flags:
+                cur_flags.append("SUSPICIOUS_MULTI_ZERO_AMOUNT")
+            cflags = json.dumps(cur_flags, ensure_ascii=False)
     item = _clean_val(r.get("item_name"))
     dstr = _clean_val(r.get("date_str"))
     diso = _parse_era_to_iso(dstr)

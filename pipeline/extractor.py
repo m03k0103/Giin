@@ -85,17 +85,31 @@ class PdfDocumentCache:
         self._file_id = None
 
 
+def _preprocess_horizontal_ltr(recognizer: Any, img_bgr: np.ndarray) -> np.ndarray:
+    """Resize crop for PARSEQ strictly in horizontal left-to-right orientation (never 90deg vertical)."""
+    in_w = getattr(recognizer, "input_width", None)
+    in_h = getattr(recognizer, "input_height", None)
+    if in_w is None or in_h is None:
+        return recognizer.preprocess(img_bgr)
+    resized = cv2.resize(img_bgr, (int(in_w), int(in_h)), interpolation=cv2.INTER_LINEAR)
+    input_image = np.ascontiguousarray(resized[:, :, ::-1]).astype(np.float32)
+    input_image /= 127.5
+    input_image -= 1.0
+    input_image = input_image.transpose(2, 0, 1)
+    return input_image[np.newaxis, :, :, :]
+
+
 def _softmax_prob_and_text(
     recognizer: Any,
     img_bgr: np.ndarray,
     column_profile: str = "free",
 ) -> Tuple[str, float]:
-    """Run PARSEQ ONNX/OpenVINO session with optional column logit constraints."""
+    """Run PARSEQ ONNX/OpenVINO session with horizontal LTR orientation & optional column constraints."""
     if img_bgr is None or img_bgr.size == 0:
         return "", 1.0
     if img_bgr.ndim == 2:
         img_bgr = cv2.cvtColor(img_bgr, cv2.COLOR_GRAY2BGR)
-    input_tensor = recognizer.preprocess(img_bgr)
+    input_tensor = _preprocess_horizontal_ltr(recognizer, img_bgr)
     outputs = recognizer.session.run(recognizer.output_names, {recognizer.input_names[0]: input_tensor})[0]
     logits = outputs[0]
 

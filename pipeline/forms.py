@@ -4,7 +4,7 @@
 import json
 from pathlib import Path
 import re
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 import unicodedata
 
 import numpy as np
@@ -223,6 +223,11 @@ def join_split_amount_cells(cells: List[str], allow_zero: bool = False) -> Optio
 
     if not joined_digits:
         return None
+    # A cell containing a comma-grouped integer (e.g. '161,429') is already a complete amount, never a 3-digit split box
+    if len(joined_digits) >= 2:
+        for d, raw_c in zip(joined_digits, raw_cells_kept):
+            if re.search(r"\d{1,3}(?:,\d{3})+", raw_c) and d.isdigit() and 0 < int(d) <= 999_999_999_999:
+                return int(d)
     # Filter box-border artifacts in empty high-order boxes (e.g. '1 1 1' or >3-digit noise)
     if len(joined_digits) >= 2:
         cleaned_boxes: List[str] = []
@@ -246,13 +251,33 @@ def join_split_amount_cells(cells: List[str], allow_zero: bool = False) -> Optio
     raw_joined = "".join(joined_digits)
     full_num = raw_joined.lstrip("0")
     if not full_num:
-        return 0 if (allow_zero and raw_joined) else None
+        # Only a single '0' is a valid zero amount; '00'/'000'/multi-box zeros are suspicious and rejected
+        return 0 if (allow_zero and raw_joined == "0") else None
     if len(full_num) > 12:
         return None
     val = int(full_num)
     if 0 < val <= 999_999_999_999:
         return val
     return None
+
+
+def is_suspicious_multi_zero_cells(cells: Sequence[str]) -> bool:
+    """Return True if split/single amount cells contain 2+ zeros with no non-zero digit ('00', '000', '00|00|0')."""
+    digit_chunks: List[str] = []
+    seen_yen = False
+    for raw in cells:
+        if seen_yen:
+            break
+        raw_str = unicodedata.normalize("NFKC", raw or "").strip()
+        if "円" in raw_str:
+            seen_yen = True
+        for line in raw_str.splitlines():
+            norm = unicodedata.normalize("NFKC", line or "")
+            cleaned = re.sub(r"[\s\.,\-ー―_¥￥円/|｜\[\]\(\)\{\}'’\"`]+", "", norm)
+            if cleaned.isdigit():
+                digit_chunks.append(cleaned)
+    joined = "".join(digit_chunks)
+    return len(joined) >= 2 and set(joined) == {"0"}
 
 
 def parse_son1_cover(
@@ -1009,12 +1034,20 @@ def _extract_value_after_label(lines: List[str], label_patterns: Tuple[str, ...]
         if not matched_pat:
             continue
         # Try inline text after label (allow loose spaces inside label)
-        inline = re.sub(r"^.*?" + r"\s*".join(list(matched_pat.strip("^$"))), "", norm).strip(" 　:：")
-        if inline == norm.strip(" 　:："):
-            inline = ""
+        inline = ""
+        if not any(ch in matched_pat for ch in r".*+?[](){}|\^$"):
+            cand_inline = re.sub(r"^.*?" + r"\s*".join(list(matched_pat)), "", norm).strip(" 　:：")
+            if cand_inline != norm.strip(" 　:："):
+                inline = cand_inline
         # Inline fallback for OCR-garbled labels
         if not inline:
-            for alt_kw in (r"団\s*体\s*の\s*名\s*称", r"事\s*務\s*所\s*の\s*所\s*在\s*地", r"責\s*任\s*者\s*の\s*氏\s*名", r"担\s*当\s*者\s*の\s*氏\s*名"):
+            for alt_kw in (
+                r"団\s*体\s*の\s*名\s*称",
+                r"事\s*務\s*所\s*の\s*所\s*在\s*地",
+                r"代\s*表\s*者[^\s\d()（）]{0,2}\s*の\s*氏\s*名",
+                r"責\s*任\s*者\s*の\s*氏\s*名",
+                r"担\s*当\s*者\s*の\s*氏\s*名",
+            ):
                 m_tail = re.search(alt_kw, norm)
                 if m_tail:
                     cand_in = norm[m_tail.end() :].strip(" 　:：")
@@ -1134,7 +1167,7 @@ def parse_son1_cover_structured(
     all_option_texts = flat_grid_texts + (fb_lines if not flat_grid_texts else [])
 
     stop_labels = (
-        "政治団体の名称", r"政.{0,2}団体の名称", "主たる事務所", "たる事務所", "代表者の氏名", "会計責任者の氏名", r"会.?責任者の氏名",
+        "政治団体の名称", r"政.{0,2}団体の名称", "主たる事務所", "たる事務所", "代表者の氏名", r"代表者.{0,2}の氏名", "会計責任者の氏名", r"会.?責任者の氏名",
         "事務担当者の氏名", r"事務担\s*当", "務担当者の氏名", "電話番号", "電話", "政治団体の区分", "活動区域", "資金管理団体", "国会議員関係",
         "令和", "総務大臣", "選挙管理委員会",
     )
@@ -1158,7 +1191,7 @@ def parse_son1_cover_structured(
     office_address_raw = _extract_value_after_label(
         left_seq,
         ("主たる事務所の所在地", "事務所の所在地"),
-        ("代表者の氏名", "会計責任者の氏名", r"会.?責任者の氏名", "事務担当者の氏名", "務担当者の氏名", "政治団体の区分", "活動区域"),
+        ("代表者の氏名", r"代表者.{0,2}の氏名", "会計責任者の氏名", r"会.?責任者の氏名", "事務担当者の氏名", "務担当者の氏名", "政治団体の区分", "活動区域"),
     )
     if office_address_raw:
         office_address_raw = re.split(r"(?:電話番号|電話\s*0\d|TEL)", office_address_raw)[0].strip() or None
@@ -1167,7 +1200,7 @@ def parse_son1_cover_structured(
 
     representative_name_raw = _extract_value_after_label(
         left_seq,
-        ("代表者の氏名",),
+        ("代表者の氏名", r"代表者.{0,2}の氏名", r"代.{0,2}表.{0,2}者.{0,2}の.{0,2}氏.{0,2}名"),
         ("会計責任者の氏名", r"会.?責任者の氏名", "事務担当者の氏名", "務担当者の氏名", "電話番号", "活動区域", "資金管理団体"),
     )
     treasurer_name_raw = _extract_value_after_label(
@@ -1443,12 +1476,14 @@ def parse_son2_summary_structured(
     )
 
     def _row_zero_marker(raw_row: List[Tuple[str, float]]) -> bool:
-        for txt, _cf in raw_row[1:]:
-            comp = re.sub(r"[\s\.・]+", "", unicodedata.normalize("NFKC", txt or ""))
-            if comp in ("0", "00", "000", "〇", "○", "0円"):
-                return True
-        return False
+        comps = [re.sub(r"[\s\.・¥￥円,]+", "", unicodedata.normalize("NFKC", txt or "")) for txt, _ in raw_row[1:]]
+        digit_only = [c for c in comps if c.isdigit()]
+        if digit_only:
+            joined = "".join(digit_only)
+            return joined == "0"
+        return any(c in ("〇", "○") for c in comps)
 
+    multi_zero_flags: List[str] = []
     confs: List[float] = []
     raw_lines: List[str] = []
     prev_carry_idx: Optional[int] = None
@@ -1494,7 +1529,7 @@ def parse_son2_summary_structured(
             if c3:
                 out["carry_over_next"] = int(c3[0])
 
-    # Scan raw recognized_grid for 〇=0 cells, 金額/員数 sub-rows under 党費又は会費, and garbled labels
+    # Scan raw recognized_grid for 〇/single-0 cells, multi-zero anomalies, and 金額/員数 sub-rows
     in_dues_block = False
     for r_idx, grid_row in enumerate(recognized_grid or []):
         row_texts = [normalize_text(c[0]) or "" for c in grid_row]
@@ -1508,6 +1543,8 @@ def parse_son2_summary_structured(
             in_dues_block = True
             if _row_zero_marker(grid_row) and out["dues_amount"] is None:
                 out["dues_amount"] = 0
+            elif out["dues_amount"] is None and is_suspicious_multi_zero_cells(row_texts[1:]):
+                multi_zero_flags.append("SUSPICIOUS_MULTI_ZERO_AMOUNT:dues_amount")
             window_rows = recognized_grid[r_idx : min(len(recognized_grid), r_idx + 3)]
             window_txt = " ".join(normalize_text(c[0]) or "" for r in window_rows for c in r)
             if out["dues_member_count"] is None:
@@ -1518,6 +1555,8 @@ def parse_son2_summary_structured(
             if row_comp.startswith("金額") and out["dues_amount"] is None:
                 if _row_zero_marker(grid_row):
                     out["dues_amount"] = 0
+                elif is_suspicious_multi_zero_cells(row_texts[1:]):
+                    multi_zero_flags.append("SUSPICIOUS_MULTI_ZERO_AMOUNT:dues_amount")
                 else:
                     amt_d = join_split_amount_cells(row_texts[1:], allow_zero=True)
                     if amt_d is not None:
@@ -1536,13 +1575,17 @@ def parse_son2_summary_structured(
             if kw in row_comp and out[col] is None:
                 if _row_zero_marker(grid_row):
                     out[col] = 0
+                elif is_suspicious_multi_zero_cells(row_texts[1:]):
+                    flag = f"SUSPICIOUS_MULTI_ZERO_AMOUNT:{col}"
+                    if flag not in multi_zero_flags:
+                        multi_zero_flags.append(flag)
                 else:
                     amt_r = join_split_amount_cells(row_texts[1:], allow_zero=True)
                     if amt_r is not None:
                         out[col] = amt_r
                 break
 
-    # Safe fallback from fallback_text ONLY for explicit 0 or multi-digit formatted amounts (never section digits 1..6)
+    # Safe fallback from fallback_text ONLY for explicit single-0 / 〇 or multi-digit formatted amounts
     fb_lines = [unicodedata.normalize("NFKC", ln).strip() for ln in (fallback_text or "").splitlines() if ln and ln.strip()]
     for ln in fb_lines:
         comp = re.sub(r"\s+", "", ln)
@@ -1554,8 +1597,12 @@ def parse_son2_summary_structured(
             if kw in comp and out[col] is None:
                 m_kw = re.search(re.escape(kw), comp)
                 tail = comp[m_kw.end() :] if m_kw else ""
-                if re.match(r"^(?:[|｜:：()（）人]*0(?:[人円]|$)|〇|○)", tail):
+                if re.match(r"^(?:[|｜:：()（）人]*0(?:[人円(]|$)(?!0)|〇|○)", tail):
                     out[col] = 0
+                elif re.match(r"^[|｜:：]*0{2,}(?:[円|｜]|$)", tail):
+                    flag = f"SUSPICIOUS_MULTI_ZERO_AMOUNT:{col}"
+                    if flag not in multi_zero_flags:
+                        multi_zero_flags.append(flag)
                 elif tail:
                     cands = extract_amount_candidates(tail, require_currency_or_hundreds=True)
                     if cands:
@@ -1564,6 +1611,8 @@ def parse_son2_summary_structured(
 
     out["confidence"] = float(min(confs)) if confs else None
     out["raw_text"] = "\n".join(raw_lines) if raw_lines else (fallback_text.strip() or None)
+    if multi_zero_flags:
+        out["_multi_zero_flags"] = multi_zero_flags
     return out
 
 
@@ -1625,26 +1674,39 @@ def parse_son13_expense_summary_structured(
                     out[col] = amt
                 break
 
-    # Positional fallback for (1) 人件費 right before (2) 光熱水費, and 経常経費小計 / 組織活動費
-    if util_idx is not None:
-        if util_idx - 1 >= 0 and out["exp_personnel"] is None:
-            c_pers = rows[util_idx - 1].get("amount_candidates") or []
-            if c_pers:
-                out["exp_personnel"] = int(c_pers[0])
-        for j in range(util_idx + 1, len(rows)):
-            lbl_j = re.sub(r"\s+", "", unicodedata.normalize("NFKC", rows[j].get("item_name") or ""))
-            if "小計" in lbl_j:
-                if out["ordinary_expense_total"] is None and rows[j].get("amount_candidates"):
-                    out["ordinary_expense_total"] = int(rows[j]["amount_candidates"][0])
-                if j + 1 < len(rows) and out["exp_org_activity"] is None and rows[j + 1].get("amount_candidates"):
-                    out["exp_org_activity"] = int(rows[j + 1]["amount_candidates"][0])
-                break
-        for j in range(len(rows) - 1, -1, -1):
-            lbl_j = re.sub(r"\s+", "", unicodedata.normalize("NFKC", rows[j].get("item_name") or ""))
-            if "小計" in lbl_j and out["political_expense_total"] is None and rows[j].get("amount_candidates"):
-                out["political_expense_total"] = int(rows[j]["amount_candidates"][0])
-                break
+    # Positional fallback for (1) 人件費 right before (2) 光熱水費
+    if util_idx is not None and util_idx - 1 >= 0 and out["exp_personnel"] is None:
+        c_pers = rows[util_idx - 1].get("amount_candidates") or []
+        if c_pers:
+            out["exp_personnel"] = int(c_pers[0])
 
+    # Positional fallback for 経常経費小計 (before political section) and 政治活動費小計 (after political section)
+    pol_start_idx: Optional[int] = None
+    for idx_r, rec in enumerate(rows):
+        lbl_r = re.sub(r"\s+", "", unicodedata.normalize("NFKC", rec.get("item_name") or ""))
+        if any(k in lbl_r for k in ("政治活動費", "組織活動費", "選挙関係費", "調査研究費", "その他の経費")):
+            pol_start_idx = idx_r
+            break
+
+    ord_start = util_idx + 1 if util_idx is not None else 0
+    ord_end = pol_start_idx if pol_start_idx is not None and pol_start_idx > ord_start else len(rows)
+    for j in range(ord_start, ord_end):
+        lbl_j = re.sub(r"\s+", "", unicodedata.normalize("NFKC", rows[j].get("item_name") or ""))
+        if "小計" in lbl_j:
+            if out["ordinary_expense_total"] is None and rows[j].get("amount_candidates"):
+                out["ordinary_expense_total"] = int(rows[j]["amount_candidates"][0])
+            if j + 1 < len(rows) and out["exp_org_activity"] is None and rows[j + 1].get("amount_candidates"):
+                out["exp_org_activity"] = int(rows[j + 1]["amount_candidates"][0])
+            break
+
+    pol_search_start = pol_start_idx if pol_start_idx is not None else ord_start
+    for j in range(len(rows) - 1, pol_search_start - 1, -1):
+        lbl_j = re.sub(r"\s+", "", unicodedata.normalize("NFKC", rows[j].get("item_name") or ""))
+        if "小計" in lbl_j and out["political_expense_total"] is None and rows[j].get("amount_candidates"):
+            out["political_expense_total"] = int(rows[j]["amount_candidates"][0])
+            break
+
+    multi_zero_flags: List[str] = []
     for ln in (fallback_text or "").splitlines():
         norm = unicodedata.normalize("NFKC", ln).strip()
         if not norm:
@@ -1654,8 +1716,12 @@ def parse_son13_expense_summary_structured(
             if pat in comp and out[col] is None:
                 m_kw = re.search(re.escape(pat), comp)
                 tail = comp[m_kw.end() :] if m_kw else ""
-                if re.match(r"^(?:[|｜:：]*0(?:円|$)|〇|○)", tail):
+                if re.match(r"^(?:[|｜:：]*0(?:円|$)(?!0)|〇|○)", tail):
                     out[col] = 0
+                elif re.match(r"^[|｜:：]*0{2,}(?:[円|｜]|$)", tail):
+                    flag = f"SUSPICIOUS_MULTI_ZERO_AMOUNT:{col}"
+                    if flag not in multi_zero_flags:
+                        multi_zero_flags.append(flag)
                 elif tail:
                     cands = extract_amount_candidates(tail, require_currency_or_hundreds=True)
                     if cands:
@@ -1664,6 +1730,8 @@ def parse_son13_expense_summary_structured(
 
     out["confidence"] = float(min(confs)) if confs else None
     out["raw_text"] = "\n".join(raw_lines) if raw_lines else (fallback_text.strip() or None)
+    if multi_zero_flags:
+        out["_multi_zero_flags"] = multi_zero_flags
     return out
 
 

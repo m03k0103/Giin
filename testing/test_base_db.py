@@ -23,9 +23,10 @@ from pipeline.base_db import (
     validate_form13_consistency,
 )
 from pipeline.db import commit_page_result, connect_db, init_schema, register_pdf_files
-from pipeline.extractor import _is_non_form_attachment
+from pipeline.extractor import _is_non_form_attachment, _preprocess_horizontal_ltr
 from pipeline.forms import (
     _match_form_by_title,
+    is_suspicious_multi_zero_cells,
     join_split_amount_cells,
     parse_form_detail_grid,
     parse_son13_expense_summary_structured,
@@ -289,6 +290,58 @@ class BaseDbTest(unittest.TestCase):
             "expense_grand_total": 218609,
         })
         self.assertTrue(any("EXPENSE_GRAND_TOTAL_MISMATCH" in f for f in flags13))
+
+    def test_horizontal_ltr_preprocess_and_multi_zero_rejection(self):
+        import numpy as np
+
+        class _MockRec:
+            input_width = 160
+            input_height = 32
+
+            def preprocess(self, _img):
+                raise AssertionError("Must not call 90-degree rotating preprocess when input_width/input_height set")
+
+        # Portrait/square crop (h=56, w=40 -> h > w * 0.8) must remain unrotated LTR
+        crop = np.zeros((56, 40, 3), dtype=np.uint8)
+        crop[0:8, 0:8, :] = 255  # top-left bright marker (BGR -> RGB same)
+        tensor = _preprocess_horizontal_ltr(_MockRec(), crop)
+        self.assertEqual(tensor.shape, (1, 3, 32, 160))
+        self.assertGreater(float(tensor[0, 0, 1, 2]), 0.5)
+        self.assertLess(float(tensor[0, 0, 30, 2]), -0.5)
+
+        # Single '0' is allowed; '00', '000', and split multi-zeros are rejected and flagged
+        self.assertEqual(join_split_amount_cells(["0"], allow_zero=True), 0)
+        self.assertIsNone(join_split_amount_cells(["00"], allow_zero=True))
+        self.assertIsNone(join_split_amount_cells(["000"], allow_zero=True))
+        self.assertIsNone(join_split_amount_cells(["00", "0 0", "0"], allow_zero=True))
+
+        self.assertFalse(is_suspicious_multi_zero_cells(["0"]))
+        self.assertTrue(is_suspicious_multi_zero_cells(["00"]))
+        self.assertTrue(is_suspicious_multi_zero_cells(["000"]))
+        self.assertTrue(is_suspicious_multi_zero_cells(["00", "0 0", "0"]))
+
+        s2_multi_zero = parse_son2_summary_structured([
+            [("", 1.0), ("(ウ)政治団体からの寄附", 0.99), ("00", 0.99), ("0 0", 0.99), ("0", 0.99)],
+        ])
+        self.assertIsNone(s2_multi_zero["donation_political_org"])
+        self.assertIn("SUSPICIOUS_MULTI_ZERO_AMOUNT:donation_political_org", s2_multi_zero.get("_multi_zero_flags", []))
+        self.assertIn("SUSPICIOUS_MULTI_ZERO_AMOUNT:donation_political_org", validate_form02_consistency(s2_multi_zero))
+
+        cov = parse_son1_cover_structured([], fallback_text="3 代 表 者目 の 氏 名 (姓) 菊池 (名) 攻\n4会計責任者の氏名 (姓) 木下 (名) 剛志")
+        self.assertEqual(cov["representative_name_raw"], "菊池 攻")
+        self.assertEqual(cov["treasurer_name_raw"], "木下 剛志")
+
+        s13 = parse_son13_expense_summary_structured([
+            [("(3) 備品・消耗品費", 0.99), ("6,018", 0.99), ("0", 0.99)],
+            [("(4) 事務所費", 0.99), ("155,411", 0.99), ("0", 0.99)],
+            [("小 計", 0.99), ("161,429", 0.99), ("0", 0.99)],
+            [("政 活 動 費 (1)組織活動費", 0.99), ("1,974,665", 0.99), ("0", 0.99)],
+            [("小 計", 0.99), ("2,024,665", 0.99), ("○", 0.99)],
+            [("合 計", 0.99), ("2,186,094", 0.99), ("", 0.99)],
+        ])
+        self.assertEqual(s13["ordinary_expense_total"], 161429)
+        self.assertEqual(s13["political_expense_total"], 2024665)
+        self.assertEqual(s13["expense_grand_total"], 2186094)
 
 
 if __name__ == "__main__":
