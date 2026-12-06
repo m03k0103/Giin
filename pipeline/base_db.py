@@ -1,0 +1,1575 @@
+# -*- coding: utf-8 -*-
+"""Base DB (all 22 political-funds form tables + v_base_report_summary) & 2-row CSV exporter."""
+
+import csv
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+import re
+import sqlite3
+import time
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+import unicodedata
+
+from .entity_id.registry import init_entity_schema
+from .extractor import OcrEngineProtocol, extract_structured_form_page
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+PREF_NAME_TO_CODE: Dict[str, str] = {
+    "総務省": "00",
+    "北海道": "01", "青森県": "02", "岩手県": "03", "宮城県": "04", "秋田県": "05",
+    "山形県": "06", "福島県": "07", "茨城県": "08", "栃木県": "09", "群馬県": "10",
+    "埼玉県": "11", "千葉県": "12", "東京都": "13", "神奈川県": "14", "新潟県": "15",
+    "富山県": "16", "石川県": "17", "福井県": "18", "山梨県": "19", "長野県": "20",
+    "岐阜県": "21", "静岡県": "22", "愛知県": "23", "三重県": "24", "滋賀県": "25",
+    "京都府": "26", "大阪府": "27", "兵庫県": "28", "奈良県": "29", "和歌山県": "30",
+    "鳥取県": "31", "島根県": "32", "岡山県": "33", "広島県": "34", "山口県": "35",
+    "徳島県": "36", "香川県": "37", "愛媛県": "38", "高知県": "39", "福岡県": "40",
+    "佐賀県": "41", "長崎県": "42", "熊本県": "43", "大分県": "44", "宮崎県": "45",
+    "鹿児島県": "46", "沖縄県": "47",
+}
+
+
+BASE_FORM_TABLES: Tuple[str, ...] = (
+    "form_01_cover",
+    "form_02_summary",
+    "form_03_business_income",
+    "form_04_loans",
+    "form_05_grant_income",
+    "form_06_other_income",
+    "form_07_donations",
+    "form_08_donation_mediation",
+    "form_09_anonymous_donations",
+    "form_10_specified_parties",
+    "form_11_party_payments",
+    "form_12_party_mediation",
+    "form_13_expense_summary",
+    "form_14_ordinary_expenses",
+    "form_15_political_expenses",
+    "form_16_grants_detail",
+    "form_17_asset_summary",
+    "form_18_asset_details",
+    "form_19_asset_usage",
+    "form_20_oath",
+    "form_1015_no_receipt",
+    "form_1016_transfer_purpose",
+)
+
+ALL_BASE_EXPORT_OBJECTS: Tuple[str, ...] = (
+    "base_reports",
+    "pdf_files",
+    "page_jobs",
+    "entities",
+    "entity_id_aliases",
+    "entity_sequences",
+) + BASE_FORM_TABLES + ("v_base_report_summary",)
+
+
+COLUMN_LOGICAL_NAMES: Dict[str, str] = {
+    "id": "固有ID",
+    "report_uid": "論理報告書ID",
+    "file_id": "物理PDFファイルID",
+    "job_id": "ページジョブID",
+    "page_no": "ページ番号",
+    "row_index": "ページ内行連番",
+    "confidence": "OCR信頼度",
+    "confidence_flags": "異常値警告フラグJSON",
+    "raw_text": "原本認識テキスト",
+    "extracted_at": "抽出日時",
+    "fiscal_year": "対象会計年度",
+    "fiscal_year_era": "対象年表記",
+    "pref_code": "JIS都道府県コード",
+    "jurisdiction_type": "届出先区分",
+    "report_group_key": "分冊グルーピングキー",
+    "org_name_listed": "公表一覧団体名",
+    "org_entity_id": "政治団体13桁統合ID",
+    "filing_type": "届出種別",
+    "revision_no": "版番号",
+    "is_active": "有効版フラグ",
+    "published_batch_id": "公表バッチ識別子",
+    "created_at": "登録日時",
+    "updated_at": "最終更新日時",
+    "part_no": "分冊番号",
+    "total_parts": "分冊総数",
+    "part_label": "分冊内訳ラベル",
+    "file_path": "PDFファイルパス",
+    "file_hash": "SHA-256ハッシュ",
+    "total_pages": "総ページ数",
+    "source_pdf_url": "公表PDF_URL",
+    "registered_at": "登録日時",
+    "form_no": "判定様式番号",
+    "layout_variant": "レイアウト種別",
+    "status": "処理状態",
+    "retry_count": "再実行回数",
+    "needs_review": "要目視確認フラグ",
+    "error_message": "エラー詳細",
+    "entity_id": "13桁統合エンティティID",
+    "entity_type": "エンティティ種別",
+    "canonical_name": "正規化代表名称",
+    "entity_key": "名寄せ照合キー",
+    "prefecture": "都道府県",
+    "occupation": "職業",
+    "diet_member_id": "国会議員ID",
+    "corporate_number": "13桁法人番号",
+    "private_address_key": "個人住所照合キー",
+    "merged_into_id": "統合先ID",
+    "old_entity_id": "旧エンティティID",
+    "new_entity_id": "新エンティティID",
+    "prefix": "IDプレフィックス",
+    "next_seq": "次期採番値",
+    "row_kind": "行種別",
+    "org_name_raw": "政治団体の名称",
+    "org_name_furigana": "ふりがな",
+    "postal_code": "郵便番号",
+    "office_address_raw": "主たる事務所の所在地",
+    "cleaned_office_address": "正規化事務所所在地",
+    "office_prefecture": "所在地都道府県",
+    "representative_name_raw": "代表者の氏名",
+    "treasurer_name_raw": "会計責任者の氏名",
+    "org_code": "団体コード",
+    "carry_over_prev_cover": "前年繰越額_表紙",
+    "clerk_name_raw": "事務担当者の氏名",
+    "phone_number_raw": "電話番号",
+    "is_cat_party": "区分_政党",
+    "is_cat_party_branch": "区分_政党の支部",
+    "is_cat_fund_org": "区分_政治資金団体",
+    "is_cat_law18_2": "区分_法第18条の2第1項団体",
+    "is_cat_other": "区分_その他の政治団体",
+    "is_cat_other_branch": "区分_その他の政治団体の支部",
+    "is_area_multi_pref": "活動区域_2以上の都道府県の区域等",
+    "is_area_single_pref": "活動区域_同一の都道府県の区域内",
+    "is_fund_mgmt_org": "資金管理団体の指定の有無",
+    "fund_mgmt_public_office": "資金管理団体_公職の種類",
+    "fund_mgmt_office_status": "資金管理団体_現職候補者別",
+    "fund_mgmt_notifier_name": "資金管理団体_届出者氏名",
+    "fund_mgmt_period_start": "資金管理団体_指定開始年月日",
+    "fund_mgmt_period_end": "資金管理団体_指定終了年月日",
+    "is_diet_clause_1": "国会議員関係_1項1号",
+    "is_diet_clause_2": "国会議員関係_1項2号",
+    "is_diet_clause_3": "国会議員関係_1項3号",
+    "is_diet_deemed": "国会議員関係_みなし団体",
+    "diet_candidate_name": "公職の候補者の氏名",
+    "diet_public_office": "公職の候補者_公職の種類",
+    "diet_office_status": "公職の候補者_現職候補者別",
+    "diet_candidates_json": "公職の候補者一覧JSON",
+    "diet_special_period_start": "特例適用期間_開始",
+    "diet_special_period_end": "特例適用期間_終了",
+    "admin_stamps_json": "選管受付印情報JSON",
+    "total_income": "収入総額",
+    "carry_over_prev": "前年からの繰越額",
+    "income_current_year": "本年の収入額",
+    "total_expense": "支出総額",
+    "carry_over_next": "翌年への繰越額",
+    "dues_amount": "党費・会費金額",
+    "dues_member_count": "党費・会費納入員数",
+    "donation_individual": "個人からの寄附",
+    "donation_specified": "うち特定寄附",
+    "donation_corp": "法人その他の団体からの寄附",
+    "donation_political_org": "政治団体からの寄附",
+    "donation_subtotal": "寄附小計",
+    "donation_mediated": "うちあっせんに係るもの",
+    "donation_anonymous": "政党匿名寄附",
+    "donation_total": "寄附合計",
+    "donation_remarks": "収入・寄附備考",
+    "business_income_total": "機関紙誌等事業収入合計",
+    "specified_party_income": "特定パーティー対価収入",
+    "party_over200k_income": "政治資金パーティー対価収入",
+    "party_mediated_income": "パーティー対価あっせん収入",
+    "loan_income_total": "借入金合計",
+    "grant_income_total": "本部支部交付金収入合計",
+    "other_income_total": "その他の収入合計",
+    "other_income_under100k": "その他の収入_10万円未満計",
+    "other_income_over100k": "その他の収入_10万円以上計",
+    "ordinary_expense_total": "経常経費合計",
+    "exp_personnel": "人件費",
+    "exp_utility": "光熱水費",
+    "exp_supplies": "備品・消耗品費",
+    "exp_office": "事務所費",
+    "political_expense_total": "政治活動費合計",
+    "exp_org_activity": "組織活動費",
+    "exp_election": "選挙関係費",
+    "exp_business_total": "機関紙誌の発行その他の事業費合計",
+    "exp_business_media": "機関紙誌の発行事業費",
+    "exp_business_pr": "宣伝事業費",
+    "exp_business_party": "政治資金パーティー開催事業費",
+    "exp_business_other": "その他の事業費",
+    "exp_research": "調査研究費",
+    "exp_grants": "寄附・交付金",
+    "exp_other": "その他の経費",
+    "expense_remarks": "支出総括備考",
+    "expense_grand_total": "支出合計",
+    "remarks_json": "備考JSON",
+    "business_type": "事業の種類",
+    "amount": "金額",
+    "remarks": "備考",
+    "lender_name_raw": "借入先",
+    "cleaned_name": "正規化氏名・名称",
+    "name_entity_key": "氏名照合キー",
+    "grantor_name_raw": "交付金供与本部支部名",
+    "date_str": "年月日",
+    "date_iso": "西暦正規化日",
+    "cleaned_address": "正規化住所",
+    "address_entity_key": "住所照合キー",
+    "cleaned_occupation": "正規化職業",
+    "summary_text": "摘要",
+    "donor_category": "寄附者区分",
+    "donor_name_raw": "寄附者の氏名又は名称",
+    "address_raw": "住所又は所在地",
+    "occupation_raw": "職業又は代表者氏名",
+    "mediator_category": "あっせん者区分",
+    "mediator_name_raw": "あっせん者の氏名又は名称",
+    "provided_date_str": "提供年月日",
+    "provided_date_iso": "提供西暦日",
+    "collection_period": "集めた期間",
+    "location_raw": "寄附を受けた場所",
+    "party_name": "特定パーティーの名称",
+    "payer_count": "対価支払者数",
+    "event_date_str": "開催年月日",
+    "event_date_iso": "開催西暦日",
+    "venue_raw": "開催場所",
+    "payer_category": "対価支払者区分",
+    "payer_name_raw": "対価支払者氏名又は名称",
+    "item_category": "費目区分",
+    "sub_category": "補助細目区分",
+    "purpose_raw": "支出の目的",
+    "payee_name_raw": "支出を受けた者の氏名又は名称",
+    "expense_item_raw": "支出項目",
+    "recipient_name_raw": "交付金供与先本部支部名",
+    "asset_code": "資産記号区分",
+    "asset_category_name": "資産項目別区分",
+    "has_asset": "資産有無_0無_1有",
+    "asset_category": "資産区分",
+    "usage_purpose": "利用の現況用途",
+    "user_relationship": "使用者との関係",
+    "user_purpose": "使用者ごとの用途",
+    "user_area_text": "使用者ごとの使用面積",
+    "user_consideration_text": "使用者ごとの対価価格",
+    "attach_receipts": "添付_領収書等の写し",
+    "attach_audit_opinion": "添付_監査意見書",
+    "attach_political_audit_report": "添付_政治資金監査報告書",
+    "attach_confirmation_doc": "添付_確認書",
+    "oath_date_str": "宣誓年月日",
+    "oath_date_iso": "宣誓西暦日",
+    "has_treasurer_seal": "会計責任者押印有無",
+    "has_representative_seal": "代表者押印有無",
+    "reason_no_receipt": "領収書を徴し難かった事情",
+    "expense_group": "支出大区分",
+    "part_count": "登録分冊数",
+    "expected_parts": "想定分冊数",
+    "pending_page_count": "未完了ページ数",
+}
+
+
+_COMMON_META_COLS_DDL = """
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    report_uid INTEGER NOT NULL REFERENCES base_reports(report_uid) ON DELETE CASCADE,
+    file_id INTEGER NOT NULL REFERENCES pdf_files(file_id) ON DELETE CASCADE,
+    job_id INTEGER NOT NULL REFERENCES page_jobs(job_id) ON DELETE CASCADE,
+    page_no INTEGER NOT NULL,
+    row_index INTEGER NOT NULL DEFAULT 0,
+    confidence REAL DEFAULT NULL,
+    confidence_flags TEXT DEFAULT NULL,
+    raw_text TEXT DEFAULT NULL,
+    extracted_at TEXT NOT NULL"""
+
+_ENTITY_LINK_8_COLS_DDL = """
+    cleaned_name TEXT DEFAULT NULL,
+    name_entity_key TEXT DEFAULT NULL,
+    cleaned_address TEXT DEFAULT NULL,
+    address_entity_key TEXT DEFAULT NULL,
+    postal_code TEXT DEFAULT NULL,
+    prefecture TEXT DEFAULT NULL,
+    cleaned_occupation TEXT DEFAULT NULL,
+    entity_id TEXT DEFAULT NULL"""
+
+
+def connect_base_db(db_path: str) -> sqlite3.Connection:
+    """Open SQLite connection with WAL mode and foreign keys enabled."""
+    parent = os.path.dirname(os.path.abspath(db_path))
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    conn = sqlite3.connect(db_path, timeout=30.0)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA synchronous=NORMAL")
+    conn.execute("PRAGMA foreign_keys=ON")
+    return conn
+
+
+def init_base_db_schema(conn: sqlite3.Connection) -> None:
+    """Initialize all 28 Base DB tables and v_base_report_summary view."""
+    init_entity_schema(conn, is_private=True)
+
+    conn.executescript(
+        f"""
+        CREATE TABLE IF NOT EXISTS base_reports (
+            report_uid INTEGER PRIMARY KEY AUTOINCREMENT,
+            fiscal_year TEXT NOT NULL,
+            pref_code TEXT NOT NULL DEFAULT '00',
+            jurisdiction_type TEXT NOT NULL DEFAULT 'national'
+                CHECK (jurisdiction_type IN ('national', 'prefecture')),
+            report_group_key TEXT NOT NULL UNIQUE,
+            org_name_listed TEXT DEFAULT NULL,
+            org_entity_id TEXT DEFAULT NULL,
+            filing_type TEXT NOT NULL DEFAULT 'regular'
+                CHECK (filing_type IN ('regular', 'dissolution', 'amendment')),
+            revision_no INTEGER NOT NULL DEFAULT 0,
+            is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+            published_batch_id TEXT DEFAULT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_base_reports_year_pref ON base_reports(fiscal_year, pref_code);
+
+        CREATE TABLE IF NOT EXISTS pdf_files (
+            file_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            report_uid INTEGER NOT NULL REFERENCES base_reports(report_uid) ON DELETE CASCADE,
+            part_no INTEGER NOT NULL DEFAULT 1,
+            total_parts INTEGER NOT NULL DEFAULT 1,
+            part_label TEXT DEFAULT NULL,
+            file_path TEXT NOT NULL UNIQUE,
+            file_hash TEXT NOT NULL,
+            total_pages INTEGER NOT NULL,
+            source_pdf_url TEXT DEFAULT NULL,
+            registered_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS page_jobs (
+            job_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            file_id INTEGER NOT NULL REFERENCES pdf_files(file_id) ON DELETE CASCADE,
+            page_no INTEGER NOT NULL,
+            form_no INTEGER DEFAULT NULL,
+            layout_variant TEXT DEFAULT 'standard'
+                CHECK (layout_variant IN ('standard', 'single_column', 'dual_column')),
+            status TEXT NOT NULL DEFAULT 'done'
+                CHECK (status IN ('pending', 'processing', 'done', 'error')),
+            retry_count INTEGER NOT NULL DEFAULT 0,
+            needs_review INTEGER NOT NULL DEFAULT 0,
+            error_message TEXT DEFAULT NULL,
+            updated_at TEXT NOT NULL,
+            UNIQUE (file_id, page_no)
+        );
+
+        CREATE TABLE IF NOT EXISTS form_01_cover ({_COMMON_META_COLS_DDL},
+            org_name_raw TEXT DEFAULT NULL,
+            org_name_furigana TEXT DEFAULT NULL,
+            postal_code TEXT DEFAULT NULL,
+            office_address_raw TEXT DEFAULT NULL,
+            cleaned_office_address TEXT DEFAULT NULL,
+            office_prefecture TEXT DEFAULT NULL,
+            representative_name_raw TEXT DEFAULT NULL,
+            treasurer_name_raw TEXT DEFAULT NULL,
+            fiscal_year_era TEXT DEFAULT NULL,
+            fiscal_year TEXT DEFAULT NULL,
+            org_code TEXT DEFAULT NULL,
+            carry_over_prev_cover INTEGER DEFAULT NULL,
+            clerk_name_raw TEXT DEFAULT NULL,
+            phone_number_raw TEXT DEFAULT NULL,
+            is_cat_party INTEGER DEFAULT NULL CHECK (is_cat_party IN (0, 1)),
+            is_cat_party_branch INTEGER DEFAULT NULL CHECK (is_cat_party_branch IN (0, 1)),
+            is_cat_fund_org INTEGER DEFAULT NULL CHECK (is_cat_fund_org IN (0, 1)),
+            is_cat_law18_2 INTEGER DEFAULT NULL CHECK (is_cat_law18_2 IN (0, 1)),
+            is_cat_other INTEGER DEFAULT NULL CHECK (is_cat_other IN (0, 1)),
+            is_cat_other_branch INTEGER DEFAULT NULL CHECK (is_cat_other_branch IN (0, 1)),
+            is_area_multi_pref INTEGER DEFAULT NULL CHECK (is_area_multi_pref IN (0, 1)),
+            is_area_single_pref INTEGER DEFAULT NULL CHECK (is_area_single_pref IN (0, 1)),
+            is_fund_mgmt_org INTEGER DEFAULT NULL CHECK (is_fund_mgmt_org IN (0, 1)),
+            fund_mgmt_public_office TEXT DEFAULT NULL,
+            fund_mgmt_office_status TEXT DEFAULT NULL,
+            fund_mgmt_notifier_name TEXT DEFAULT NULL,
+            fund_mgmt_period_start TEXT DEFAULT NULL,
+            fund_mgmt_period_end TEXT DEFAULT NULL,
+            is_diet_clause_1 INTEGER DEFAULT NULL CHECK (is_diet_clause_1 IN (0, 1)),
+            is_diet_clause_2 INTEGER DEFAULT NULL CHECK (is_diet_clause_2 IN (0, 1)),
+            is_diet_clause_3 INTEGER DEFAULT NULL CHECK (is_diet_clause_3 IN (0, 1)),
+            is_diet_deemed INTEGER DEFAULT NULL CHECK (is_diet_deemed IN (0, 1)),
+            diet_candidate_name TEXT DEFAULT NULL,
+            diet_public_office TEXT DEFAULT NULL,
+            diet_office_status TEXT DEFAULT NULL,
+            diet_candidates_json TEXT DEFAULT NULL,
+            diet_special_period_start TEXT DEFAULT NULL,
+            diet_special_period_end TEXT DEFAULT NULL,
+            admin_stamps_json TEXT DEFAULT NULL,
+            org_entity_id TEXT DEFAULT NULL,
+            UNIQUE (report_uid)
+        );
+        CREATE INDEX IF NOT EXISTS idx_f01_job ON form_01_cover(job_id);
+
+        CREATE TABLE IF NOT EXISTS form_02_summary ({_COMMON_META_COLS_DDL},
+            layout_variant TEXT NOT NULL DEFAULT 'national'
+                CHECK (layout_variant IN ('national', 'prefecture')),
+            total_income INTEGER DEFAULT NULL,
+            carry_over_prev INTEGER DEFAULT NULL,
+            income_current_year INTEGER DEFAULT NULL,
+            total_expense INTEGER DEFAULT NULL,
+            carry_over_next INTEGER DEFAULT NULL,
+            dues_amount INTEGER DEFAULT NULL,
+            dues_member_count INTEGER DEFAULT NULL,
+            donation_individual INTEGER DEFAULT NULL,
+            donation_specified INTEGER DEFAULT NULL,
+            donation_corp INTEGER DEFAULT NULL,
+            donation_political_org INTEGER DEFAULT NULL,
+            donation_subtotal INTEGER DEFAULT NULL,
+            donation_mediated INTEGER DEFAULT NULL,
+            donation_anonymous INTEGER DEFAULT NULL,
+            donation_total INTEGER DEFAULT NULL,
+            donation_remarks TEXT DEFAULT NULL,
+            business_income_total INTEGER DEFAULT NULL,
+            specified_party_income INTEGER DEFAULT NULL,
+            party_over200k_income INTEGER DEFAULT NULL,
+            party_mediated_income INTEGER DEFAULT NULL,
+            loan_income_total INTEGER DEFAULT NULL,
+            grant_income_total INTEGER DEFAULT NULL,
+            other_income_total INTEGER DEFAULT NULL,
+            other_income_under100k INTEGER DEFAULT NULL,
+            other_income_over100k INTEGER DEFAULT NULL,
+            ordinary_expense_total INTEGER DEFAULT NULL,
+            exp_personnel INTEGER DEFAULT NULL,
+            exp_utility INTEGER DEFAULT NULL,
+            exp_supplies INTEGER DEFAULT NULL,
+            exp_office INTEGER DEFAULT NULL,
+            political_expense_total INTEGER DEFAULT NULL,
+            exp_org_activity INTEGER DEFAULT NULL,
+            exp_election INTEGER DEFAULT NULL,
+            exp_business_total INTEGER DEFAULT NULL,
+            exp_business_media INTEGER DEFAULT NULL,
+            exp_business_pr INTEGER DEFAULT NULL,
+            exp_business_party INTEGER DEFAULT NULL,
+            exp_business_other INTEGER DEFAULT NULL,
+            exp_research INTEGER DEFAULT NULL,
+            exp_grants INTEGER DEFAULT NULL,
+            exp_other INTEGER DEFAULT NULL,
+            expense_remarks TEXT DEFAULT NULL,
+            UNIQUE (report_uid)
+        );
+        CREATE INDEX IF NOT EXISTS idx_f02_job ON form_02_summary(job_id);
+
+        CREATE TABLE IF NOT EXISTS form_03_business_income ({_COMMON_META_COLS_DDL},
+            row_kind TEXT NOT NULL DEFAULT 'detail' CHECK (row_kind IN ('detail', 'page_subtotal', 'total')),
+            business_type TEXT DEFAULT NULL,
+            amount INTEGER DEFAULT NULL,
+            remarks TEXT DEFAULT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_f03_job ON form_03_business_income(job_id);
+
+        CREATE TABLE IF NOT EXISTS form_04_loans ({_COMMON_META_COLS_DDL},
+            row_kind TEXT NOT NULL DEFAULT 'detail' CHECK (row_kind IN ('detail', 'page_subtotal', 'total')),
+            lender_name_raw TEXT DEFAULT NULL,
+            amount INTEGER DEFAULT NULL,
+            remarks TEXT DEFAULT NULL,
+            cleaned_name TEXT DEFAULT NULL,
+            name_entity_key TEXT DEFAULT NULL,
+            entity_id TEXT DEFAULT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_f04_job ON form_04_loans(job_id);
+
+        CREATE TABLE IF NOT EXISTS form_05_grant_income ({_COMMON_META_COLS_DDL},
+            row_kind TEXT NOT NULL DEFAULT 'detail' CHECK (row_kind IN ('detail', 'page_subtotal', 'total')),
+            grantor_name_raw TEXT DEFAULT NULL,
+            amount INTEGER DEFAULT NULL,
+            date_str TEXT DEFAULT NULL,
+            date_iso TEXT DEFAULT NULL,
+            office_address_raw TEXT DEFAULT NULL,
+            remarks TEXT DEFAULT NULL,
+            {_ENTITY_LINK_8_COLS_DDL}
+        );
+        CREATE INDEX IF NOT EXISTS idx_f05_job ON form_05_grant_income(job_id);
+
+        CREATE TABLE IF NOT EXISTS form_06_other_income ({_COMMON_META_COLS_DDL},
+            row_kind TEXT NOT NULL DEFAULT 'detail' CHECK (row_kind IN ('detail', 'page_subtotal', 'other_aggregate', 'total')),
+            summary_text TEXT DEFAULT NULL,
+            amount INTEGER DEFAULT NULL,
+            remarks TEXT DEFAULT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_f06_job ON form_06_other_income(job_id);
+
+        CREATE TABLE IF NOT EXISTS form_07_donations ({_COMMON_META_COLS_DDL},
+            row_kind TEXT NOT NULL DEFAULT 'detail' CHECK (row_kind IN ('detail', 'page_subtotal', 'other_aggregate', 'total')),
+            donor_category TEXT DEFAULT NULL,
+            donor_name_raw TEXT DEFAULT NULL,
+            amount INTEGER DEFAULT NULL,
+            date_str TEXT DEFAULT NULL,
+            date_iso TEXT DEFAULT NULL,
+            address_raw TEXT DEFAULT NULL,
+            occupation_raw TEXT DEFAULT NULL,
+            remarks TEXT DEFAULT NULL,
+            {_ENTITY_LINK_8_COLS_DDL}
+        );
+        CREATE INDEX IF NOT EXISTS idx_f07_job ON form_07_donations(job_id);
+
+        CREATE TABLE IF NOT EXISTS form_08_donation_mediation ({_COMMON_META_COLS_DDL},
+            row_kind TEXT NOT NULL DEFAULT 'detail' CHECK (row_kind IN ('detail', 'page_subtotal', 'other_aggregate', 'total')),
+            mediator_category TEXT DEFAULT NULL,
+            mediator_name_raw TEXT DEFAULT NULL,
+            amount INTEGER DEFAULT NULL,
+            provided_date_str TEXT DEFAULT NULL,
+            provided_date_iso TEXT DEFAULT NULL,
+            collection_period TEXT DEFAULT NULL,
+            address_raw TEXT DEFAULT NULL,
+            occupation_raw TEXT DEFAULT NULL,
+            remarks TEXT DEFAULT NULL,
+            {_ENTITY_LINK_8_COLS_DDL}
+        );
+        CREATE INDEX IF NOT EXISTS idx_f08_job ON form_08_donation_mediation(job_id);
+
+        CREATE TABLE IF NOT EXISTS form_09_anonymous_donations ({_COMMON_META_COLS_DDL},
+            row_kind TEXT NOT NULL DEFAULT 'detail' CHECK (row_kind IN ('detail', 'page_subtotal', 'total')),
+            location_raw TEXT DEFAULT NULL,
+            cleaned_address TEXT DEFAULT NULL,
+            prefecture TEXT DEFAULT NULL,
+            amount INTEGER DEFAULT NULL,
+            date_str TEXT DEFAULT NULL,
+            date_iso TEXT DEFAULT NULL,
+            remarks TEXT DEFAULT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_f09_job ON form_09_anonymous_donations(job_id);
+
+        CREATE TABLE IF NOT EXISTS form_10_specified_parties ({_COMMON_META_COLS_DDL},
+            row_kind TEXT NOT NULL DEFAULT 'detail' CHECK (row_kind IN ('detail', 'page_subtotal', 'total')),
+            party_name TEXT DEFAULT NULL,
+            amount INTEGER DEFAULT NULL,
+            payer_count INTEGER DEFAULT NULL,
+            event_date_str TEXT DEFAULT NULL,
+            event_date_iso TEXT DEFAULT NULL,
+            venue_raw TEXT DEFAULT NULL,
+            cleaned_address TEXT DEFAULT NULL,
+            prefecture TEXT DEFAULT NULL,
+            remarks TEXT DEFAULT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_f10_job ON form_10_specified_parties(job_id);
+
+        CREATE TABLE IF NOT EXISTS form_11_party_payments ({_COMMON_META_COLS_DDL},
+            row_kind TEXT NOT NULL DEFAULT 'detail' CHECK (row_kind IN ('detail', 'page_subtotal', 'total')),
+            party_name TEXT DEFAULT NULL,
+            payer_category TEXT DEFAULT NULL,
+            payer_name_raw TEXT DEFAULT NULL,
+            amount INTEGER DEFAULT NULL,
+            date_str TEXT DEFAULT NULL,
+            date_iso TEXT DEFAULT NULL,
+            address_raw TEXT DEFAULT NULL,
+            occupation_raw TEXT DEFAULT NULL,
+            remarks TEXT DEFAULT NULL,
+            {_ENTITY_LINK_8_COLS_DDL}
+        );
+        CREATE INDEX IF NOT EXISTS idx_f11_job ON form_11_party_payments(job_id);
+
+        CREATE TABLE IF NOT EXISTS form_12_party_mediation ({_COMMON_META_COLS_DDL},
+            row_kind TEXT NOT NULL DEFAULT 'detail' CHECK (row_kind IN ('detail', 'page_subtotal', 'total')),
+            party_name TEXT DEFAULT NULL,
+            mediator_category TEXT DEFAULT NULL,
+            mediator_name_raw TEXT DEFAULT NULL,
+            amount INTEGER DEFAULT NULL,
+            provided_date_str TEXT DEFAULT NULL,
+            provided_date_iso TEXT DEFAULT NULL,
+            collection_period TEXT DEFAULT NULL,
+            address_raw TEXT DEFAULT NULL,
+            occupation_raw TEXT DEFAULT NULL,
+            remarks TEXT DEFAULT NULL,
+            {_ENTITY_LINK_8_COLS_DDL}
+        );
+        CREATE INDEX IF NOT EXISTS idx_f12_job ON form_12_party_mediation(job_id);
+
+        CREATE TABLE IF NOT EXISTS form_13_expense_summary ({_COMMON_META_COLS_DDL},
+            ordinary_expense_total INTEGER DEFAULT NULL,
+            exp_personnel INTEGER DEFAULT NULL,
+            exp_utility INTEGER DEFAULT NULL,
+            exp_supplies INTEGER DEFAULT NULL,
+            exp_office INTEGER DEFAULT NULL,
+            political_expense_total INTEGER DEFAULT NULL,
+            exp_org_activity INTEGER DEFAULT NULL,
+            exp_election INTEGER DEFAULT NULL,
+            exp_business_total INTEGER DEFAULT NULL,
+            exp_business_media INTEGER DEFAULT NULL,
+            exp_business_pr INTEGER DEFAULT NULL,
+            exp_business_party INTEGER DEFAULT NULL,
+            exp_business_other INTEGER DEFAULT NULL,
+            exp_research INTEGER DEFAULT NULL,
+            exp_grants INTEGER DEFAULT NULL,
+            exp_other INTEGER DEFAULT NULL,
+            expense_grand_total INTEGER DEFAULT NULL,
+            remarks_json TEXT DEFAULT NULL,
+            UNIQUE (report_uid)
+        );
+        CREATE INDEX IF NOT EXISTS idx_f13_job ON form_13_expense_summary(job_id);
+
+        CREATE TABLE IF NOT EXISTS form_14_ordinary_expenses ({_COMMON_META_COLS_DDL},
+            row_kind TEXT NOT NULL DEFAULT 'detail' CHECK (row_kind IN ('detail', 'page_subtotal', 'other_aggregate', 'total')),
+            item_category TEXT DEFAULT NULL,
+            purpose_raw TEXT DEFAULT NULL,
+            amount INTEGER DEFAULT NULL,
+            date_str TEXT DEFAULT NULL,
+            date_iso TEXT DEFAULT NULL,
+            payee_name_raw TEXT DEFAULT NULL,
+            address_raw TEXT DEFAULT NULL,
+            remarks TEXT DEFAULT NULL,
+            {_ENTITY_LINK_8_COLS_DDL}
+        );
+        CREATE INDEX IF NOT EXISTS idx_f14_job ON form_14_ordinary_expenses(job_id);
+
+        CREATE TABLE IF NOT EXISTS form_15_political_expenses ({_COMMON_META_COLS_DDL},
+            row_kind TEXT NOT NULL DEFAULT 'detail' CHECK (row_kind IN ('detail', 'page_subtotal', 'other_aggregate', 'total')),
+            item_category TEXT DEFAULT NULL,
+            sub_category TEXT DEFAULT NULL,
+            purpose_raw TEXT DEFAULT NULL,
+            amount INTEGER DEFAULT NULL,
+            date_str TEXT DEFAULT NULL,
+            date_iso TEXT DEFAULT NULL,
+            payee_name_raw TEXT DEFAULT NULL,
+            address_raw TEXT DEFAULT NULL,
+            remarks TEXT DEFAULT NULL,
+            {_ENTITY_LINK_8_COLS_DDL}
+        );
+        CREATE INDEX IF NOT EXISTS idx_f15_job ON form_15_political_expenses(job_id);
+
+        CREATE TABLE IF NOT EXISTS form_16_grants_detail ({_COMMON_META_COLS_DDL},
+            row_kind TEXT NOT NULL DEFAULT 'detail' CHECK (row_kind IN ('detail', 'page_subtotal', 'total')),
+            expense_item_raw TEXT DEFAULT NULL,
+            amount INTEGER DEFAULT NULL,
+            date_str TEXT DEFAULT NULL,
+            date_iso TEXT DEFAULT NULL,
+            recipient_name_raw TEXT DEFAULT NULL,
+            office_address_raw TEXT DEFAULT NULL,
+            remarks TEXT DEFAULT NULL,
+            {_ENTITY_LINK_8_COLS_DDL}
+        );
+        CREATE INDEX IF NOT EXISTS idx_f16_job ON form_16_grants_detail(job_id);
+
+        CREATE TABLE IF NOT EXISTS form_17_asset_summary ({_COMMON_META_COLS_DDL},
+            asset_code TEXT NOT NULL CHECK (asset_code IN ('ア','イ','ウ','エ','オ','カ','キ','ク','ケ','コ','サ','シ')),
+            asset_category_name TEXT DEFAULT NULL,
+            has_asset INTEGER DEFAULT NULL CHECK (has_asset IN (0, 1)),
+            remarks TEXT DEFAULT NULL,
+            UNIQUE (report_uid, asset_code)
+        );
+        CREATE INDEX IF NOT EXISTS idx_f17_job ON form_17_asset_summary(job_id);
+
+        CREATE TABLE IF NOT EXISTS form_18_asset_details ({_COMMON_META_COLS_DDL},
+            row_kind TEXT NOT NULL DEFAULT 'detail' CHECK (row_kind IN ('detail', 'page_subtotal', 'total')),
+            asset_category TEXT DEFAULT NULL,
+            summary_text TEXT DEFAULT NULL,
+            amount INTEGER DEFAULT NULL,
+            date_str TEXT DEFAULT NULL,
+            date_iso TEXT DEFAULT NULL,
+            remarks TEXT DEFAULT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_f18_job ON form_18_asset_details(job_id);
+
+        CREATE TABLE IF NOT EXISTS form_19_asset_usage ({_COMMON_META_COLS_DDL},
+            asset_category TEXT DEFAULT NULL,
+            summary_text TEXT DEFAULT NULL,
+            usage_purpose TEXT DEFAULT NULL,
+            user_relationship TEXT DEFAULT NULL,
+            user_purpose TEXT DEFAULT NULL,
+            user_area_text TEXT DEFAULT NULL,
+            user_consideration_text TEXT DEFAULT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_f19_job ON form_19_asset_usage(job_id);
+
+        CREATE TABLE IF NOT EXISTS form_20_oath ({_COMMON_META_COLS_DDL},
+            attach_receipts INTEGER DEFAULT NULL CHECK (attach_receipts IN (0, 1)),
+            attach_audit_opinion INTEGER DEFAULT NULL CHECK (attach_audit_opinion IN (0, 1)),
+            attach_political_audit_report INTEGER DEFAULT NULL CHECK (attach_political_audit_report IN (0, 1)),
+            attach_confirmation_doc INTEGER DEFAULT NULL CHECK (attach_confirmation_doc IN (0, 1)),
+            oath_date_str TEXT DEFAULT NULL,
+            oath_date_iso TEXT DEFAULT NULL,
+            org_name_raw TEXT DEFAULT NULL,
+            treasurer_name_raw TEXT DEFAULT NULL,
+            has_treasurer_seal INTEGER DEFAULT NULL CHECK (has_treasurer_seal IN (0, 1)),
+            representative_name_raw TEXT DEFAULT NULL,
+            has_representative_seal INTEGER DEFAULT NULL CHECK (has_representative_seal IN (0, 1)),
+            UNIQUE (report_uid)
+        );
+        CREATE INDEX IF NOT EXISTS idx_f20_job ON form_20_oath(job_id);
+
+        CREATE TABLE IF NOT EXISTS form_1015_no_receipt ({_COMMON_META_COLS_DDL},
+            row_kind TEXT NOT NULL DEFAULT 'detail' CHECK (row_kind IN ('detail', 'page_subtotal', 'total')),
+            item_category TEXT DEFAULT NULL,
+            summary_text TEXT DEFAULT NULL,
+            amount INTEGER DEFAULT NULL,
+            date_str TEXT DEFAULT NULL,
+            date_iso TEXT DEFAULT NULL,
+            reason_no_receipt TEXT DEFAULT NULL,
+            org_name_raw TEXT DEFAULT NULL,
+            treasurer_name_raw TEXT DEFAULT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_f1015_job ON form_1015_no_receipt(job_id);
+
+        CREATE TABLE IF NOT EXISTS form_1016_transfer_purpose ({_COMMON_META_COLS_DDL},
+            expense_group TEXT DEFAULT NULL,
+            item_category TEXT DEFAULT NULL,
+            summary_text TEXT DEFAULT NULL,
+            org_name_raw TEXT DEFAULT NULL,
+            remarks TEXT DEFAULT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_f1016_job ON form_1016_transfer_purpose(job_id);
+
+        DROP VIEW IF EXISTS v_base_report_summary;
+        CREATE VIEW IF NOT EXISTS v_base_report_summary AS
+        SELECT
+            r.report_uid,
+            r.jurisdiction_type,
+            r.pref_code,
+            r.fiscal_year,
+            r.filing_type,
+            r.revision_no,
+            r.is_active,
+            r.org_name_listed,
+            COALESCE(NULLIF(f1.org_entity_id, ''), r.org_entity_id) AS org_entity_id,
+            f1.org_name_raw,
+            f1.is_cat_party,
+            f1.is_cat_party_branch,
+            f1.is_cat_fund_org,
+            f1.is_cat_law18_2,
+            f1.is_cat_other,
+            f1.is_cat_other_branch,
+            f1.is_area_multi_pref,
+            f1.is_area_single_pref,
+            f1.is_fund_mgmt_org,
+            f1.is_diet_clause_1,
+            f1.is_diet_clause_2,
+            f1.is_diet_clause_3,
+            f1.is_diet_deemed,
+            f1.representative_name_raw,
+            f1.treasurer_name_raw,
+            (SELECT COUNT(*) FROM pdf_files pf WHERE pf.report_uid = r.report_uid) AS part_count,
+            (SELECT COALESCE(MAX(pf.total_parts), 1) FROM pdf_files pf WHERE pf.report_uid = r.report_uid) AS expected_parts,
+            (
+                SELECT COUNT(*)
+                FROM page_jobs pj
+                JOIN pdf_files pf ON pf.file_id = pj.file_id
+                WHERE pf.report_uid = r.report_uid AND pj.status != 'done'
+            ) AS pending_page_count,
+            COALESCE(f2.carry_over_prev, f1.carry_over_prev_cover) AS carry_over_prev,
+            f2.income_current_year,
+            f2.total_income,
+            COALESCE(f13.expense_grand_total, f2.total_expense) AS total_expense,
+            f2.carry_over_next,
+            COALESCE(f13.ordinary_expense_total, f2.ordinary_expense_total) AS ordinary_expense_total,
+            COALESCE(f13.exp_personnel, f2.exp_personnel) AS exp_personnel,
+            COALESCE(f13.exp_utility, f2.exp_utility) AS exp_utility,
+            COALESCE(f13.exp_supplies, f2.exp_supplies) AS exp_supplies,
+            COALESCE(f13.exp_office, f2.exp_office) AS exp_office,
+            COALESCE(f13.political_expense_total, f2.political_expense_total) AS political_expense_total,
+            COALESCE(f13.exp_org_activity, f2.exp_org_activity) AS exp_org_activity,
+            COALESCE(f13.exp_election, f2.exp_election) AS exp_election,
+            COALESCE(f13.exp_business_total, f2.exp_business_total) AS exp_business_total,
+            COALESCE(f13.exp_business_media, f2.exp_business_media) AS exp_business_media,
+            COALESCE(f13.exp_business_pr, f2.exp_business_pr) AS exp_business_pr,
+            COALESCE(f13.exp_business_party, f2.exp_business_party) AS exp_business_party,
+            COALESCE(f13.exp_business_other, f2.exp_business_other) AS exp_business_other,
+            COALESCE(f13.exp_research, f2.exp_research) AS exp_research,
+            COALESCE(f13.exp_grants, f2.exp_grants) AS exp_grants,
+            COALESCE(f13.exp_other, f2.exp_other) AS exp_other
+        FROM base_reports r
+        LEFT JOIN form_01_cover f1 ON f1.report_uid = r.report_uid
+        LEFT JOIN form_02_summary f2 ON f2.report_uid = r.report_uid
+        LEFT JOIN form_13_expense_summary f13 ON f13.report_uid = r.report_uid;
+        """
+    )
+    conn.commit()
+
+
+def _clean_val(val: Any) -> Any:
+    """Return None when empty/undetected, while preserving numeric 0 cleanly."""
+    if val is None:
+        return None
+    if isinstance(val, bool):
+        return int(val)
+    if isinstance(val, (int, float)):
+        return val
+    s = str(val).strip()
+    return s if s else None
+
+
+def _parse_era_to_iso(date_str: Optional[str]) -> Optional[str]:
+    if not date_str:
+        return None
+    s = unicodedata.normalize("NFKC", str(date_str)).strip()
+    m = re.match(r"R\s*(\d{1,2})/(\d{1,2})/(\d{1,2})", s)
+    if m:
+        yr = 2018 + int(m.group(1))
+        return f"{yr:04d}-{int(m.group(2)):02d}-{int(m.group(3)):02d}"
+    m = re.match(r"S\s*(\d{1,2})/(\d{1,2})/(\d{1,2})", s)
+    if m:
+        yr = 1925 + int(m.group(1))
+        return f"{yr:04d}-{int(m.group(2)):02d}-{int(m.group(3)):02d}"
+    m = re.match(r"H\s*(\d{1,2})/(\d{1,2})/(\d{1,2})", s)
+    if m:
+        yr = 1988 + int(m.group(1))
+        return f"{yr:04d}-{int(m.group(2)):02d}-{int(m.group(3)):02d}"
+    m = re.match(r"令和\s*(\d{1,2})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日", s)
+    if m:
+        yr = 2018 + int(m.group(1))
+        return f"{yr:04d}-{int(m.group(2)):02d}-{int(m.group(3)):02d}"
+    m = re.match(r"(\d{4})[-/](\d{1,2})[-/](\d{1,2})", s)
+    if m:
+        return f"{int(m.group(1)):04d}-{int(m.group(2)):02d}-{int(m.group(3)):02d}"
+    return None
+
+
+def _parse_pdf_metadata(file_name: str) -> Dict[str, Any]:
+    """Infer fiscal_year, jurisdiction_type, pref_code, org_name_listed, part_no/total_parts."""
+    stem = Path(file_name).stem
+    norm = unicodedata.normalize("NFKC", stem)
+    fiscal_year = "令和6年"
+    jurisdiction_type = "national"
+    pref_code = "00"
+    org_part = norm
+
+    m_name = re.match(r"^(\d{4}|令和\d+年)_([^_]+)_(.+)$", norm)
+    if m_name:
+        yr_tok, authority_tok, org_part = m_name.group(1), m_name.group(2), m_name.group(3)
+        if yr_tok.isdigit():
+            yr_num = int(yr_tok)
+            if yr_num == 2025:
+                # Published in 2025 -> typically 令和6年分; updated if cover sheet specifies era
+                fiscal_year = "令和6年"
+            elif yr_num >= 2019:
+                fiscal_year = f"令和{yr_num - 2018}年"
+        else:
+            fiscal_year = yr_tok
+        if authority_tok in PREF_NAME_TO_CODE:
+            pref_code = PREF_NAME_TO_CODE[authority_tok]
+            jurisdiction_type = "national" if pref_code == "00" else "prefecture"
+        else:
+            for pname, pcode in PREF_NAME_TO_CODE.items():
+                if pname in authority_tok:
+                    pref_code = pcode
+                    jurisdiction_type = "national" if pcode == "00" else "prefecture"
+                    break
+
+    part_no = 1
+    total_parts = 1
+    part_label: Optional[str] = None
+    m_part = re.search(r"[（(](\d+)[/／](\d+)[）)]", org_part)
+    if m_part:
+        part_no = int(m_part.group(1))
+        total_parts = int(m_part.group(2))
+        part_label = f"{part_no}/{total_parts}"
+        org_part = re.sub(r"[（(]\d+[/／]\d+[）)]", "", org_part).strip()
+
+    org_clean = re.sub(r"[（(](?:その\d+|PDF[:：].*?)[）)]", "", org_part).strip()
+    org_key = re.sub(r"[\s　]+", "", org_clean)
+    group_key = f"{fiscal_year}|{pref_code}|{org_key}|regular|0"
+    return {
+        "fiscal_year": fiscal_year,
+        "pref_code": pref_code,
+        "jurisdiction_type": jurisdiction_type,
+        "org_name_listed": org_clean or stem,
+        "report_group_key": group_key,
+        "part_no": part_no,
+        "total_parts": total_parts,
+        "part_label": part_label,
+    }
+
+
+def _infer_form_no_from_section(section_type: Optional[str]) -> Optional[int]:
+    if not section_type:
+        return None
+    s = unicodedata.normalize("NFKC", str(section_type))
+    if "15号様式" in s:
+        return 1015
+    if "16号様式" in s:
+        return 1016
+    m = re.search(r"その(\d+)", s)
+    if m:
+        return int(m.group(1))
+    return None
+
+
+def _classify_row_kind(row: Dict[str, Any], allowed: Sequence[str] = ("detail", "page_subtotal", "other_aggregate", "total")) -> str:
+    txt = unicodedata.normalize("NFKC", " ".join(
+        str(row.get(k) or "") for k in ("item_name", "payer_or_payee", "remarks", "raw_text")
+    ))
+    comp = re.sub(r"\s+", "", txt)
+    if "この頁の小計" in comp or "(小計)" in comp or comp == "小計":
+        return "page_subtotal" if "page_subtotal" in allowed else "detail"
+    if any(k in comp for k in ("その他の寄附", "の他の寄附", "その他の支出", "1件10万円未満")) and not row.get("date_str"):
+        return "other_aggregate" if "other_aggregate" in allowed else "detail"
+    if ("合計" in comp or "総計" in comp) and not row.get("date_str") and "合計" in str(row.get("item_name") or row.get("payer_or_payee") or ""):
+        return "total" if "total" in allowed else "detail"
+    return "detail"
+
+
+def _copy_entities_to_base(batch_conn: sqlite3.Connection, base_conn: sqlite3.Connection) -> None:
+    existing_tables = {
+        r[0] for r in batch_conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+    }
+    if "entities" in existing_tables:
+        for r in batch_conn.execute("SELECT * FROM entities").fetchall():
+            d = dict(r)
+            base_conn.execute(
+                """
+                INSERT OR REPLACE INTO entities(
+                    entity_id, entity_type, canonical_name, entity_key,
+                    prefecture, pref_code, occupation, diet_member_id,
+                    corporate_number, private_address_key, status, merged_into_id,
+                    created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    d.get("entity_id"), d.get("entity_type"), d.get("canonical_name"), d.get("entity_key") or "",
+                    d.get("prefecture") or "", d.get("pref_code") or "00", d.get("occupation") or "",
+                    d.get("diet_member_id") or "", d.get("corporate_number") or "",
+                    d.get("private_address_key") or "", d.get("status", "active"),
+                    d.get("merged_into_id") or "", d.get("created_at", _utc_now()), d.get("updated_at", _utc_now()),
+                ),
+            )
+    if "entity_id_aliases" in existing_tables:
+        for r in batch_conn.execute("SELECT old_entity_id, new_entity_id, reason, merged_at FROM entity_id_aliases").fetchall():
+            base_conn.execute(
+                "INSERT OR REPLACE INTO entity_id_aliases(old_entity_id, new_entity_id, reason, merged_at) VALUES (?, ?, ?, ?)",
+                (r[0], r[1], r[2] or "", r[3]),
+            )
+    if "entity_sequences" in existing_tables:
+        for r in batch_conn.execute("SELECT prefix, next_seq FROM entity_sequences").fetchall():
+            base_conn.execute(
+                "UPDATE entity_sequences SET next_seq = MAX(next_seq, ?) WHERE prefix = ?",
+                (int(r[1]), r[0]),
+            )
+
+
+def _insert_cover_row(
+    base_conn: sqlite3.Connection,
+    report_uid: int,
+    file_id: int,
+    job_id: int,
+    page_no: int,
+    data: Dict[str, Any],
+    now: str,
+) -> None:
+    raw_addr = _clean_val(data.get("office_address_raw"))
+    clean_addr = _clean_val(data.get("cleaned_office_address"))
+    pref = _clean_val(data.get("office_prefecture"))
+    if raw_addr and not pref:
+        for pname in PREF_NAME_TO_CODE:
+            if pname != "総務省" and str(raw_addr).startswith(pname):
+                pref = pname
+                break
+    if raw_addr and not clean_addr:
+        clean_addr = raw_addr
+
+    base_conn.execute(
+        """
+        INSERT OR REPLACE INTO form_01_cover(
+            report_uid, file_id, job_id, page_no, row_index, confidence, confidence_flags, raw_text, extracted_at,
+            org_name_raw, org_name_furigana, postal_code, office_address_raw,
+            cleaned_office_address, office_prefecture,
+            representative_name_raw, treasurer_name_raw, fiscal_year_era, fiscal_year, org_code,
+            carry_over_prev_cover, clerk_name_raw, phone_number_raw,
+            is_cat_party, is_cat_party_branch, is_cat_fund_org, is_cat_law18_2, is_cat_other, is_cat_other_branch,
+            is_area_multi_pref, is_area_single_pref, is_fund_mgmt_org,
+            fund_mgmt_public_office, fund_mgmt_office_status, fund_mgmt_notifier_name,
+            fund_mgmt_period_start, fund_mgmt_period_end,
+            is_diet_clause_1, is_diet_clause_2, is_diet_clause_3, is_diet_deemed,
+            diet_candidate_name, diet_public_office, diet_office_status, diet_candidates_json,
+            diet_special_period_start, diet_special_period_end, admin_stamps_json, org_entity_id
+        ) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            report_uid, file_id, job_id, page_no,
+            _clean_val(data.get("confidence")), None, _clean_val(data.get("raw_text")), now,
+            _clean_val(data.get("org_name_raw")),
+            _clean_val(data.get("org_name_furigana")),
+            _clean_val(data.get("postal_code")),
+            raw_addr,
+            clean_addr,
+            pref,
+            _clean_val(data.get("representative_name_raw")),
+            _clean_val(data.get("treasurer_name_raw")),
+            _clean_val(data.get("fiscal_year_era")),
+            _clean_val(data.get("fiscal_year")),
+            _clean_val(data.get("org_code")),
+            _clean_val(data.get("carry_over_prev_cover")),
+            _clean_val(data.get("clerk_name_raw")),
+            _clean_val(data.get("phone_number_raw")),
+            _clean_val(data.get("is_cat_party")),
+            _clean_val(data.get("is_cat_party_branch")),
+            _clean_val(data.get("is_cat_fund_org")),
+            _clean_val(data.get("is_cat_law18_2")),
+            _clean_val(data.get("is_cat_other")),
+            _clean_val(data.get("is_cat_other_branch")),
+            _clean_val(data.get("is_area_multi_pref")),
+            _clean_val(data.get("is_area_single_pref")),
+            _clean_val(data.get("is_fund_mgmt_org")),
+            _clean_val(data.get("fund_mgmt_public_office")),
+            _clean_val(data.get("fund_mgmt_office_status")),
+            _clean_val(data.get("fund_mgmt_notifier_name")),
+            _clean_val(data.get("fund_mgmt_period_start")),
+            _clean_val(data.get("fund_mgmt_period_end")),
+            _clean_val(data.get("is_diet_clause_1")),
+            _clean_val(data.get("is_diet_clause_2")),
+            _clean_val(data.get("is_diet_clause_3")),
+            _clean_val(data.get("is_diet_deemed")),
+            _clean_val(data.get("diet_candidate_name")),
+            _clean_val(data.get("diet_public_office")),
+            _clean_val(data.get("diet_office_status")),
+            _clean_val(data.get("diet_candidates_json")),
+            _clean_val(data.get("diet_special_period_start")),
+            _clean_val(data.get("diet_special_period_end")),
+            _clean_val(data.get("admin_stamps_json")),
+            _clean_val(data.get("org_entity_id")),
+        ),
+    )
+
+
+def _insert_summary2_row(
+    base_conn: sqlite3.Connection,
+    report_uid: int,
+    file_id: int,
+    job_id: int,
+    page_no: int,
+    layout_variant: str,
+    data: Dict[str, Any],
+    now: str,
+) -> None:
+    cols = (
+        "total_income", "carry_over_prev", "income_current_year", "total_expense", "carry_over_next",
+        "dues_amount", "dues_member_count",
+        "donation_individual", "donation_specified", "donation_corp", "donation_political_org",
+        "donation_subtotal", "donation_mediated", "donation_anonymous", "donation_total", "donation_remarks",
+        "business_income_total", "specified_party_income", "party_over200k_income", "party_mediated_income",
+        "loan_income_total", "grant_income_total",
+        "other_income_total", "other_income_under100k", "other_income_over100k",
+        "ordinary_expense_total", "exp_personnel", "exp_utility", "exp_supplies", "exp_office",
+        "political_expense_total", "exp_org_activity", "exp_election",
+        "exp_business_total", "exp_business_media", "exp_business_pr", "exp_business_party", "exp_business_other",
+        "exp_research", "exp_grants", "exp_other", "expense_remarks",
+    )
+    vals = [_clean_val(data.get(c)) for c in cols]
+    placeholders = ", ".join(["?"] * (9 + len(cols)))
+    col_sql = ", ".join(cols)
+    base_conn.execute(
+        f"""
+        INSERT OR REPLACE INTO form_02_summary(
+            report_uid, file_id, job_id, page_no, row_index, confidence, confidence_flags, raw_text, extracted_at,
+            layout_variant, {col_sql}
+        ) VALUES ({placeholders}, ?)
+        """,
+        [report_uid, file_id, job_id, page_no, 0, _clean_val(data.get("confidence")), None, _clean_val(data.get("raw_text")), now, layout_variant] + vals,
+    )
+
+
+def _insert_expense_summary13_row(
+    base_conn: sqlite3.Connection,
+    report_uid: int,
+    file_id: int,
+    job_id: int,
+    page_no: int,
+    data: Dict[str, Any],
+    now: str,
+) -> None:
+    cols = (
+        "ordinary_expense_total", "exp_personnel", "exp_utility", "exp_supplies", "exp_office",
+        "political_expense_total", "exp_org_activity", "exp_election",
+        "exp_business_total", "exp_business_media", "exp_business_pr", "exp_business_party", "exp_business_other",
+        "exp_research", "exp_grants", "exp_other", "expense_grand_total", "remarks_json",
+    )
+    vals = [_clean_val(data.get(c)) for c in cols]
+    placeholders = ", ".join(["?"] * (9 + len(cols)))
+    col_sql = ", ".join(cols)
+    base_conn.execute(
+        f"""
+        INSERT OR REPLACE INTO form_13_expense_summary(
+            report_uid, file_id, job_id, page_no, row_index, confidence, confidence_flags, raw_text, extracted_at,
+            {col_sql}
+        ) VALUES ({placeholders})
+        """,
+        [report_uid, file_id, job_id, page_no, 0, _clean_val(data.get("confidence")), None, _clean_val(data.get("raw_text")), now] + vals,
+    )
+
+
+def _insert_detail_row(
+    base_conn: sqlite3.Connection,
+    form_no: int,
+    report_uid: int,
+    file_id: int,
+    job_id: int,
+    page_no: int,
+    row_index: int,
+    r: Dict[str, Any],
+    now: str,
+) -> None:
+    conf = _clean_val(r.get("confidence"))
+    cflags = _clean_val(r.get("confidence_flags"))
+    raw_t = _clean_val(r.get("raw_text"))
+    amt = _clean_val(r.get("amount"))
+    item = _clean_val(r.get("item_name"))
+    dstr = _clean_val(r.get("date_str"))
+    diso = _parse_era_to_iso(dstr)
+    payer = _clean_val(r.get("payer_or_payee"))
+    addr = _clean_val(r.get("address"))
+    occ = _clean_val(r.get("occupation"))
+    rem = _clean_val(r.get("remarks"))
+    cname = _clean_val(r.get("cleaned_payer_or_payee") or r.get("cleaned_name"))
+    nkey = _clean_val(r.get("payer_entity_key") or r.get("name_entity_key"))
+    caddr = _clean_val(r.get("cleaned_address"))
+    akey = _clean_val(r.get("address_entity_key"))
+    pcode = _clean_val(r.get("postal_code"))
+    pref = _clean_val(r.get("prefecture"))
+    if not pref and caddr:
+        for pname in PREF_NAME_TO_CODE:
+            if pname != "総務省" and caddr.startswith(pname):
+                pref = pname
+                break
+    cocc = _clean_val(r.get("cleaned_occupation"))
+    eid = _clean_val(r.get("entity_id"))
+    meta = [report_uid, file_id, job_id, page_no, row_index, conf, cflags, raw_t, now]
+    el8 = [cname, nkey, caddr, akey, pcode, pref, cocc, eid]
+
+    if form_no == 3:
+        rk = _classify_row_kind(r, ("detail", "page_subtotal", "total"))
+        base_conn.execute(
+            "INSERT INTO form_03_business_income(report_uid,file_id,job_id,page_no,row_index,confidence,confidence_flags,raw_text,extracted_at,row_kind,business_type,amount,remarks) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            meta + [rk, item, amt, rem],
+        )
+    elif form_no == 4:
+        rk = _classify_row_kind(r, ("detail", "page_subtotal", "total"))
+        base_conn.execute(
+            "INSERT INTO form_04_loans(report_uid,file_id,job_id,page_no,row_index,confidence,confidence_flags,raw_text,extracted_at,row_kind,lender_name_raw,amount,remarks,cleaned_name,name_entity_key,entity_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            meta + [rk, payer, amt, rem, cname, nkey, eid],
+        )
+    elif form_no == 5:
+        rk = _classify_row_kind(r, ("detail", "page_subtotal", "total"))
+        base_conn.execute(
+            "INSERT INTO form_05_grant_income(report_uid,file_id,job_id,page_no,row_index,confidence,confidence_flags,raw_text,extracted_at,row_kind,grantor_name_raw,amount,date_str,date_iso,office_address_raw,remarks,cleaned_name,name_entity_key,cleaned_address,address_entity_key,postal_code,prefecture,cleaned_occupation,entity_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            meta + [rk, payer, amt, dstr, diso, addr, rem] + el8,
+        )
+    elif form_no == 6:
+        rk = _classify_row_kind(r, ("detail", "page_subtotal", "other_aggregate", "total"))
+        base_conn.execute(
+            "INSERT INTO form_06_other_income(report_uid,file_id,job_id,page_no,row_index,confidence,confidence_flags,raw_text,extracted_at,row_kind,summary_text,amount,remarks) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            meta + [rk, item or payer, amt, rem],
+        )
+    elif form_no == 7:
+        rk = _classify_row_kind(r, ("detail", "page_subtotal", "other_aggregate", "total"))
+        base_conn.execute(
+            "INSERT INTO form_07_donations(report_uid,file_id,job_id,page_no,row_index,confidence,confidence_flags,raw_text,extracted_at,row_kind,donor_category,donor_name_raw,amount,date_str,date_iso,address_raw,occupation_raw,remarks,cleaned_name,name_entity_key,cleaned_address,address_entity_key,postal_code,prefecture,cleaned_occupation,entity_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            meta + [rk, item, payer, amt, dstr, diso, addr, occ, rem] + el8,
+        )
+    elif form_no == 8:
+        rk = _classify_row_kind(r, ("detail", "page_subtotal", "other_aggregate", "total"))
+        base_conn.execute(
+            "INSERT INTO form_08_donation_mediation(report_uid,file_id,job_id,page_no,row_index,confidence,confidence_flags,raw_text,extracted_at,row_kind,mediator_category,mediator_name_raw,amount,provided_date_str,provided_date_iso,collection_period,address_raw,occupation_raw,remarks,cleaned_name,name_entity_key,cleaned_address,address_entity_key,postal_code,prefecture,cleaned_occupation,entity_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            meta + [rk, item, payer, amt, dstr, diso, None, addr, occ, rem] + el8,
+        )
+    elif form_no == 9:
+        rk = _classify_row_kind(r, ("detail", "page_subtotal", "total"))
+        base_conn.execute(
+            "INSERT INTO form_09_anonymous_donations(report_uid,file_id,job_id,page_no,row_index,confidence,confidence_flags,raw_text,extracted_at,row_kind,location_raw,cleaned_address,prefecture,amount,date_str,date_iso,remarks) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            meta + [rk, addr or payer, caddr, pref, amt, dstr, diso, rem],
+        )
+    elif form_no == 10:
+        rk = _classify_row_kind(r, ("detail", "page_subtotal", "total"))
+        base_conn.execute(
+            "INSERT INTO form_10_specified_parties(report_uid,file_id,job_id,page_no,row_index,confidence,confidence_flags,raw_text,extracted_at,row_kind,party_name,amount,payer_count,event_date_str,event_date_iso,venue_raw,cleaned_address,prefecture,remarks) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            meta + [rk, item or payer, amt, None, dstr, diso, addr, caddr, pref, rem],
+        )
+    elif form_no == 11:
+        rk = _classify_row_kind(r, ("detail", "page_subtotal", "total"))
+        base_conn.execute(
+            "INSERT INTO form_11_party_payments(report_uid,file_id,job_id,page_no,row_index,confidence,confidence_flags,raw_text,extracted_at,row_kind,party_name,payer_category,payer_name_raw,amount,date_str,date_iso,address_raw,occupation_raw,remarks,cleaned_name,name_entity_key,cleaned_address,address_entity_key,postal_code,prefecture,cleaned_occupation,entity_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            meta + [rk, None, item, payer, amt, dstr, diso, addr, occ, rem] + el8,
+        )
+    elif form_no == 12:
+        rk = _classify_row_kind(r, ("detail", "page_subtotal", "total"))
+        base_conn.execute(
+            "INSERT INTO form_12_party_mediation(report_uid,file_id,job_id,page_no,row_index,confidence,confidence_flags,raw_text,extracted_at,row_kind,party_name,mediator_category,mediator_name_raw,amount,provided_date_str,provided_date_iso,collection_period,address_raw,occupation_raw,remarks,cleaned_name,name_entity_key,cleaned_address,address_entity_key,postal_code,prefecture,cleaned_occupation,entity_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            meta + [rk, None, item, payer, amt, dstr, diso, None, addr, occ, rem] + el8,
+        )
+    elif form_no == 14:
+        rk = _classify_row_kind(r, ("detail", "page_subtotal", "other_aggregate", "total"))
+        base_conn.execute(
+            "INSERT INTO form_14_ordinary_expenses(report_uid,file_id,job_id,page_no,row_index,confidence,confidence_flags,raw_text,extracted_at,row_kind,item_category,purpose_raw,amount,date_str,date_iso,payee_name_raw,address_raw,remarks,cleaned_name,name_entity_key,cleaned_address,address_entity_key,postal_code,prefecture,cleaned_occupation,entity_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            meta + [rk, None, item, amt, dstr, diso, payer, addr, rem] + el8,
+        )
+    elif form_no == 15:
+        rk = _classify_row_kind(r, ("detail", "page_subtotal", "other_aggregate", "total"))
+        base_conn.execute(
+            "INSERT INTO form_15_political_expenses(report_uid,file_id,job_id,page_no,row_index,confidence,confidence_flags,raw_text,extracted_at,row_kind,item_category,sub_category,purpose_raw,amount,date_str,date_iso,payee_name_raw,address_raw,remarks,cleaned_name,name_entity_key,cleaned_address,address_entity_key,postal_code,prefecture,cleaned_occupation,entity_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            meta + [rk, None, None, item, amt, dstr, diso, payer, addr, rem] + el8,
+        )
+    elif form_no == 16:
+        rk = _classify_row_kind(r, ("detail", "page_subtotal", "total"))
+        base_conn.execute(
+            "INSERT INTO form_16_grants_detail(report_uid,file_id,job_id,page_no,row_index,confidence,confidence_flags,raw_text,extracted_at,row_kind,expense_item_raw,amount,date_str,date_iso,recipient_name_raw,office_address_raw,remarks,cleaned_name,name_entity_key,cleaned_address,address_entity_key,postal_code,prefecture,cleaned_occupation,entity_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            meta + [rk, item, amt, dstr, diso, payer, addr, rem] + el8,
+        )
+    elif form_no == 18:
+        rk = _classify_row_kind(r, ("detail", "page_subtotal", "total"))
+        base_conn.execute(
+            "INSERT INTO form_18_asset_details(report_uid,file_id,job_id,page_no,row_index,confidence,confidence_flags,raw_text,extracted_at,row_kind,asset_category,summary_text,amount,date_str,date_iso,remarks) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            meta + [rk, item, payer, amt, dstr, diso, rem],
+        )
+    elif form_no == 19:
+        base_conn.execute(
+            "INSERT INTO form_19_asset_usage(report_uid,file_id,job_id,page_no,row_index,confidence,confidence_flags,raw_text,extracted_at,asset_category,summary_text,usage_purpose,user_relationship,user_purpose,user_area_text,user_consideration_text) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            meta + [item, payer, rem, None, None, None, None],
+        )
+    elif form_no == 1015:
+        rk = _classify_row_kind(r, ("detail", "page_subtotal", "total"))
+        base_conn.execute(
+            "INSERT INTO form_1015_no_receipt(report_uid,file_id,job_id,page_no,row_index,confidence,confidence_flags,raw_text,extracted_at,row_kind,item_category,summary_text,amount,date_str,date_iso,reason_no_receipt,org_name_raw,treasurer_name_raw) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            meta + [rk, item, payer, amt, dstr, diso, rem, None, None],
+        )
+    elif form_no == 1016:
+        base_conn.execute(
+            "INSERT INTO form_1016_transfer_purpose(report_uid,file_id,job_id,page_no,row_index,confidence,confidence_flags,raw_text,extracted_at,expense_group,item_category,summary_text,org_name_raw,remarks) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            meta + [None, item, payer or raw_t, None, rem],
+        )
+
+
+def sync_batch_db_to_base_db(
+    batch_db_path: str,
+    base_db_path: str,
+    ocr_engine: Optional[OcrEngineProtocol] = None,
+    dpi: int = 300,
+) -> Dict[str, Any]:
+    """Populate/update normalized Base DB (all 22 form tables + v_base_report_summary) from batch DB."""
+    b_conn = sqlite3.connect(batch_db_path, timeout=30.0)
+    b_conn.row_factory = sqlite3.Row
+    t_conn = connect_base_db(base_db_path)
+    init_base_db_schema(t_conn)
+    now = _utc_now()
+
+    stats: Dict[str, Any] = {"reports": 0, "files": 0, "pages": 0, "fixed_forms": 0, "detail_rows": 0}
+    try:
+        _copy_entities_to_base(b_conn, t_conn)
+        pdf_rows = [dict(r) for r in b_conn.execute("SELECT * FROM pdf_files ORDER BY file_id").fetchall()]
+        seen_reports = set()
+
+        for pf in pdf_rows:
+            meta = _parse_pdf_metadata(pf.get("file_name") or Path(pf["file_path"]).name)
+            row_rep = t_conn.execute(
+                "SELECT report_uid FROM base_reports WHERE report_group_key = ?",
+                (meta["report_group_key"],),
+            ).fetchone()
+            if row_rep:
+                report_uid = int(row_rep["report_uid"])
+                t_conn.execute(
+                    "UPDATE base_reports SET updated_at = ? WHERE report_uid = ?",
+                    (now, report_uid),
+                )
+            else:
+                cur = t_conn.execute(
+                    """
+                    INSERT INTO base_reports(
+                        fiscal_year, pref_code, jurisdiction_type, report_group_key,
+                        org_name_listed, org_entity_id, filing_type, revision_no, is_active,
+                        published_batch_id, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, NULL, 'regular', 0, 1, NULL, ?, ?)
+                    """,
+                    (
+                        meta["fiscal_year"], meta["pref_code"], meta["jurisdiction_type"],
+                        meta["report_group_key"], meta["org_name_listed"], now, now,
+                    ),
+                )
+                report_uid = int(cur.lastrowid)
+            if report_uid not in seen_reports:
+                seen_reports.add(report_uid)
+                stats["reports"] += 1
+
+            # Register / upsert pdf_files in base_db
+            existing_pf = t_conn.execute("SELECT file_id FROM pdf_files WHERE file_path = ?", (pf["file_path"],)).fetchone()
+            if existing_pf:
+                base_file_id = int(existing_pf["file_id"])
+                t_conn.execute(
+                    "UPDATE pdf_files SET file_hash = ?, total_pages = ? WHERE file_id = ?",
+                    (pf["file_hash"], int(pf["total_pages"]), base_file_id),
+                )
+            else:
+                cur_pf = t_conn.execute(
+                    """
+                    INSERT INTO pdf_files(
+                        report_uid, part_no, total_parts, part_label, file_path, file_hash, total_pages, source_pdf_url, registered_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?)
+                    """,
+                    (
+                        report_uid, meta["part_no"], meta["total_parts"], meta["part_label"],
+                        pf["file_path"], pf["file_hash"], int(pf["total_pages"]), pf.get("registered_at") or now,
+                    ),
+                )
+                base_file_id = int(cur_pf.lastrowid)
+            stats["files"] += 1
+
+            batch_file_id = int(pf["file_id"])
+            jobs = [
+                dict(j) for j in b_conn.execute(
+                    "SELECT * FROM page_jobs WHERE file_id = ? ORDER BY page_no",
+                    (batch_file_id,),
+                ).fetchall()
+            ]
+            rows_by_page: Dict[int, List[Dict[str, Any]]] = {}
+            for er in b_conn.execute(
+                "SELECT * FROM extracted_rows WHERE file_id = ? ORDER BY page_no, row_id",
+                (batch_file_id,),
+            ).fetchall():
+                d = dict(er)
+                rows_by_page.setdefault(int(d["page_no"]), []).append(d)
+
+            pdf_exists = os.path.exists(pf["file_path"])
+            for jb in jobs:
+                pno = int(jb["page_no"])
+                p_rows = rows_by_page.get(pno, [])
+                form_no: Optional[int] = None
+                for pr in p_rows:
+                    fn = _infer_form_no_from_section(pr.get("section_type"))
+                    if fn is not None:
+                        form_no = fn
+                        break
+                if form_no is None and pno == 1:
+                    form_no = 1
+                elif form_no is None and pno == 2 and not p_rows:
+                    form_no = None
+
+                layout_var = "dual_column" if (form_no == 2 and meta["jurisdiction_type"] == "prefecture") else "standard"
+                t_conn.execute(
+                    """
+                    INSERT INTO page_jobs(file_id, page_no, form_no, layout_variant, status, retry_count, needs_review, error_message, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(file_id, page_no) DO UPDATE SET
+                        form_no=excluded.form_no,
+                        layout_variant=excluded.layout_variant,
+                        status=excluded.status,
+                        retry_count=excluded.retry_count,
+                        needs_review=excluded.needs_review,
+                        error_message=excluded.error_message,
+                        updated_at=excluded.updated_at
+                    """,
+                    (
+                        base_file_id, pno, form_no, layout_var, jb.get("status") or "done",
+                        int(jb.get("retry_count") or 0), int(jb.get("needs_review") or 0),
+                        _clean_val(jb.get("error_message")), jb.get("updated_at") or now,
+                    ),
+                )
+                base_job_id = int(
+                    t_conn.execute(
+                        "SELECT job_id FROM page_jobs WHERE file_id = ? AND page_no = ?",
+                        (base_file_id, pno),
+                    ).fetchone()["job_id"]
+                )
+                stats["pages"] += 1
+
+                # Idempotently replace rows belonging to this page job across all 22 tables
+                for tbl in BASE_FORM_TABLES:
+                    t_conn.execute(f"DELETE FROM {tbl} WHERE job_id = ?", (base_job_id,))
+
+                if form_no == 1:
+                    cover_data: Dict[str, Any] = {}
+                    if pdf_exists:
+                        try:
+                            cover_data = extract_structured_form_page(
+                                pf["file_path"], pno, 1, ocr_engine=ocr_engine, dpi=dpi
+                            ).get("data") or {}
+                        except Exception:
+                            cover_data = {}
+                    if not cover_data:
+                        for pr in p_rows:
+                            it = str(pr.get("item_name") or "")
+                            if it == "政治団体の名称":
+                                cover_data["org_name_raw"] = pr.get("payer_or_payee")
+                                cover_data["office_address_raw"] = pr.get("address")
+                                cover_data["phone_number_raw"] = pr.get("remarks")
+                            elif it == "代表者の氏名":
+                                cover_data["representative_name_raw"] = pr.get("payer_or_payee")
+                            elif it == "会計責任者の氏名":
+                                cover_data["treasurer_name_raw"] = pr.get("payer_or_payee")
+                            elif it == "事務担当者の氏名":
+                                cover_data["clerk_name_raw"] = pr.get("payer_or_payee")
+                    if not cover_data.get("fiscal_year"):
+                        cover_data["fiscal_year"] = meta["fiscal_year"]
+                    _insert_cover_row(t_conn, report_uid, base_file_id, base_job_id, pno, cover_data, now)
+                    stats["fixed_forms"] += 1
+
+                elif form_no == 2:
+                    s2_data: Dict[str, Any] = {}
+                    if pdf_exists:
+                        try:
+                            s2_data = extract_structured_form_page(
+                                pf["file_path"], pno, 2, ocr_engine=ocr_engine, dpi=dpi
+                            ).get("data") or {}
+                        except Exception:
+                            s2_data = {}
+                    if not s2_data:
+                        from .forms import parse_son2_summary_structured
+                        synth_grid = [
+                            [(str(pr.get("item_name") or ""), float(pr.get("confidence") or 1.0)),
+                             (str(pr.get("amount")) if pr.get("amount") is not None else "", float(pr.get("confidence") or 1.0))]
+                            for pr in p_rows
+                        ]
+                        fb_txt = "\n".join(str(pr.get("raw_text") or "") for pr in p_rows if pr.get("raw_text"))
+                        s2_data = parse_son2_summary_structured(synth_grid, fallback_text=fb_txt)
+                    lv = "prefecture" if meta["jurisdiction_type"] == "prefecture" else "national"
+                    _insert_summary2_row(t_conn, report_uid, base_file_id, base_job_id, pno, lv, s2_data, now)
+                    stats["fixed_forms"] += 1
+
+                elif form_no == 13:
+                    s13_data: Dict[str, Any] = {}
+                    if pdf_exists:
+                        try:
+                            s13_data = extract_structured_form_page(
+                                pf["file_path"], pno, 13, ocr_engine=ocr_engine, dpi=dpi
+                            ).get("data") or {}
+                        except Exception:
+                            s13_data = {}
+                    if not s13_data:
+                        from .forms import parse_son13_expense_summary_structured
+                        synth_grid = [
+                            [(str(pr.get("item_name") or ""), float(pr.get("confidence") or 1.0)),
+                             (str(pr.get("amount")) if pr.get("amount") is not None else "", float(pr.get("confidence") or 1.0))]
+                            for pr in p_rows
+                        ]
+                        fb_txt = "\n".join(str(pr.get("raw_text") or "") for pr in p_rows if pr.get("raw_text"))
+                        s13_data = parse_son13_expense_summary_structured(synth_grid, fallback_text=fb_txt)
+                    _insert_expense_summary13_row(t_conn, report_uid, base_file_id, base_job_id, pno, s13_data, now)
+                    stats["fixed_forms"] += 1
+
+                elif form_no == 17:
+                    rows17: List[Dict[str, Any]] = []
+                    if pdf_exists:
+                        try:
+                            rows17 = extract_structured_form_page(
+                                pf["file_path"], pno, 17, ocr_engine=ocr_engine, dpi=dpi
+                            ).get("data") or []
+                        except Exception:
+                            rows17 = []
+                    if not rows17:
+                        for pr in p_rows:
+                            ik = pr.get("item_name")
+                            if ik and len(str(ik)) == 1 and str(ik) in "アイウエオカキクケコサシ":
+                                rem_s = str(pr.get("remarks") or "")
+                                ha = 1 if "有" in rem_s else 0 if "無" in rem_s else None
+                                rows17.append({
+                                    "item_key": ik,
+                                    "item_name": rem_s or ik,
+                                    "has_asset": ha,
+                                    "remarks": rem_s,
+                                    "raw_text": pr.get("raw_text"),
+                                    "confidence": pr.get("confidence"),
+                                })
+                    for r_idx, r17 in enumerate(rows17):
+                        t_conn.execute(
+                            """
+                            INSERT OR REPLACE INTO form_17_asset_summary(
+                                report_uid, file_id, job_id, page_no, row_index, confidence, confidence_flags, raw_text, extracted_at,
+                                asset_code, asset_category_name, has_asset, remarks
+                            ) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)
+                            """,
+                            (
+                                report_uid, base_file_id, base_job_id, pno, r_idx,
+                                _clean_val(r17.get("confidence")), _clean_val(r17.get("raw_text")), now,
+                                r17["item_key"], _clean_val(r17.get("item_name")),
+                                _clean_val(r17.get("has_asset")), _clean_val(r17.get("remarks")),
+                            ),
+                        )
+                    stats["fixed_forms"] += 1
+
+                elif form_no == 20:
+                    s20_data: Dict[str, Any] = {}
+                    if pdf_exists:
+                        try:
+                            s20_data = extract_structured_form_page(
+                                pf["file_path"], pno, 20, ocr_engine=ocr_engine, dpi=dpi
+                            ).get("data") or {}
+                        except Exception:
+                            s20_data = {}
+                    dstr20 = _clean_val(s20_data.get("oath_date_str")) or (
+                        _clean_val(p_rows[0].get("date_str")) if p_rows else None
+                    )
+                    tname20 = _clean_val(s20_data.get("treasurer_name_raw")) or (
+                        _clean_val(p_rows[0].get("payer_or_payee")) if p_rows else None
+                    )
+                    t_conn.execute(
+                        """
+                        INSERT OR REPLACE INTO form_20_oath(
+                            report_uid, file_id, job_id, page_no, row_index, confidence, confidence_flags, raw_text, extracted_at,
+                            attach_receipts, attach_audit_opinion, attach_political_audit_report, attach_confirmation_doc,
+                            oath_date_str, oath_date_iso, org_name_raw, treasurer_name_raw, has_treasurer_seal,
+                            representative_name_raw, has_representative_seal
+                        ) VALUES (?, ?, ?, ?, 0, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            report_uid, base_file_id, base_job_id, pno,
+                            _clean_val(s20_data.get("confidence")), _clean_val(s20_data.get("raw_text")), now,
+                            _clean_val(s20_data.get("attach_receipts")),
+                            _clean_val(s20_data.get("attach_audit_opinion")),
+                            _clean_val(s20_data.get("attach_political_audit_report")),
+                            _clean_val(s20_data.get("attach_confirmation_doc")),
+                            dstr20, _parse_era_to_iso(dstr20),
+                            _clean_val(s20_data.get("org_name_raw")),
+                            tname20, _clean_val(s20_data.get("has_treasurer_seal")),
+                            _clean_val(s20_data.get("representative_name_raw")),
+                            _clean_val(s20_data.get("has_representative_seal")),
+                        ),
+                    )
+                    stats["fixed_forms"] += 1
+
+                elif form_no is not None and p_rows:
+                    for r_idx, pr in enumerate(p_rows):
+                        _insert_detail_row(t_conn, form_no, report_uid, base_file_id, base_job_id, pno, r_idx, pr, now)
+                        stats["detail_rows"] += 1
+
+        t_conn.commit()
+    finally:
+        b_conn.close()
+        t_conn.close()
+    return stats
+
+
+def _atomic_write_csv(target_path: str, headers_phys: List[str], headers_log: List[str], rows: List[Tuple[Any, ...]]) -> str:
+    """Write 2-row header CSV with UTF-8 BOM and literal 'NULL' for SQL NULL."""
+    tmp_path = f"{target_path}.tmp"
+    with open(tmp_path, "w", encoding="utf-8-sig", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow(headers_phys)
+        writer.writerow(headers_log)
+        for row in rows:
+            writer.writerow(["NULL" if v is None else str(v) for v in row])
+
+    for attempt in range(3):
+        try:
+            os.replace(tmp_path, target_path)
+            return target_path
+        except PermissionError:
+            if attempt < 2:
+                time.sleep(0.15)
+            else:
+                stem, ext = os.path.splitext(target_path)
+                fallback = f"{stem}_2row{ext}"
+                os.replace(tmp_path, fallback)
+                return fallback
+    return target_path
+
+
+def export_base_db_to_csv(base_db_path: str, out_dir: str) -> Dict[str, str]:
+    """Export all 28 tables + v_base_report_summary to 2-row header CSVs per AGENTS.md §6."""
+    os.makedirs(out_dir, exist_ok=True)
+    conn = sqlite3.connect(base_db_path, timeout=30.0)
+    exported: Dict[str, str] = {}
+    try:
+        cur = conn.cursor()
+        db_objects = {
+            r[0]
+            for r in cur.execute(
+                "SELECT name FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%'"
+            ).fetchall()
+        }
+        ordered_names = [n for n in ALL_BASE_EXPORT_OBJECTS if n in db_objects] + sorted(
+            n for n in db_objects if n not in ALL_BASE_EXPORT_OBJECTS
+        )
+        for name in ordered_names:
+            cols_info = cur.execute(f'PRAGMA table_info("{name}")').fetchall()
+            headers_phys = [c[1] for c in cols_info]
+            headers_log = [COLUMN_LOGICAL_NAMES.get(c, c) for c in headers_phys]
+            rows = cur.execute(f'SELECT * FROM "{name}"').fetchall()
+            target_path = os.path.join(out_dir, f"{name}.csv")
+            final_path = _atomic_write_csv(target_path, headers_phys, headers_log, rows)
+            exported[name] = final_path
+    finally:
+        conn.close()
+    return exported

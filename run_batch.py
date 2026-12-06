@@ -9,6 +9,7 @@ import threading
 import traceback
 from typing import Dict, Optional
 
+from pipeline.base_db import export_base_db_to_csv, sync_batch_db_to_base_db
 from pipeline.cleansing import AbrGeocoderResolver, AddressResolverProtocol
 from pipeline.db import (
     claim_next_pending_job,
@@ -89,6 +90,8 @@ def run_batch(
     corp_resolver: Optional[CorporateNumberResolverProtocol] = None,
     stop_event: Optional[threading.Event] = None,
     install_signal_handlers: bool = True,
+    base_db_path: Optional[str] = None,
+    export_base_csv_dir: Optional[str] = None,
 ) -> Dict[str, int]:
     """Execute resumable per-page PDF extraction batch with graceful shutdown."""
     local_stop = stop_event or threading.Event()
@@ -227,6 +230,30 @@ def run_batch(
             summary = get_progress_summary(conn)
             summary["processed_in_run"] = processed_in_run
             summary["interrupted"] = 1 if local_stop.is_set() else 0
+
+            if base_db_path:
+                bstats = sync_batch_db_to_base_db(
+                    batch_db_path=db_path,
+                    base_db_path=base_db_path,
+                    ocr_engine=engine,
+                    dpi=dpi,
+                )
+                summary["base_db_reports"] = bstats.get("reports", 0)
+                summary["base_db_fixed_forms"] = bstats.get("fixed_forms", 0)
+                summary["base_db_detail_rows"] = bstats.get("detail_rows", 0)
+                print(
+                    f"[BASE_DB] path={base_db_path} reports={bstats['reports']} "
+                    f"fixed_forms={bstats['fixed_forms']} detail_rows={bstats['detail_rows']}",
+                    flush=True,
+                )
+                if export_base_csv_dir:
+                    exported_csvs = export_base_db_to_csv(base_db_path, export_base_csv_dir)
+                    summary["base_csv_count"] = len(exported_csvs)
+                    print(
+                        f"[BASE_CSV] dir={export_base_csv_dir} exported_files={len(exported_csvs)}",
+                        flush=True,
+                    )
+
             print(
                 f"[SUMMARY] files={summary['files']} total={summary['total']} "
                 f"done={summary['done']} pending={summary['pending']} "
@@ -289,6 +316,16 @@ def main() -> None:
         default=DEFAULT_NTA_INDEX_DB_PATH,
         help="Path to offline NTA 5.86M corporate number SQLite index DB",
     )
+    parser.add_argument(
+        "--base-db-path",
+        default=None,
+        help="Optional output path for the normalized 22-form Base DB SQLite file",
+    )
+    parser.add_argument(
+        "--export-base-csv-dir",
+        default=None,
+        help="Optional output directory to export all Base DB tables & view as 2-row header CSVs",
+    )
     args = parser.parse_args()
 
     summary = run_batch(
@@ -306,6 +343,8 @@ def main() -> None:
         skip_postprocess=args.skip_postprocess,
         abr_mode=args.abr_mode,
         nta_index_db=args.nta_index_db,
+        base_db_path=args.base_db_path,
+        export_base_csv_dir=args.export_base_csv_dir,
     )
     if summary.get("interrupted"):
         sys.exit(130)

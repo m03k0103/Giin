@@ -19,8 +19,11 @@ from .forms import (
     detect_form_number,
     parse_form_detail_grid,
     parse_son1_cover,
+    parse_son1_cover_structured,
     parse_son2_summary,
     parse_son13_expense_summary,
+    parse_son17_asset_summary,
+    parse_son20_oath,
     parse_sono_number_from_text,
     parse_style15_no_receipt,
     parse_style16_purpose,
@@ -973,17 +976,237 @@ def _detect_section_type(text: str) -> Optional[str]:
     return None
 
 
+def _is_non_form_attachment(text: str) -> bool:
+    """Return True for audit reports, confirmations, and free-form attachments excluded from 様式 tables."""
+    norm = re.sub(r"\s+", "", unicodedata.normalize("NFKC", text or ""))
+    if not norm:
+        return False
+    if any(k in norm for k in ("政治資金監査報告書", "政治資金監査意見書", "監査意見書")):
+        return True
+    if ("(別紙)" in norm or re.search(r"別紙[1-9０-９]", norm)) and "第16号様式" not in norm:
+        return True
+    if "確認書" in norm and "宣誓書" not in norm and "国会議員関係政治団体" in norm and "収入総額" not in norm:
+        return True
+    return False
+
+
+def _inspect_checkbox_fill(crop: np.ndarray) -> Optional[int]:
+    """Detect whether a leading solid checkbox square (■) in a compact option cell is filled (1) or hollow (0)."""
+    if crop is None or crop.size == 0:
+        return None
+    h, w = crop.shape[:2]
+    if h < 12 or h > 90 or w < 12:
+        return None
+    scan_w = min(w, 60)
+    roi = crop[:, :scan_w]
+    gray = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY) if roi.ndim == 3 else roi
+    _, bin_inv = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV | cv2.THRESH_OTSU)
+    num_labels, _lbls, stats, _ = cv2.connectedComponentsWithStats(bin_inv, connectivity=8)
+    best_score: Optional[int] = None
+    best_area = 0
+    for lbl in range(1, num_labels):
+        x, y, bw, bh, area = stats[lbl]
+        if bw < 15 or bh < 15 or bw > 44 or bh > 44:
+            continue
+        aspect = bw / float(max(1, bh))
+        if not (0.75 <= aspect <= 1.35):
+            continue
+        box_area = bw * bh
+        pad_x = max(3, bw // 5)
+        pad_y = max(3, bh // 5)
+        interior = bin_inv[y + pad_y : y + bh - pad_y, x + pad_x : x + bw - pad_x]
+        if interior.size == 0:
+            continue
+        fill_ratio = float(np.count_nonzero(interior)) / float(interior.size)
+        if fill_ratio >= 0.55 and box_area > best_area:
+            best_area = box_area
+            best_score = 1
+        elif fill_ratio <= 0.08 and box_area > best_area:
+            best_area = box_area
+            best_score = 0
+    return best_score
+
+
+def _extract_cover_left_lines_and_checkbox_hints(
+    img_bgr: np.ndarray,
+    cells_grid: List[List[Tuple[int, int, int, int]]],
+    recognized_grid: List[List[Tuple[str, float]]],
+    ocr_engine: OcrEngineProtocol,
+) -> Tuple[List[str], Dict[str, int]]:
+    """Recover open-layout left-half lines (address, rep, treasurer) & checkbox states on その1表紙."""
+    left_lines: List[str] = []
+    checkbox_hints: Dict[str, int] = {}
+    if img_bgr is None or img_bgr.size == 0 or not cells_grid:
+        return left_lines, checkbox_hints
+
+    h, w = img_bgr.shape[:2]
+    all_x1 = [box[0] for row in cells_grid for box in row]
+    right_x1 = min(all_x1) if all_x1 else w
+    cell_fn = getattr(ocr_engine, "recognize_cell", ocr_engine.recognize_region)
+
+    # 1. Left-half line extraction when table detector captured only the right checkbox grid
+    if right_x1 > w * 0.30:
+        left_crop = img_bgr[:, :right_x1].copy()
+        gray = cv2.cvtColor(left_crop, cv2.COLOR_BGR2GRAY)
+        _, bin_inv = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV | cv2.THRESH_OTSU)
+        h_lines = cv2.morphologyEx(bin_inv, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (90, 1)))
+        v_lines = cv2.morphologyEx(bin_inv, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, 70)))
+        line_mask = cv2.bitwise_or(h_lines, v_lines)
+        line_mask = cv2.dilate(line_mask, np.ones((3, 3), np.uint8), iterations=1)
+        clean_bin = cv2.bitwise_and(bin_inv, cv2.bitwise_not(line_mask))
+
+        # Suppress isolated 1-2px specks before band projection
+        clean_bin = cv2.morphologyEx(clean_bin, cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
+        row_proj = (clean_bin > 0).sum(axis=1)
+        in_band = False
+        y_start = 0
+        bands: List[Tuple[int, int]] = []
+        for y_idx, val in enumerate(row_proj):
+            if val >= 8 and not in_band:
+                in_band = True
+                y_start = max(0, y_idx - 4)
+            elif val < 4 and in_band:
+                y_end = min(h, y_idx + 4)
+                if y_end - y_start >= 12:
+                    bands.append((y_start, y_end))
+                in_band = False
+        if in_band:
+            bands.append((y_start, h))
+
+        clean_bgr = left_crop.copy()
+        clean_bgr[line_mask > 0] = (255, 255, 255)
+
+        for y1, y2 in bands:
+            band_bin = clean_bin[y1:y2, :]
+            col_proj = (band_bin > 0).sum(axis=0)
+            xs_active = np.where(col_proj >= 2)[0]
+            if len(xs_active) == 0:
+                continue
+            segments: List[Tuple[int, int]] = []
+            seg_start = int(xs_active[0])
+            prev_x = int(xs_active[0])
+            for x_val in xs_active[1:]:
+                xi = int(x_val)
+                if xi - prev_x >= 28:
+                    segments.append((max(0, seg_start - 6), min(right_x1, prev_x + 6)))
+                    seg_start = xi
+                prev_x = xi
+            segments.append((max(0, seg_start - 6), min(right_x1, prev_x + 6)))
+
+            seg_texts: List[str] = []
+            for sx1, sx2 in segments:
+                if sx2 - sx1 < 8:
+                    continue
+                seg_crop = clean_bgr[y1:y2, sx1:sx2]
+                txt, _cf = _call_cell_ocr(cell_fn, seg_crop, "free")
+                nt = normalize_text(txt)
+                if nt:
+                    seg_texts.append(nt)
+            if seg_texts:
+                left_lines.append(" ".join(seg_texts))
+
+    # 2. Pixel inspection on right-side cover checkbox cells
+    hint_rules = (
+        ("is_area_multi_pref", r"2以上の都道府県"),
+        ("is_area_single_pref", r"(?:同一の|一の)?都道府県の区域内"),
+        ("fund_yes", r"^有$"),
+        ("fund_no", r"^無$"),
+        ("is_diet_clause_1", r"第1号に係る国会議員関係"),
+        ("is_diet_clause_2", r"第2号に係る国会議員関係"),
+        ("is_diet_clause_3", r"第3号に係る国会議員関係"),
+        ("is_diet_deemed", r"みなし国会議員関係"),
+        ("is_cat_party_branch", r"政党の支部"),
+        ("is_cat_party", r"^政党$"),
+        ("is_cat_fund_org", r"政治資金団体"),
+        ("is_cat_law18_2", r"第18条の2"),
+        ("is_cat_other_branch", r"その他の政治団体の支部"),
+        ("is_cat_other", r"その他の政治団体(?!の支部)"),
+    )
+    for row_boxes, row_texts in zip(cells_grid, recognized_grid):
+        for (x1, y1, x2, y2), (txt, _cf) in zip(row_boxes, row_texts):
+            comp = re.sub(r"[\s□■☑☐●◆区レL\.]+", "", unicodedata.normalize("NFKC", txt or ""))
+            if not comp:
+                continue
+            state = _inspect_checkbox_fill(img_bgr[y1:y2, x1:x2])
+            if state is None:
+                continue
+            for key, pat in hint_rules:
+                if re.search(pat, comp):
+                    checkbox_hints[key] = state
+                    break
+
+    return left_lines, checkbox_hints
+
+
 def _route_grid_by_form(
     form_no: Optional[int],
     grid: List[List[Tuple[str, float]]],
     fallback_text: str = "",
+    left_lines: Optional[List[str]] = None,
+    checkbox_hints: Optional[Dict[str, int]] = None,
 ) -> Tuple[List[Dict[str, Any]], Optional[int]]:
+    if _is_non_form_attachment(fallback_text):
+        return [], None
     if form_no == 1:
-        return parse_son1_cover(grid, fallback_text=fallback_text), None
+        rows = parse_son1_cover(grid, fallback_text=fallback_text)
+        for r in rows:
+            if r.get("remarks"):
+                r["remarks"] = str(r["remarks"]).replace("一の都道府県の区域内", "同一の都道府県の区域内")
+        structured = parse_son1_cover_structured(
+            grid,
+            fallback_text=fallback_text,
+            left_lines=left_lines,
+            checkbox_hints=checkbox_hints,
+        )
+        # Ensure structured summary details (name/address/rep/treasurer/area/diet) are visible in rows if missing
+        existing_items = {str(r.get("item_name") or "") for r in rows}
+        if structured.get("org_name_raw") and "政治団体の名称" not in existing_items:
+            rows.insert(0, {
+                "section_type": "その1(表紙)",
+                "item_name": "政治団体の名称",
+                "amount_candidates": [],
+                "date_str": None,
+                "payer_or_payee": structured["org_name_raw"],
+                "address": structured.get("office_address_raw"),
+                "occupation": None,
+                "remarks": structured.get("phone_number_raw"),
+                "raw_text": structured["org_name_raw"],
+                "confidence": structured.get("confidence"),
+            })
+        else:
+            for r in rows:
+                if r.get("item_name") == "政治団体の名称":
+                    if not r.get("address") and structured.get("office_address_raw"):
+                        r["address"] = structured["office_address_raw"]
+                    if not r.get("remarks") and structured.get("phone_number_raw"):
+                        r["remarks"] = structured["phone_number_raw"]
+        for lbl, key in (
+            ("代表者の氏名", "representative_name_raw"),
+            ("会計責任者の氏名", "treasurer_name_raw"),
+            ("事務担当者の氏名", "clerk_name_raw"),
+        ):
+            if structured.get(key) and lbl not in existing_items:
+                rows.append({
+                    "section_type": "その1(表紙)",
+                    "item_name": lbl,
+                    "amount_candidates": [],
+                    "date_str": None,
+                    "payer_or_payee": structured[key],
+                    "address": None,
+                    "occupation": None,
+                    "remarks": None,
+                    "raw_text": f"{lbl}: {structured[key]}",
+                    "confidence": structured.get("confidence"),
+                })
+        return rows, None
     if form_no == 2:
         return parse_son2_summary(grid)
     if form_no == 13:
         return parse_son13_expense_summary(grid)
+    if form_no == 17:
+        return parse_son17_asset_summary(grid, fallback_text=fallback_text)
+    if form_no == 20:
+        return parse_son20_oath(grid, fallback_text=fallback_text)
     if form_no == 1015:
         return parse_style15_no_receipt(grid)
     if form_no == 1016:
@@ -1116,7 +1339,19 @@ def extract_page_raw(
         header_preview = " ".join(c[0] for r in recognized_grid[:3] for c in r)
         if form_no is None:
             form_no = parse_sono_number_from_text(header_preview) or _match_form_by_title(header_preview)
-        raw_rows, page_total = _route_grid_by_form(form_no, recognized_grid, fallback_text=header_preview)
+        left_lines: Optional[List[str]] = None
+        checkbox_hints: Optional[Dict[str, int]] = None
+        if form_no == 1:
+            left_lines, checkbox_hints = _extract_cover_left_lines_and_checkbox_hints(
+                img_bgr, cells_grid, recognized_grid, ocr_engine
+            )
+        raw_rows, page_total = _route_grid_by_form(
+            form_no,
+            recognized_grid,
+            fallback_text=header_preview,
+            left_lines=left_lines,
+            checkbox_hints=checkbox_hints,
+        )
         return PageExtractionResult(
             source_type="ocr",
             raw_rows=raw_rows,
@@ -1140,3 +1375,91 @@ def extract_page_raw(
         has_red_stamp=page_stamped,
         cell_count=len(lines),
     )
+
+
+def extract_structured_form_page(
+    file_path: str,
+    page_no: int,
+    form_no: int,
+    ocr_engine: Optional[OcrEngineProtocol] = None,
+    dpi: int = 300,
+) -> Dict[str, Any]:
+    """Re-parse a single page into a structured dictionary/list for Base DB fixed forms (1, 2, 13, 17, 20)."""
+    from .forms import (
+        parse_son1_cover_structured,
+        parse_son2_summary_structured,
+        parse_son13_expense_summary_structured,
+        parse_son17_asset_summary,
+        parse_son20_oath,
+    )
+
+    page_text = ""
+    tables: List[List[List[Optional[str]]]] = []
+    with pdfplumber.open(file_path) as pdoc:
+        if 1 <= page_no <= len(pdoc.pages):
+            p_page = pdoc.pages[page_no - 1]
+            page_text = p_page.extract_text() or ""
+            tables = p_page.extract_tables() or []
+
+    has_text = _looks_like_usable_text(page_text)
+    recognized_grid: List[List[Tuple[str, float]]] = []
+    left_lines: Optional[List[str]] = None
+    checkbox_hints: Optional[Dict[str, int]] = None
+
+    if has_text and tables:
+        for tbl in tables:
+            recognized_grid.extend([[((c or ""), 1.0) for c in r] for r in tbl])
+    elif has_text:
+        lines = [ln.strip() for ln in page_text.splitlines() if ln.strip()]
+        recognized_grid = [[(ln, 1.0) for ln in re.split(r"\s{2,}", line)] for line in lines]
+
+    # For その1 and その17 (checkboxes drawn as vector boxes), render and OCR grid cells directly
+    if not has_text or form_no in (1, 17):
+        pdoc_img = pdfium.PdfDocument(file_path)
+        try:
+            if 1 <= page_no <= len(pdoc_img):
+                bitmap = pdoc_img[page_no - 1].render(scale=dpi / 72.0)
+                pil_img = bitmap.to_pil().convert("RGB")
+                img_bgr = np.ascontiguousarray(np.array(pil_img)[:, :, ::-1])
+                cells_grid = detect_table_cells(img_bgr)
+                if cells_grid and ((not has_text) or form_no in (1, 17)) and ocr_engine is not None:
+                    cell_fn = getattr(ocr_engine, "recognize_cell", ocr_engine.recognize_region)
+                    recognized_grid = [
+                        [_call_cell_ocr(cell_fn, img_bgr[y1:y2, x1:x2], "free") for (x1, y1, x2, y2) in rboxes]
+                        for rboxes in cells_grid
+                    ]
+                if form_no == 1 and cells_grid and ocr_engine is not None:
+                    left_lines, checkbox_hints = _extract_cover_left_lines_and_checkbox_hints(
+                        img_bgr, cells_grid, recognized_grid, ocr_engine
+                    )
+                elif not has_text and not cells_grid and ocr_engine is not None:
+                    full_txt, full_conf = ocr_engine.recognize_region(img_bgr)
+                    page_text = full_txt
+                    recognized_grid = [[(ln.strip(), full_conf)] for ln in full_txt.splitlines() if ln.strip()]
+        finally:
+            try:
+                pdoc_img.close()
+            except Exception:
+                pass
+
+    if form_no == 1:
+        return {
+            "form_no": 1,
+            "data": parse_son1_cover_structured(
+                recognized_grid,
+                fallback_text=page_text,
+                left_lines=left_lines,
+                checkbox_hints=checkbox_hints,
+            ),
+        }
+    if form_no == 2:
+        return {"form_no": 2, "data": parse_son2_summary_structured(recognized_grid, fallback_text=page_text)}
+    if form_no == 13:
+        return {"form_no": 13, "data": parse_son13_expense_summary_structured(recognized_grid, fallback_text=page_text)}
+    if form_no == 17:
+        rows17, _ = parse_son17_asset_summary(recognized_grid, fallback_text=page_text)
+        return {"form_no": 17, "data": rows17}
+    if form_no == 20:
+        rows20, _ = parse_son20_oath(recognized_grid, fallback_text=page_text)
+        return {"form_no": 20, "data": rows20[0].get("_structured_son20", {}) if rows20 else {}}
+    return {"form_no": form_no, "data": None}
