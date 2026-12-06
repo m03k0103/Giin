@@ -4,7 +4,23 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>日本の国会議員 属性データ可視化ダッシュボード</title>
-    <link rel="stylesheet" href="style.css?v=20261203-4">
+    <meta name="description" content="衆参全議員の年齢・会派・性別・出身地・出身校・政治資金収支報告書データを公的一次情報源とWikipedia/Wikidataから集約・可視化するダッシュボード。">
+    <link rel="canonical" href="https://m03k0103.github.io/Giin/">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="国会議員 属性データ可視化ダッシュボード (Giin)">
+    <meta property="og:locale" content="ja_JP">
+    <meta property="og:title" content="国会議員 属性データ可視化ダッシュボード | Giin">
+    <meta property="og:description" content="衆参全議員の年齢・会派・性別・出身地・出身校・政治資金収支報告書データを公的一次情報源とWikipedia/Wikidataから集約・可視化するダッシュボード。">
+    <meta property="og:url" content="https://m03k0103.github.io/Giin/">
+    <meta property="og:image" content="https://m03k0103.github.io/Giin/ogp.png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="国会議員 属性データ可視化ダッシュボード (Giin) プレビュー">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="国会議員 属性データ可視化ダッシュボード | Giin">
+    <meta name="twitter:description" content="衆参全議員の年齢・会派・性別・出身地・出身校・政治資金収支報告書データを集約・可視化するダッシュボード。">
+    <meta name="twitter:image" content="https://m03k0103.github.io/Giin/ogp.png">
+    <link rel="stylesheet" href="style.css?v=20261206-1">
 </head>
 <body>
     <header>
@@ -12,6 +28,7 @@
             <h1>国会議員 属性データ可視化ダッシュボード</h1>
             <div class="header-right">
                 <p id="last-updated-text">データ更新日: 取得中...</p>
+                <button type="button" id="share-url-btn" class="share-url-btn" aria-label="この表示状態のURLをコピー" title="この表示状態のURLをコピー">🔗 URLをコピー</button>
                 <button id="theme-toggle" class="theme-toggle-btn" aria-label="テーマ切替" title="テーマ切替">🌙</button>
             </div>
         </div>
@@ -478,6 +495,24 @@
         </div>
     </main>
 
+    <footer id="site-footer" class="site-footer">
+        <div class="footer-container">
+            <div class="footer-row">
+                <div class="footer-author">
+                    <span class="footer-label">制作:</span>
+                    <a href="https://github.com/m03k0103" target="_blank" rel="noopener noreferrer" class="footer-link">m03k0103 (GitHub)</a>
+                </div>
+                <nav class="footer-tools" aria-label="姉妹ツール一覧">
+                    <span class="footer-label">姉妹ツール:</span>
+                    <ul class="footer-tools-list">
+                        <li><a href="https://m03k0103.github.io/PMHub/" target="_blank" rel="noopener noreferrer" class="footer-link">PMHub（政策会議ウォッチ）</a></li>
+                        <li><a href="https://m03k0103.github.io/world-blocs/" target="_blank" rel="noopener noreferrer" class="footer-link">World Blocs（国際枠組み・条約・同盟の可視化比較プラットフォーム）</a></li>
+                    </ul>
+                </nav>
+            </div>
+        </div>
+    </footer>
+
     <!-- 議員詳細ポップアップモーダル -->
     <div id="member-detail-modal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="modal-member-name" hidden>
         <div class="modal-dialog">
@@ -508,10 +543,12 @@
         </div>
     </div>
 
+    <div id="share-toast" class="share-toast" role="status" aria-live="polite" hidden></div>
+
     <script src="data.js"></script>
     <script src="party_colors.js?v=20261205-1"></script>
     <script src="seijishikin_summary.js"></script>
     <script src="seijishikin_donors.js?v=20261203-4"></script>
-    <script src="app.js?v=20261205-1"></script>
+    <script src="app.js?v=20261206-1"></script>
 </body>
 </html>
