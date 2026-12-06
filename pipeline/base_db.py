@@ -15,7 +15,8 @@ import unicodedata
 from download_seijishikin import strip_pdf_noise
 from .entity_id.registry import init_entity_schema
 from .extractor import OcrEngineProtocol, _is_non_form_attachment, extract_structured_form_page
-from .forms import _match_form_by_title, detect_form_number
+from .forms import _DATE_CELL_RE, _match_form_by_title, detect_form_number, extract_row_amount_candidates
+from .validator import resolve_amounts_subset_sum
 
 
 def _utc_now() -> str:
@@ -1112,15 +1113,20 @@ def _infer_form_no_from_section(section_type: Optional[str]) -> Optional[int]:
 
 
 def _classify_row_kind(row: Dict[str, Any], allowed: Sequence[str] = ("detail", "page_subtotal", "other_aggregate", "total")) -> str:
+    explicit = row.get("row_kind")
+    if explicit in allowed:
+        return str(explicit)
     txt = unicodedata.normalize("NFKC", " ".join(
         str(row.get(k) or "") for k in ("item_name", "payer_or_payee", "remarks", "raw_text")
     ))
-    comp = re.sub(r"\s+", "", txt)
-    if "この頁の小計" in comp or "(小計)" in comp or comp == "小計":
+    comp = re.sub(r"[\s\|｜]+", "", txt)
+    if any(k in comp for k in ("この頁の小計", "この頁計", "この小計", "この計", "頁の小計", "(小計)")) or comp == "小計":
         return "page_subtotal" if "page_subtotal" in allowed else "detail"
-    if any(k in comp for k in ("その他の寄附", "の他の寄附", "その他の支出", "1件10万円未満")) and not row.get("date_str"):
+    if any(k in comp for k in ("その他の寄附", "の他の寄附", "そ他寄附", "その他寄附", "その他の支出", "の他の支出", "そ他支出", "その他支出", "1件10万円未満", "1件5万円未満")) and not row.get("date_str"):
         return "other_aggregate" if "other_aggregate" in allowed else "detail"
-    if ("合計" in comp or "総計" in comp) and not row.get("date_str") and "合計" in str(row.get("item_name") or row.get("payer_or_payee") or ""):
+    if ("合計" in comp or "総計" in comp or "△計" in comp) and not row.get("date_str") and any(
+        k in str(row.get("item_name") or row.get("payer_or_payee") or "") for k in ("合計", "総計", "計")
+    ):
         return "total" if "total" in allowed else "detail"
     return "detail"
 
@@ -1550,6 +1556,230 @@ def _insert_detail_row(
         )
 
 
+def _append_flag(flags_json: Optional[str], flag_name: str) -> str:
+    try:
+        arr = json.loads(flags_json) if flags_json else []
+        if not isinstance(arr, list):
+            arr = [str(arr)]
+    except Exception:
+        arr = []
+    if flag_name not in arr:
+        arr.append(flag_name)
+    return json.dumps(arr, ensure_ascii=False)
+
+
+def _detail_row_candidates_from_raw(row: sqlite3.Row) -> List[int]:
+    """Re-derive ordered unique candidate amounts for cross-form subset-sum reconciliation."""
+    cands: List[int] = []
+    cur_amt = row["amount"]
+    if cur_amt is not None:
+        cands.append(int(cur_amt))
+    raw_t = row["raw_text"] or ""
+    rk = row["row_kind"] or "detail"
+    parts = [p.strip() for p in str(raw_t).split(" | ") if p.strip()]
+
+    amt_slice: List[str] = []
+    if rk == "other_aggregate":
+        seen_kw = False
+        for p in parts:
+            pc = re.sub(r"\s+", "", unicodedata.normalize("NFKC", p))
+            if not seen_kw:
+                if any(k in pc for k in ("寄附", "支出", "その他", "の他", "未満")):
+                    seen_kw = True
+                continue
+            if any(nf in pc for nf in ("(注", "（注", "1万円", "5万円", "10万円", "記載", "最後の頁")):
+                break
+            amt_slice.append(p)
+    else:
+        for p in parts:
+            if _DATE_CELL_RE.search(p):
+                prefix = p[: _DATE_CELL_RE.search(p).start()].strip()
+                if prefix and re.search(r"\d", prefix):
+                    amt_slice.append(prefix)
+                break
+            amt_slice.append(p)
+        if len(amt_slice) >= 2:
+            # Skip leading index/label tokens when no date split trimmed the head
+            while len(amt_slice) >= 2 and (re.fullmatch(r"\d{1,3}\.?", amt_slice[0]) or not re.search(r"[\d]", amt_slice[0])):
+                amt_slice = amt_slice[1:]
+
+    if amt_slice:
+        for cv in extract_row_amount_candidates(amt_slice, allow_zero=(rk == "other_aggregate"), include_summary_trims=False):
+            if cv not in cands:
+                cands.append(cv)
+        if rk == "other_aggregate":
+            amt_raw = " ".join(amt_slice).strip()
+            if not re.search(r"[,，円千百万]", amt_raw):
+                if 0 not in cands:
+                    cands.append(0)
+    return cands
+
+
+def _reconcile_report_cross_forms(t_conn: sqlite3.Connection, report_uid: int) -> None:
+    """Reconcile その2/その13 summary totals with その7/その15 details using deterministic identities."""
+    f2_row = t_conn.execute("SELECT * FROM form_02_summary WHERE report_uid = ?", (report_uid,)).fetchone()
+    f13_row = t_conn.execute("SELECT * FROM form_13_expense_summary WHERE report_uid = ?", (report_uid,)).fetchone()
+    f7_rows = t_conn.execute(
+        "SELECT id, job_id, row_kind, amount, date_str, raw_text FROM form_07_donations WHERE report_uid = ? ORDER BY page_no, row_index, id",
+        (report_uid,),
+    ).fetchall()
+    f15_rows = t_conn.execute(
+        "SELECT id, job_id, row_kind, amount, date_str, raw_text FROM form_15_political_expenses WHERE report_uid = ? ORDER BY page_no, row_index, id",
+        (report_uid,),
+    ).fetchall()
+    f14_sum_row = t_conn.execute(
+        "SELECT SUM(COALESCE(amount, 0)) AS s, COUNT(*) AS cnt FROM form_14_ordinary_expenses WHERE report_uid = ? AND row_kind IN ('detail', 'other_aggregate')",
+        (report_uid,),
+    ).fetchone()
+    f14_sum = int(f14_sum_row["s"] or 0) if f14_sum_row else 0
+    f14_cnt = int(f14_sum_row["cnt"] or 0) if f14_sum_row else 0
+
+    f7_active = [r for r in f7_rows if r["row_kind"] in ("detail", "other_aggregate")]
+    f15_active = [r for r in f15_rows if r["row_kind"] in ("detail", "other_aggregate")]
+
+    # --- A. その2 <-> その7 Donations Reconciliation ---
+    s2_don_ref: Optional[int] = None
+    s7_sum = sum(int(r["amount"] or 0) for r in f7_active)
+    if f2_row is not None:
+        f2 = dict(f2_row)
+        d_sub = f2.get("donation_subtotal")
+        d_tot = f2.get("donation_total")
+        d_anon = f2.get("donation_anonymous")
+        if d_anon is not None and int(d_anon) > 0 and d_sub is not None:
+            s2_don_ref = int(d_sub)
+        elif d_tot is not None:
+            s2_don_ref = int(d_tot)
+        elif d_sub is not None:
+            s2_don_ref = int(d_sub)
+
+        if s2_don_ref is not None and s7_sum != s2_don_ref and f7_active:
+            cands_list = [_detail_row_candidates_from_raw(r) for r in f7_active]
+            chosen, matched = resolve_amounts_subset_sum(cands_list, s2_don_ref, max_branch_rows=14, max_states=8192)
+            if matched and len(chosen) == len(f7_active):
+                for r, new_amt in zip(f7_active, chosen):
+                    if new_amt is not None and new_amt != r["amount"]:
+                        t_conn.execute("UPDATE form_07_donations SET amount = ? WHERE id = ?", (int(new_amt), int(r["id"])))
+                s7_sum = s2_don_ref
+
+        cur_inc = f2.get("income_current_year")
+        other_inc = sum(
+            int(f2.get(k) or 0)
+            for k in ("dues_amount", "business_income_total", "loan_income_total", "grant_income_total", "other_income_total")
+        )
+        calc_parts = sum(int(f2.get(k) or 0) for k in ("donation_individual", "donation_corp", "donation_political_org"))
+        all_dated_or_oth = bool(f7_active) and all((r["date_str"] is not None or r["row_kind"] == "other_aggregate") and r["amount"] is not None for r in f7_active)
+
+        if s2_don_ref is None and not f7_active:
+            if cur_inc == 0 or (cur_inc is not None and other_inc == int(cur_inc)):
+                f2["donation_subtotal"] = 0 if f2.get("donation_subtotal") is None else f2["donation_subtotal"]
+                f2["donation_total"] = 0 if f2.get("donation_total") is None else f2["donation_total"]
+                t_conn.execute(
+                    "UPDATE form_02_summary SET donation_subtotal = ?, donation_total = ? WHERE report_uid = ?",
+                    (f2["donation_subtotal"], f2["donation_total"], report_uid),
+                )
+                s2_don_ref = 0
+        elif all_dated_or_oth and s7_sum > 0 and (cur_inc is None or s7_sum <= int(cur_inc)):
+            is_prefix_suffix_drop = (
+                s2_don_ref is not None
+                and s2_don_ref > 0
+                and s2_don_ref != s7_sum
+                and (str(s7_sum).startswith(str(s2_don_ref)) or str(s7_sum).endswith(str(s2_don_ref)))
+                and (calc_parts == s7_sum or (cur_inc is not None and other_inc + s7_sum == int(cur_inc)) or d_sub == s7_sum)
+            )
+            is_missing_summary = s2_don_ref is None and (
+                calc_parts == s7_sum
+                or (cur_inc is not None and other_inc + s7_sum == int(cur_inc))
+                or any(f2.get(k) is not None for k in ("donation_individual", "donation_corp", "donation_political_org"))
+            )
+            if is_prefix_suffix_drop or is_missing_summary:
+                new_sub = s7_sum
+                new_tot = s7_sum + int(d_anon or 0)
+                f2["donation_subtotal"] = new_sub
+                f2["donation_total"] = new_tot
+                new_flags = validate_form02_consistency(f2)
+                t_conn.execute(
+                    "UPDATE form_02_summary SET donation_subtotal = ?, donation_total = ?, confidence_flags = ? WHERE report_uid = ?",
+                    (new_sub, new_tot, json.dumps(new_flags, ensure_ascii=False) if new_flags else None, report_uid),
+                )
+                s2_don_ref = new_sub if (d_anon is not None and int(d_anon) > 0) else new_tot
+
+        if s2_don_ref != s7_sum:
+            cur_f2_flags = t_conn.execute("SELECT confidence_flags, job_id FROM form_02_summary WHERE report_uid = ?", (report_uid,)).fetchone()
+            if cur_f2_flags:
+                upd = _append_flag(cur_f2_flags["confidence_flags"], f"CROSS_FORM_DONATION_MISMATCH:s2={s2_don_ref},s7={s7_sum}")
+                t_conn.execute("UPDATE form_02_summary SET confidence_flags = ? WHERE report_uid = ?", (upd, report_uid))
+                t_conn.execute("UPDATE page_jobs SET needs_review = 1 WHERE job_id = ?", (cur_f2_flags["job_id"],))
+
+    # --- B. その2/その13 <-> その15 Political Activity Expense Reconciliation ---
+    f2_cur = t_conn.execute("SELECT * FROM form_02_summary WHERE report_uid = ?", (report_uid,)).fetchone()
+    f13_cur = t_conn.execute("SELECT * FROM form_13_expense_summary WHERE report_uid = ?", (report_uid,)).fetchone()
+    pol_ref = (
+        int(f13_cur["political_expense_total"])
+        if (f13_cur is not None and f13_cur["political_expense_total"] is not None)
+        else (int(f2_cur["political_expense_total"]) if (f2_cur is not None and f2_cur["political_expense_total"] is not None) else None)
+    )
+    tot_exp = (
+        int(f13_cur["expense_grand_total"])
+        if (f13_cur is not None and f13_cur["expense_grand_total"] is not None)
+        else (int(f2_cur["total_expense"]) if (f2_cur is not None and f2_cur["total_expense"] is not None) else None)
+    )
+    ord_exp = (
+        int(f13_cur["ordinary_expense_total"])
+        if (f13_cur is not None and f13_cur["ordinary_expense_total"] is not None)
+        else (int(f2_cur["ordinary_expense_total"]) if (f2_cur is not None and f2_cur["ordinary_expense_total"] is not None) else None)
+    )
+    s15_sum = sum(int(r["amount"] or 0) for r in f15_active)
+
+    if pol_ref is not None and s15_sum != pol_ref and f15_active:
+        cands15 = [_detail_row_candidates_from_raw(r) for r in f15_active]
+        chosen15, matched15 = resolve_amounts_subset_sum(cands15, pol_ref, max_branch_rows=14, max_states=8192)
+        if matched15 and len(chosen15) == len(f15_active):
+            for r, new_amt in zip(f15_active, chosen15):
+                if new_amt is not None and new_amt != r["amount"]:
+                    t_conn.execute("UPDATE form_15_political_expenses SET amount = ? WHERE id = ?", (int(new_amt), int(r["id"])))
+            s15_sum = pol_ref
+
+    if pol_ref is None and (f13_cur is not None or f2_cur is not None):
+        inferred_pol: Optional[int] = None
+        inferred_ord: Optional[int] = ord_exp
+        if tot_exp == 0 and not f15_active:
+            inferred_pol = 0
+            if inferred_ord is None:
+                inferred_ord = 0
+        elif tot_exp is not None and ord_exp is not None and 0 <= tot_exp - ord_exp == s15_sum:
+            inferred_pol = s15_sum
+        elif tot_exp is not None and not f15_active and ((ord_exp is not None and ord_exp == tot_exp) or (f14_cnt > 0 and f14_sum == tot_exp)):
+            inferred_pol = 0
+            if inferred_ord is None:
+                inferred_ord = tot_exp
+        elif tot_exp is not None and f13_cur is None and 0 <= tot_exp - f14_sum == s15_sum and (f14_sum > 0 or s15_sum > 0):
+            inferred_pol = s15_sum
+            if inferred_ord is None:
+                inferred_ord = f14_sum
+
+        if inferred_pol is not None:
+            pol_ref = inferred_pol
+            if f13_cur is not None:
+                t_conn.execute(
+                    "UPDATE form_13_expense_summary SET political_expense_total = ?, ordinary_expense_total = COALESCE(ordinary_expense_total, ?) WHERE report_uid = ?",
+                    (inferred_pol, inferred_ord, report_uid),
+                )
+            elif f2_cur is not None:
+                t_conn.execute(
+                    "UPDATE form_02_summary SET political_expense_total = ?, ordinary_expense_total = COALESCE(ordinary_expense_total, ?) WHERE report_uid = ?",
+                    (inferred_pol, inferred_ord, report_uid),
+                )
+
+    if pol_ref != s15_sum:
+        target_tbl = "form_13_expense_summary" if f13_cur is not None else ("form_02_summary" if f2_cur is not None else None)
+        if target_tbl is not None:
+            cur_r = t_conn.execute(f"SELECT confidence_flags, job_id FROM {target_tbl} WHERE report_uid = ?", (report_uid,)).fetchone()
+            if cur_r:
+                upd = _append_flag(cur_r["confidence_flags"], f"CROSS_FORM_POLITICAL_EXPENSE_MISMATCH:pol={pol_ref},s15={s15_sum}")
+                t_conn.execute(f"UPDATE {target_tbl} SET confidence_flags = ? WHERE report_uid = ?", (upd, report_uid))
+                t_conn.execute("UPDATE page_jobs SET needs_review = 1 WHERE job_id = ?", (cur_r["job_id"],))
+
+
 def sync_batch_db_to_base_db(
     batch_db_path: str,
     base_db_path: str,
@@ -1939,6 +2169,8 @@ def sync_batch_db_to_base_db(
                     for r_idx, pr in enumerate(p_rows):
                         _insert_detail_row(t_conn, form_no, report_uid, base_file_id, base_job_id, pno, r_idx, pr, now)
                         stats["detail_rows"] += 1
+
+            _reconcile_report_cross_forms(t_conn, report_uid)
 
         t_conn.commit()
     finally:
