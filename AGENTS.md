@@ -128,3 +128,18 @@
    - `partial` / `unverified` が残った場合は自動出力された `seijishikin_reports/<公開ID>/review_pending.json` および `review_sheet_*.png` を目視確認し、`seijishikin_overrides/<公開ID>.json` へ会計恒等式検証済みの確定値を記録した上で `--rebuild-only` を実行する（100% 検算確定を必須とする）。
 3. **検証・公開**:
    - `python testing/run_test_suite.py`（Gate 1〜4）・`python -m unittest testing/test_seijishikin.py -v` およびブラウザ実画面確認を実施した上でコミット・プッシュする。`seijishikin_reports/` は絶対に Git 管理へ含めないこと。
+
+---
+
+## 6. DB エクスポート CSV フォーマット標準規約
+
+本プロジェクトにおいて SQLite DB（基本DB・バッチ抽出 DB・統合マスター DB 等）のテーブルまたはビューを CSV ファイルへエクスポートする際は、**原則として以下の 2 行ヘッダ形式を標準仕様**とする：
+
+1. **ヘッダ行構成（必須）**:
+   - **1 行目**: カラム物理名（SQLite スキーマ上の英語識別子。例: `report_uid`, `fiscal_year`, `org_name_raw`）
+   - **2 行目**: カラム論理名（テーブル定義書に準拠した日本語名称。例: `論理報告書ID`, `対象会計年度`, `政治団体の名称_原文`）
+   - **3 行目以降**: データ行
+2. **文字コード・改行・互換性**:
+   - Microsoft Excel での文字化け防止および Python 連携の両立のため、**UTF-8 with BOM（`encoding='utf-8-sig'`）** で出力すること。
+   - 0 件の空テーブルを出力する場合も、1 行目（物理名）・2 行目（論理名）を必ず出力すること。
+
