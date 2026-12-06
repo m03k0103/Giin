@@ -478,6 +478,71 @@ class BaseDbTest(unittest.TestCase):
         self.assertEqual(s13_41639["expense_grand_total"], 152691)
         self.assertEqual(s13_41639["ordinary_expense_total"], 12691)
 
+    def test_step_c_residual_fixes_and_filename_org_name(self):
+        # 1. Filename metadata strips (PDF 83.6KB)/(PDF形式) & marks has_org_in_filename=True
+        meta_chiba = _parse_pdf_metadata("2025_千葉県_〇〇後援会 (PDF 83.6KB)__1234.pdf")
+        self.assertTrue(meta_chiba["has_org_in_filename"])
+        self.assertEqual(meta_chiba["org_name_listed"], "〇〇後援会")
+
+        # 2. Cover parser strips right-column checkbox bleed and restores 税理士 prefix via kana
+        cov = parse_son1_cover_structured([
+            [("1 政治団体の名称", 0.99), ("理士による玉木雄一郎後援会 X □ □ 政 政", 0.99)],
+            [("(ふりがな)", 0.99), ("ぜいりしによるたまきゆういちろうこうえんかい", 0.99)],
+        ])
+        self.assertEqual(cov["org_name_raw"], "税理士による玉木雄一郎後援会")
+
+        # 3. その17 recognizes 囚/図/IZ vs empty/"" + inner hole fill comparison
+        import numpy as np
+        rows17, _ = parse_son17_asset_summary([
+            [("ア 土地", 0.99), ("□", 0.99), ("囚", 0.99)],
+            [("イ 建物", 0.99), ("", 0.99), ("図", 0.99)],
+            [("ウ 地上権", 0.99), ("IZ", 0.99), ("□", 0.99)],
+        ])
+        by_k = {r["item_key"]: r["has_asset"] for r in rows17}
+        self.assertEqual(by_k["ア"], 0)
+        self.assertEqual(by_k["イ"], 0)
+        self.assertEqual(by_k["ウ"], 1)
+
+        img17 = np.full((80, 400, 3), 255, dtype=np.uint8)
+        boxes17 = [[(10, 10, 180, 70), (190, 10, 290, 70), (295, 10, 395, 70)]]
+        # Draw hollow 32x32 square in both centered boxes, plus inner check stroke in 無 (col 2)
+        import cv2
+        cv2.rectangle(img17, (224, 24), (256, 56), (0, 0, 0), 2)
+        cv2.rectangle(img17, (329, 24), (361, 56), (0, 0, 0), 2)
+        cv2.line(img17, (333, 40), (344, 52), (0, 0, 0), 3)
+        cv2.line(img17, (344, 52), (357, 28), (0, 0, 0), 3)
+        hints17 = _inspect_son17_asset_hints(img17, boxes17, [[("ア 土地", 0.99), ("□", 0.5), ("□", 0.5)]])
+        self.assertEqual(hints17.get("ア"), 0)
+
+        # 4. その13 title typo + preceding standalone amount line + その2 startswith repair (3095)
+        self.assertEqual(_match_form_by_title("(:) 支上の総括表"), 13)
+        self.assertEqual(_match_form_by_title("(4) 潮収書等を致し新かった"), 1015)
+        s13_prev = parse_son13_expense_summary_structured([
+            [("1 経常経費", 0.99), ("330", 0.99)],
+            [("小 計", 0.99), ("", 0.99)],
+            [("合 計", 0.99), ("330", 0.99)],
+        ])
+        self.assertEqual(s13_prev["ordinary_expense_total"], 330)
+        self.assertEqual(s13_prev["expense_grand_total"], 330)
+
+        s2_3095 = parse_son2_summary_structured([
+            [("収入総額", 0.99), ("74,344,277", 0.99)],
+            [("(前年からの繰越額)", 0.99), ("52,254.06", 0.99)],
+            [("(本年の収入額)", 0.99), ("22,090,213", 0.99)],
+            [("支出総額", 0.99), ("18,195,223", 0.99)],
+            [("翌年への繰越額", 0.99), ("56,149,054", 0.99)],
+        ])
+        self.assertEqual(s2_3095["carry_over_prev"], 52254064)
+
+        # 5. その20 protection against is_attachment & trailing blank/note after その20 becomes 0
+        self.assertFalse(_is_non_form_attachment("真実に相違ありません 添付書類（政治資金監査報告書）"))
+        res_seq = resolve_report_page_forms([
+            {"part_no": 1, "page_no": 1, "detected_form_no": 1, "row_form_no": 1, "is_attachment": 0, "has_rows": True, "raw_text_hint": ""},
+            {"part_no": 1, "page_no": 2, "detected_form_no": 20, "row_form_no": None, "is_attachment": 1, "has_rows": False, "raw_text_hint": "宣誓書"},
+            {"part_no": 1, "page_no": 3, "detected_form_no": 5, "row_form_no": None, "is_attachment": 0, "has_rows": True, "raw_text_hint": "切れ文字"},
+        ])
+        self.assertEqual(res_seq, [1, 20, 0])
+
 
 if __name__ == "__main__":
     unittest.main()
