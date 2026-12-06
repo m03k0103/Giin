@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 import hashlib
 import os
 from pathlib import Path
+import re
 import sqlite3
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
@@ -426,6 +427,8 @@ def consolidate_cross_page_groups(conn: sqlite3.Connection, file_id: int) -> int
             return False
         payer = str(r.get("payer_or_payee") or "")
         if any(kw in payer for kw in ("その他の寄附", "の他の寄附")):
+            return False
+        if payer and re.fullmatch(r"[\d\.\*\-,、・\s]+", payer) and not r.get("address"):
             return False
         return bool(payer or r.get("address"))
 

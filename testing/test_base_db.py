@@ -1,0 +1,348 @@
+# -*- coding: utf-8 -*-
+"""Unit & integration tests for Base DB (CR-BD-02), cover/summary/asset parsers, and 2-row CSV export."""
+
+import csv
+import os
+import sqlite3
+import sys
+import tempfile
+import unittest
+
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if BASE_DIR not in sys.path:
+    sys.path.insert(0, BASE_DIR)
+
+from pipeline.base_db import (
+    ALL_BASE_EXPORT_OBJECTS,
+    _parse_pdf_metadata,
+    connect_base_db,
+    export_base_db_to_csv,
+    init_base_db_schema,
+    sync_batch_db_to_base_db,
+    validate_form02_consistency,
+    validate_form13_consistency,
+)
+from pipeline.db import commit_page_result, connect_db, init_schema, register_pdf_files
+from pipeline.extractor import _is_non_form_attachment, _preprocess_horizontal_ltr
+from pipeline.forms import (
+    _match_form_by_title,
+    is_suspicious_multi_zero_cells,
+    join_split_amount_cells,
+    parse_form_detail_grid,
+    parse_son13_expense_summary_structured,
+    parse_son17_asset_summary,
+    parse_son1_cover_structured,
+    parse_son2_summary_structured,
+)
+
+
+class BaseDbTest(unittest.TestCase):
+    def test_schema_creates_28_tables_and_summary_view(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = os.path.join(tmp, "base.db")
+            conn = connect_base_db(db_path)
+            try:
+                init_base_db_schema(conn)
+                objs = {
+                    r[0]
+                    for r in conn.execute(
+                        "SELECT name FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%'"
+                    ).fetchall()
+                }
+                for expected in ALL_BASE_EXPORT_OBJECTS:
+                    self.assertIn(expected, objs)
+            finally:
+                conn.close()
+
+    def test_son1_cover_structured_flags_and_nulls(self):
+        left_lines = [
+            "たかいちさなえれんごうこうえんかい",
+            "政治団体の名称 高市早苗連合後援会",
+            "主たる事務所の所在地 奈良県大和郡山市筒井町940-1",
+            "代表者の氏名 (姓) 菊池 (名) 攻",
+            "会計責任者の氏名 (姓) 木下 (名) 剛志",
+            "事務担当者の氏名 木下 剛志 電話 0743-57-5050",
+        ]
+        right_grid = [
+            [("■ その他の政治団体", 0.99), ("□ その他の政治団体の支部", 0.99)],
+            [("□ 2以上の都道府県の区域等", 0.98), ("■ 一の都道府県の区域内", 0.98)],
+            [("資金管理団体の指定の有無", 0.99), ("□有", 0.98), ("■無", 0.98)],
+            [("■ 第1号に係る国会議員関係政治団体", 0.97), ("■ 第2号に係る国会議員関係政治団体", 0.97)],
+        ]
+        res = parse_son1_cover_structured(right_grid, left_lines=left_lines)
+        self.assertEqual(res["org_name_raw"], "高市早苗連合後援会")
+        self.assertEqual(res["org_name_furigana"], "たかいちさなえれんごうこうえんかい")
+        self.assertEqual(res["office_address_raw"], "奈良県大和郡山市筒井町940-1")
+        self.assertEqual(res["representative_name_raw"], "菊池 攻")
+        self.assertEqual(res["treasurer_name_raw"], "木下 剛志")
+        self.assertEqual(res["clerk_name_raw"], "木下 剛志")
+        self.assertEqual(res["phone_number_raw"], "0743-57-5050")
+        self.assertEqual(res["is_cat_other"], 1)
+        self.assertEqual(res["is_cat_other_branch"], 0)
+        self.assertEqual(res["is_area_multi_pref"], 0)
+        self.assertEqual(res["is_area_single_pref"], 1)
+        self.assertEqual(res["is_fund_mgmt_org"], 0)
+        self.assertEqual(res["is_diet_clause_1"], 1)
+        self.assertEqual(res["is_diet_clause_2"], 1)
+        self.assertIsNone(res["is_diet_clause_3"])
+        self.assertIsNone(res["org_code"])
+
+    def test_son2_summary_structured_preserves_zero_vs_null(self):
+        grid = [
+            [("Ⅰ", 0.99), ("収入総額", 0.99), ("2 5", 0.99), ("0 0 0", 0.99)],
+            [("1", 0.99), ("個人の負担する党費又は会費", 0.99), ("0", 0.99), ("(0人)", 0.99)],
+            [("1", 0.99), ("人件費", 0.99), ("0", 0.99)],
+            [("3", 0.99), ("備品・消耗品費", 0.99), ("", 1.0)],
+        ]
+        res = parse_son2_summary_structured(grid)
+        self.assertEqual(res["total_income"], 25000)
+        self.assertEqual(res["dues_amount"], 0)
+        self.assertEqual(res["dues_member_count"], 0)
+        self.assertEqual(res["exp_personnel"], 0)
+        self.assertIsNone(res["exp_supplies"])
+        self.assertIsNone(res["carry_over_prev"])
+
+    def test_son13_summary_structured_preserves_zero_vs_null(self):
+        grid = [
+            [("1", 0.99), ("経常経費", 0.99), ("1 2 0", 0.99), ("0 0 0", 0.99)],
+            [("1", 0.99), ("人件費", 0.99), ("0", 0.99)],
+        ]
+        res = parse_son13_expense_summary_structured(grid)
+        self.assertEqual(res["ordinary_expense_total"], 120000)
+        self.assertEqual(res["exp_personnel"], 0)
+        self.assertIsNone(res["exp_utility"])
+
+    def test_son17_asset_summary_avoids_box_number_false_amounts(self):
+        grid = [
+            [("ア", 0.99), ("土地", 0.99), ("■ 無", 0.95), ("51", 0.50)],
+            [("イ", 0.99), ("建物", 0.99), ("■ 有", 0.95), ("15", 0.50)],
+            [("ウ", 0.99), ("建物の所有を目的とする地上権又は土地の賃借権", 0.99), ("□ 有 □ 無", 0.95)],
+        ]
+        rows, tot = parse_son17_asset_summary(grid)
+        self.assertIsNone(tot)
+        self.assertEqual(len(rows), 3)
+        by_code = {r["item_key"]: r for r in rows}
+        self.assertEqual(by_code["ア"]["has_asset"], 0)
+        self.assertEqual(by_code["イ"]["has_asset"], 1)
+        self.assertIsNone(by_code["ウ"]["has_asset"])
+        self.assertEqual(by_code["ア"]["amount_candidates"], [])
+
+    def test_detail_row1_unit_label_and_digit_name_guards_and_attachments(self):
+        # Row 1 with unit labels inside cells must NOT be dropped
+        son7_grid = [
+            [("46", 0.95), ("寺田 悌三", 0.97), ("千億", 0.9), ("1 0", 0.95), ("円\n0 0 0", 0.95), ("R7/1/16", 0.97), ("京都府向日市...", 0.95), ("無職", 0.95)],
+            [("2016", 0.95), ("229.", 0.90), ("1 0", 0.95), ("0 0 0", 0.95), ("R7/2/10", 0.97), ("奈良県...", 0.95), ("会社員", 0.95)],
+        ]
+        rows, _tot = parse_form_detail_grid(7, son7_grid)
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[0]["payer_or_payee"], "寺田 悌三")
+        self.assertEqual(rows[0]["amount_candidates"], [10000])
+        # Numeric token "229." must NOT be accepted as payer_or_payee
+        self.assertIsNone(rows[1]["payer_or_payee"])
+
+        # Amount noise filters preserve ["1. 0 0", "0 0 0"] while dropping box-border float artifacts & post-円 tokens
+        self.assertEqual(join_split_amount_cells(["1. 0 0", "0 0 0"]), 100000)
+        self.assertIsNone(join_split_amount_cells(["1.00", "10.00"]))
+        self.assertEqual(join_split_amount_cells(["1 1 1", "1 0", "0 0 0"]), 10000)
+        self.assertEqual(join_split_amount_cells(["1 1 1", "1 0 0", "0 0 0"]), 100000)
+        self.assertEqual(join_split_amount_cells(["千 3 0 0", "円 0 0 0", "197"]), 300000)
+
+        # Non-form attachments excluded
+        self.assertIsNone(_match_form_by_title("登録番号第760号 政治資金監査報告書"))
+        self.assertTrue(_is_non_form_attachment("確認書 国会議員関係政治団体"))
+        self.assertTrue(_is_non_form_attachment("支出項目一覧 (別紙)"))
+
+    def test_sync_batch_to_base_and_2row_csv_export_null_vs_zero(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            batch_db = os.path.join(tmp, "batch.db")
+            base_db = os.path.join(tmp, "base.db")
+            csv_dir = os.path.join(tmp, "csv")
+            fake_pdf = os.path.join(tmp, "2025_奈良県_テスト後援会.pdf")
+            with open(fake_pdf, "wb") as f:
+                f.write(b"%PDF-1.4\n%mock\n")
+
+            bconn = connect_db(batch_db)
+            try:
+                init_schema(bconn)
+                bconn.execute(
+                    "INSERT INTO pdf_files(file_path, file_hash, total_pages, registered_at) VALUES (?, ?, ?, ?)",
+                    (fake_pdf, "deadbeef", 3, "2026-01-01T00:00:00Z"),
+                )
+                fid = int(bconn.execute("SELECT last_insert_rowid()").fetchone()[0])
+                for pno in (1, 2, 3):
+                    bconn.execute(
+                        "INSERT INTO page_jobs(file_id, page_no, status, retry_count, needs_review, updated_at) VALUES (?, ?, 'pending', 0, 0, '2026-01-01T00:00:00Z')",
+                        (fid, pno),
+                    )
+                jobs = {
+                    int(r["page_no"]): int(r["job_id"])
+                    for r in bconn.execute("SELECT job_id, page_no FROM page_jobs WHERE file_id=?", (fid,)).fetchall()
+                }
+                commit_page_result(
+                    bconn, jobs[1], fid, 1,
+                    [{"section_type": "その1(表紙)", "item_name": "政治団体の名称", "payer_or_payee": "テスト後援会", "address": "奈良県奈良市1-1", "remarks": "0742-00-0000", "confidence": 0.99}],
+                    0,
+                )
+                commit_page_result(
+                    bconn, jobs[2], fid, 2,
+                    [{"section_type": "その2(収支の総括表)", "item_name": "個人の負担する党費又は会費", "amount": 0, "raw_text": "個人の負担する党費又は会費 0 (0人)", "confidence": 0.99}],
+                    0,
+                )
+                commit_page_result(
+                    bconn, jobs[3], fid, 3,
+                    [{"section_type": "その7(寄附の内訳)", "item_name": "個人からの寄附", "amount": 50000, "date_str": "R7/3/1", "payer_or_payee": "山田 太郎", "address": "東京都新宿区1-1", "occupation": "", "confidence": 0.99}],
+                    0,
+                )
+                bconn.commit()
+            finally:
+                bconn.close()
+
+            # Remove fake_pdf so sync tests pure fallback path cleanly
+            os.remove(fake_pdf)
+            stats = sync_batch_db_to_base_db(batch_db, base_db)
+            self.assertEqual(stats["reports"], 1)
+            self.assertEqual(stats["detail_rows"], 1)
+
+            exported = export_base_db_to_csv(base_db, csv_dir)
+            self.assertIn("form_01_cover", exported)
+            self.assertIn("form_02_summary", exported)
+            self.assertIn("form_07_donations", exported)
+            self.assertIn("form_03_business_income", exported)
+            self.assertIn("v_base_report_summary", exported)
+
+            # Verify 2-row header + literal "NULL" vs "0" in form_02_summary.csv
+            with open(exported["form_02_summary"], "r", encoding="utf-8-sig", newline="") as f:
+                rows2 = list(csv.reader(f))
+            self.assertGreaterEqual(len(rows2), 3)
+            phys2 = rows2[0]
+            log2 = rows2[1]
+            dat2 = rows2[2]
+            self.assertEqual(log2[phys2.index("dues_amount")], "党費・会費金額")
+            self.assertEqual(dat2[phys2.index("dues_amount")], "0")
+            self.assertEqual(dat2[phys2.index("dues_member_count")], "0")
+            self.assertEqual(dat2[phys2.index("carry_over_prev")], "NULL")
+
+            # Verify empty table still exports 2-row header cleanly
+            with open(exported["form_03_business_income"], "r", encoding="utf-8-sig", newline="") as f:
+                rows3 = list(csv.reader(f))
+            self.assertEqual(len(rows3), 2)
+
+    def test_fiscal_year_inference_and_summary_consistency_validators(self):
+        # 2025 PDFs map to 令和7年
+        meta25 = _parse_pdf_metadata("2025_総務省_新時代政策研究会(髙市 早苗).pdf")
+        self.assertEqual(meta25["fiscal_year"], "令和7年")
+        meta25_pref = _parse_pdf_metadata("2025_奈良県_高市早苗連合後援会.pdf")
+        self.assertEqual(meta25_pref["fiscal_year"], "令和7年")
+
+        # Valid Form 2 & Form 13 produce no mismatch flags
+        self.assertEqual(
+            validate_form02_consistency({
+                "carry_over_prev": 87269536,
+                "income_current_year": 121811390,
+                "total_income": 209080926,
+                "total_expense": 54443215,
+                "carry_over_next": 154637711,
+                "donation_individual": 121800248,
+                "donation_corp": 0,
+                "donation_political_org": 8000,
+                "donation_subtotal": 121808248,
+                "donation_anonymous": 0,
+                "donation_total": 121808248,
+            }),
+            [],
+        )
+        # Missing 8,000 political-org donation triggers DONATION_SUBTOTAL_MISMATCH
+        flags2 = validate_form02_consistency({
+            "donation_individual": 121800248,
+            "donation_corp": 0,
+            "donation_political_org": 0,
+            "donation_subtotal": 121808248,
+            "donation_total": 121808248,
+        })
+        self.assertTrue(any("DONATION_SUBTOTAL_MISMATCH:calc=121800248,sub=121808248,diff=-8000" in f for f in flags2))
+
+        flags2_tot = validate_form02_consistency({
+            "donation_individual": 0,
+            "donation_corp": 0,
+            "donation_political_org": 2100000,
+            "donation_subtotal": 2100000,
+            "donation_total": 210000,
+        })
+        self.assertTrue(any("DONATION_TOTAL_MISMATCH" in f for f in flags2_tot))
+
+        self.assertEqual(
+            validate_form13_consistency({
+                "ordinary_expense_total": 161429,
+                "exp_personnel": 0,
+                "exp_utility": 0,
+                "exp_supplies": 6018,
+                "exp_office": 155411,
+                "political_expense_total": 2024665,
+                "exp_org_activity": 1974665,
+                "exp_grants": 50000,
+                "expense_grand_total": 2186094,
+            }),
+            [],
+        )
+        flags13 = validate_form13_consistency({
+            "ordinary_expense_total": 161429,
+            "political_expense_total": 2024665,
+            "expense_grand_total": 218609,
+        })
+        self.assertTrue(any("EXPENSE_GRAND_TOTAL_MISMATCH" in f for f in flags13))
+
+    def test_horizontal_ltr_preprocess_and_multi_zero_rejection(self):
+        import numpy as np
+
+        class _MockRec:
+            input_width = 160
+            input_height = 32
+
+            def preprocess(self, _img):
+                raise AssertionError("Must not call 90-degree rotating preprocess when input_width/input_height set")
+
+        # Portrait/square crop (h=56, w=40 -> h > w * 0.8) must remain unrotated LTR
+        crop = np.zeros((56, 40, 3), dtype=np.uint8)
+        crop[0:8, 0:8, :] = 255  # top-left bright marker (BGR -> RGB same)
+        tensor = _preprocess_horizontal_ltr(_MockRec(), crop)
+        self.assertEqual(tensor.shape, (1, 3, 32, 160))
+        self.assertGreater(float(tensor[0, 0, 1, 2]), 0.5)
+        self.assertLess(float(tensor[0, 0, 30, 2]), -0.5)
+
+        # Single '0' is allowed; '00', '000', and split multi-zeros are rejected and flagged
+        self.assertEqual(join_split_amount_cells(["0"], allow_zero=True), 0)
+        self.assertIsNone(join_split_amount_cells(["00"], allow_zero=True))
+        self.assertIsNone(join_split_amount_cells(["000"], allow_zero=True))
+        self.assertIsNone(join_split_amount_cells(["00", "0 0", "0"], allow_zero=True))
+
+        self.assertFalse(is_suspicious_multi_zero_cells(["0"]))
+        self.assertTrue(is_suspicious_multi_zero_cells(["00"]))
+        self.assertTrue(is_suspicious_multi_zero_cells(["000"]))
+        self.assertTrue(is_suspicious_multi_zero_cells(["00", "0 0", "0"]))
+
+        s2_multi_zero = parse_son2_summary_structured([
+            [("", 1.0), ("(ウ)政治団体からの寄附", 0.99), ("00", 0.99), ("0 0", 0.99), ("0", 0.99)],
+        ])
+        self.assertIsNone(s2_multi_zero["donation_political_org"])
+        self.assertIn("SUSPICIOUS_MULTI_ZERO_AMOUNT:donation_political_org", s2_multi_zero.get("_multi_zero_flags", []))
+        self.assertIn("SUSPICIOUS_MULTI_ZERO_AMOUNT:donation_political_org", validate_form02_consistency(s2_multi_zero))
+
+        cov = parse_son1_cover_structured([], fallback_text="3 代 表 者目 の 氏 名 (姓) 菊池 (名) 攻\n4会計責任者の氏名 (姓) 木下 (名) 剛志")
+        self.assertEqual(cov["representative_name_raw"], "菊池 攻")
+        self.assertEqual(cov["treasurer_name_raw"], "木下 剛志")
+
+        s13 = parse_son13_expense_summary_structured([
+            [("(3) 備品・消耗品費", 0.99), ("6,018", 0.99), ("0", 0.99)],
+            [("(4) 事務所費", 0.99), ("155,411", 0.99), ("0", 0.99)],
+            [("小 計", 0.99), ("161,429", 0.99), ("0", 0.99)],
+            [("政 活 動 費 (1)組織活動費", 0.99), ("1,974,665", 0.99), ("0", 0.99)],
+            [("小 計", 0.99), ("2,024,665", 0.99), ("○", 0.99)],
+            [("合 計", 0.99), ("2,186,094", 0.99), ("", 0.99)],
+        ])
+        self.assertEqual(s13["ordinary_expense_total"], 161429)
+        self.assertEqual(s13["political_expense_total"], 2024665)
+        self.assertEqual(s13["expense_grand_total"], 2186094)
+
+
+if __name__ == "__main__":
+    unittest.main()

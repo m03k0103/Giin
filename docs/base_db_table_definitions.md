@@ -183,6 +183,11 @@ flowchart LR
 | `cleaned_occupation` | `TEXT` | `NOT NULL DEFAULT ''` | 正規化後の職業（職業列がない様式では空文字） |
 | `entity_id` | `TEXT` | `NOT NULL DEFAULT ''` | 付与された 13 桁統合エンティティ ID（`entities.entity_id` 論理参照） |
 
+#### (d) 原票入力列の `NULL` / `0` 厳密区別および CSV 出力規約（必須）
+
+1. **未検知＝`NULL`、原本 `0` 記載＝`0`**: 様式テーブルの各入力列（テキスト・数値・チェックボックス `0/1`）は、原本から値を検知できなかった場合は空文字 `''` や `0` で補完せず **`NULL`** として登録する。逆に、総括表（`その2`・`その13`）や明細において原本に **`0`**（または `〇`）・チェックなし `0` を検知できた場合は **`0`** として明示登録する。
+2. **CSV エクスポート時の `NULL` 明示出力**: DB 値が `NULL`（Python `None`）であるセルは空欄ではなく文字列 **`NULL`** として出力し、`0` は **`0`** のまま出力して両者を明確に判別可能とする（[`AGENTS.md`](file:///d:/dev/Giin/AGENTS.md) 第 6 章準拠）。
+
 ---
 
 ## 3. 全 22 様式テーブル一覧および基本DB ER 図
@@ -330,36 +335,46 @@ erDiagram
 | 列名 | データ型 | 制約 / デフォルト | Excel 原項目名 / 説明 |
 |:---|:---|:---|:---|
 | `[共通メタ 10 列]` | — | `UNIQUE (report_uid)` | 共通トレーサビリティ列（1 論理報告書につき 1 行） |
-| `org_name_raw` | `TEXT` | `NOT NULL DEFAULT ''` | 政治団体の名称（1） |
-| `org_name_furigana` | `TEXT` | `DEFAULT ''` | (ふりがな) |
-| `postal_code` | `TEXT` | `DEFAULT ''` | 〒（郵便番号） |
-| `office_address_raw` | `TEXT` | `DEFAULT ''` | 主たる事務所の所在地（2） |
-| `cleaned_office_address` | `TEXT` | `DEFAULT ''` | ABR ジオコーダー／正規化後の事務所所在地 |
-| `office_prefecture` | `TEXT` | `DEFAULT '不明'` | 所在地都道府県 |
-| `representative_name_raw` | `TEXT` | `DEFAULT ''` | 代表者の氏名（3） |
-| `treasurer_name_raw` | `TEXT` | `DEFAULT ''` | 会計責任者の氏名（4） |
-| `fiscal_year_era` | `TEXT` | `DEFAULT ''` | 対象年表記（5：令和○年分 原文） |
-| `fiscal_year` | `TEXT` | `DEFAULT ''` | 正規化年度（例: `令和7年`） |
-| `org_code` | `TEXT` | `DEFAULT ''` | 団体コード |
-| `carry_over_prev_cover` | `INTEGER` | `NULL` 許容 | 前年繰越額（円：表紙欄記載額） |
-| `clerk_name_raw` | `TEXT` | `DEFAULT ''` | 事務担当者の氏名（※基本DB非公開限定） |
-| `phone_number_raw` | `TEXT` | `DEFAULT ''` | 電話番号（※基本DB非公開限定） |
-| `org_category_type` | `TEXT` | `DEFAULT ''` | 政治団体の区分チェック結果（`政党` / `政党の支部` / `政治資金団体` / `政治資金規正法第18条の2第1項の規定による政治団体` / `その他の政治団体` / `その他の政治団体の支部` / `''`） |
-| `activity_area_type` | `TEXT` | `DEFAULT ''` | 活動区域の区分（`全国（２都道府県以上）` / `都道府県内` / 原文） |
-| `is_fund_mgmt_org` | `INTEGER` | `NULL` 許容 | 資金管理団体の指定の有無（`1`=有, `0`=無, `NULL`=不明） |
-| `fund_mgmt_public_office` | `TEXT` | `DEFAULT ''` | 資金管理団体：公職の種類 |
-| `fund_mgmt_office_status` | `TEXT` | `DEFAULT ''` | 資金管理団体：（現・候）区分（`現` / `候` / `''`） |
-| `fund_mgmt_notifier_name` | `TEXT` | `DEFAULT ''` | 資金管理団体の届出をした者の氏名 |
-| `fund_mgmt_period_start` | `TEXT` | `DEFAULT ''` | （※）資金管理団体の指定の期間（から） |
-| `fund_mgmt_period_end` | `TEXT` | `DEFAULT ''` | （※）資金管理団体の指定の期間（まで） |
-| `diet_related_clause` | `TEXT` | `DEFAULT ''` | 国会議員関係政治団体の区分（`第19条の7第1項第1号` / `第2号` / `第3号` / `第19条の16の3第1項（みなし）` / `''`） |
-| `diet_candidate_name` | `TEXT` | `DEFAULT ''` | 公職の候補者の氏名等 |
-| `diet_public_office` | `TEXT` | `DEFAULT ''` | 公職の種類等 |
-| `diet_office_status` | `TEXT` | `DEFAULT ''` | 公職の種類等：（現・候）区分（`現` / `候` / `''`） |
-| `diet_special_period_start` | `TEXT` | `DEFAULT ''` | （※）国会議員関係政治団体に関する特例の適用期間（から） |
-| `diet_special_period_end` | `TEXT` | `DEFAULT ''` | （※）国会議員関係政治団体に関する特例の適用期間（まで） |
-| `admin_stamps_json` | `TEXT` | `NOT NULL DEFAULT '{}'` | 選管処理欄（`受付`, `審査`, `確認`, `消込`, `パンチ`, `照合`）の OCR 読取 JSON |
-| `org_entity_id` | `TEXT` | `NOT NULL DEFAULT ''` | 当該政治団体に付与された 13 桁統合 `entity_id`（`D...` / 法人番号等） |
+| `org_name_raw` | `TEXT` | `DEFAULT NULL` | 政治団体の名称（1） |
+| `org_name_furigana` | `TEXT` | `DEFAULT NULL` | (ふりがな) |
+| `postal_code` | `TEXT` | `DEFAULT NULL` | 〒（郵便番号） |
+| `office_address_raw` | `TEXT` | `DEFAULT NULL` | 主たる事務所の所在地（2） |
+| `cleaned_office_address` | `TEXT` | `DEFAULT NULL` | ABR ジオコーダー／正規化後の事務所所在地 |
+| `office_prefecture` | `TEXT` | `DEFAULT NULL` | 所在地都道府県 |
+| `representative_name_raw` | `TEXT` | `DEFAULT NULL` | 代表者の氏名（3） |
+| `treasurer_name_raw` | `TEXT` | `DEFAULT NULL` | 会計責任者の氏名（4） |
+| `fiscal_year_era` | `TEXT` | `DEFAULT NULL` | 対象年表記（5：令和○年分 原文） |
+| `fiscal_year` | `TEXT` | `DEFAULT NULL` | 正規化年度（例: `令和7年`） |
+| `org_code` | `TEXT` | `DEFAULT NULL` | 団体コード |
+| `carry_over_prev_cover` | `INTEGER` | `DEFAULT NULL` | 前年繰越額（円：表紙欄記載額、`0` 記載時は `0`） |
+| `clerk_name_raw` | `TEXT` | `DEFAULT NULL` | 事務担当者の氏名（※基本DB非公開限定） |
+| `phone_number_raw` | `TEXT` | `DEFAULT NULL` | 電話番号（※基本DB非公開限定） |
+| `is_cat_party` | `INTEGER` | `CHECK (is_cat_party IN (0, 1))` | 政治団体の区分：`政党`（`1`=有 / `0`=無 / `NULL`=未判定） |
+| `is_cat_party_branch` | `INTEGER` | `CHECK (is_cat_party_branch IN (0, 1))` | 政治団体の区分：`政党の支部`（`0`/`1`/`NULL`） |
+| `is_cat_fund_org` | `INTEGER` | `CHECK (is_cat_fund_org IN (0, 1))` | 政治団体の区分：`政治資金団体`（`0`/`1`/`NULL`） |
+| `is_cat_law18_2` | `INTEGER` | `CHECK (is_cat_law18_2 IN (0, 1))` | 政治団体の区分：`政治資金規正法第18条の2第1項の規定による政治団体`（`0`/`1`/`NULL`） |
+| `is_cat_other` | `INTEGER` | `CHECK (is_cat_other IN (0, 1))` | 政治団体の区分：`その他の政治団体`（`0`/`1`/`NULL`） |
+| `is_cat_other_branch` | `INTEGER` | `CHECK (is_cat_other_branch IN (0, 1))` | 政治団体の区分：`その他の政治団体の支部`（`0`/`1`/`NULL`） |
+| `is_area_multi_pref` | `INTEGER` | `CHECK (is_area_multi_pref IN (0, 1))` | 活動区域の区分：`2以上の都道府県の区域等`（テンプレート固定文言・`0`/`1`/`NULL`） |
+| `is_area_single_pref` | `INTEGER` | `CHECK (is_area_single_pref IN (0, 1))` | 活動区域の区分：`同一の都道府県の区域内`（テンプレート固定文言・`0`/`1`/`NULL`） |
+| `is_fund_mgmt_org` | `INTEGER` | `CHECK (is_fund_mgmt_org IN (0, 1))` | 資金管理団体の指定の有無（`1`=有, `0`=無, `NULL`=未判定） |
+| `fund_mgmt_public_office` | `TEXT` | `DEFAULT NULL` | 資金管理団体：公職の種類 |
+| `fund_mgmt_office_status` | `TEXT` | `DEFAULT NULL` | 資金管理団体：（現・候）区分（`現職` / `候補者` / `NULL`） |
+| `fund_mgmt_notifier_name` | `TEXT` | `DEFAULT NULL` | 資金管理団体の届出をした者の氏名 |
+| `fund_mgmt_period_start` | `TEXT` | `DEFAULT NULL` | （※）資金管理団体の指定の期間（から） |
+| `fund_mgmt_period_end` | `TEXT` | `DEFAULT NULL` | （※）資金管理団体の指定の期間（まで） |
+| `is_diet_clause_1` | `INTEGER` | `CHECK (is_diet_clause_1 IN (0, 1))` | 国会議員関係政治団体区分：`法第19条の7第1項第1号`（複数選択可・`0`/`1`/`NULL`） |
+| `is_diet_clause_2` | `INTEGER` | `CHECK (is_diet_clause_2 IN (0, 1))` | 国会議員関係政治団体区分：`法第19条の7第1項第2号`（複数選択可・`0`/`1`/`NULL`） |
+| `is_diet_clause_3` | `INTEGER` | `CHECK (is_diet_clause_3 IN (0, 1))` | 国会議員関係政治団体区分：`法第19条の7第1項第3号`（複数選択可・`0`/`1`/`NULL`） |
+| `is_diet_deemed` | `INTEGER` | `CHECK (is_diet_deemed IN (0, 1))` | 国会議員関係政治団体区分：`法第19条の16の3第1項みなし`（複数選択可・`0`/`1`/`NULL`） |
+| `diet_candidate_name` | `TEXT` | `DEFAULT NULL` | 公職の候補者の氏名等（1人目） |
+| `diet_public_office` | `TEXT` | `DEFAULT NULL` | 公職の種類等（1人目） |
+| `diet_office_status` | `TEXT` | `DEFAULT NULL` | 公職の種類等：（現・候）区分 |
+| `diet_candidates_json` | `TEXT` | `DEFAULT NULL` | 公職の候補者一覧 JSON 配列（1〜3人目） |
+| `diet_special_period_start` | `TEXT` | `DEFAULT NULL` | （※）国会議員関係政治団体に関する特例の適用期間（から） |
+| `diet_special_period_end` | `TEXT` | `DEFAULT NULL` | （※）国会議員関係政治団体に関する特例の適用期間（まで） |
+| `admin_stamps_json` | `TEXT` | `DEFAULT NULL` | 選管処理欄（`受付`, `審査`, `確認`, `消込`, `パンチ`, `照合`）の OCR 読取 JSON |
+| `org_entity_id` | `TEXT` | `DEFAULT NULL` | 当該政治団体に付与された 13 桁統合 `entity_id`（`D...` / 法人番号等） |
 
 - **インデックス**: `idx_f01_org_name` (`org_name_raw`)、`idx_f01_org_entity` (`org_entity_id`)、`idx_f01_diet_candidate` (`diet_candidate_name`)
 
@@ -828,7 +843,19 @@ SELECT
     r.org_name_listed,
     COALESCE(NULLIF(f1.org_entity_id, ''), r.org_entity_id) AS org_entity_id,
     f1.org_name_raw,
-    f1.org_category_type,
+    f1.is_cat_party,
+    f1.is_cat_party_branch,
+    f1.is_cat_fund_org,
+    f1.is_cat_law18_2,
+    f1.is_cat_other,
+    f1.is_cat_other_branch,
+    f1.is_area_multi_pref,
+    f1.is_area_single_pref,
+    f1.is_fund_mgmt_org,
+    f1.is_diet_clause_1,
+    f1.is_diet_clause_2,
+    f1.is_diet_clause_3,
+    f1.is_diet_deemed,
     f1.representative_name_raw,
     f1.treasurer_name_raw,
     (SELECT COUNT(*) FROM pdf_files pf WHERE pf.report_uid = r.report_uid) AS part_count,
@@ -895,7 +922,7 @@ LEFT JOIN form_13_expense_summary f13 ON f13.report_uid = r.report_uid;
 | **`source_urls`** | 収集台帳 (`Reports/2025_download_list.csv` 等) ＋ `pdf_files.source_pdf_url` | 公表一覧 URL の台帳管理（`UNIQUE (pref_code, fiscal_year, target_url)`） |
 | **`parties`** | [`party_colors.js`](file:///d:/dev/Giin/party_colors.js) ＋ `political_funds_db.py` `PARTIES` | 政党略称・正式名・公式 HEX カラーを同期 |
 | **`politicians`** | `data.js`（国会議員マスタ）＋ 基本DB `entities` (`entity_type='politician'`) | `diet_member_id` で直結し、`entity_id` に `entities` の `M...` 13 桁 ID を付与 |
-| **`organizations`** | **基本DB `base_reports` (`is_active=1`)** ＋ **`form_01_cover`**（`report_uid` 結合） | ・`org_name` ← `COALESCE(NULLIF(form_01_cover.org_name_raw, ''), base_reports.org_name_listed)`<br>・`org_category` ← `form_01_cover.org_category_type`（`資金管理団体` / `国会議員関係政治団体` 等優先判定）<br>・`law_clause` ← `form_01_cover.diet_related_clause`<br>・`representative_name` / `treasurer_name` ← `form_01_cover`（同一団体が複数年度ある場合は最新年度採用）<br>・`entity_id` ← `resolve_entity_id(COALESCE(f1.org_entity_id, r.org_entity_id))` |
+| **`organizations`** | **基本DB `base_reports` (`is_active=1`)** ＋ **`form_01_cover`**（`report_uid` 結合） | ・`org_name` ← `COALESCE(NULLIF(form_01_cover.org_name_raw, ''), base_reports.org_name_listed)`<br>・`org_category` ← `form_01_cover` の 0/1 フラグ群（`is_fund_mgmt_org=1` / `is_diet_clause_1..3=1` / `is_cat_*=1`）から優先判定<br>・`law_clause` ← `is_diet_clause_1..3`, `is_diet_deemed` フラグ群から生成<br>・`representative_name` / `treasurer_name` ← `form_01_cover`（同一団体が複数年度ある場合は最新年度採用）<br>・`entity_id` ← `resolve_entity_id(COALESCE(f1.org_entity_id, r.org_entity_id))` |
 | **`organization_politician_links`** | **基本DB `base_reports` (`is_active=1`)** ＋ **`form_01_cover`** ＋ `politicians` ＋ `member_name_db` | `form_01_cover.diet_candidate_name`・`fund_mgmt_notifier_name`・`representative_name_raw` を議員マスタ・別名辞書と照合し、`base_reports.fiscal_year` ごとに多対多リンクを生成（`UNIQUE (org_id, politician_id, fiscal_year)`） |
 | **`organization_party_links`** | `organizations` (`org_category`, `org_name`) ＋ `organization_politician_links` ＋ `parties` | 議員紐づけ経由・団体区分・団体名ルール（`PARTY_MATCH_RULES`）で `org_id × party_id` の重複なし紐づけを生成 |
 | **`reports`** | **基本DB `v_base_report_summary`** (`WHERE is_active = 1`・`report_uid` 単位) ＋ `pdf_files` (`part_no = 1` 代表) | ・`org_id, fiscal_year` ← `organizations` × `base_reports.fiscal_year`（複数年度・複数分冊を 1 報告書 1 行へ統合）<br>・`pdf_url` / `local_pdf_path` ← 同一 `report_uid` の代表分冊（`ORDER BY part_no ASC LIMIT 1`）<br>・`carry_over_prev`, `income_current_year`, `total_income`, `total_expense`, `carry_over_next` ← `v_base_report_summary`<br>・`grant_expense_total` ← `v_base_report_summary.exp_grants`<br>・`grant_expense_itemized_total` ← 同一 `report_uid` 配下全分冊の `form_15[item_category='寄附・交付金', row_kind='detail']` + `form_16[row_kind='detail']` 合計<br>・`verified_status` / `*_reconcile_status` ← §5.2 突合結果および分冊完遂状態 |
