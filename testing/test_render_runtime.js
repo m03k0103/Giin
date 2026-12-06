@@ -81,9 +81,17 @@ const tbody = new ElementMock('tbody', 'members-tbody');
 const partyTbody = new ElementMock('tbody', 'party-tbody');
 const donorLookupTbodyMock = new ElementMock('tbody', 'donor-lookup-tbody');
 
+let copiedClipboardText = '';
+let lastReplacedUrl = '';
+
 const globalMock = {
     document: {
+        title: '日本の国会議員 属性データ可視化ダッシュボード',
         documentElement: docElement,
+        body: {
+            appendChild: () => {},
+            removeChild: () => {}
+        },
         getElementById: (id) => getElement(id),
         querySelector: (sel) => {
             if (sel === '#members-table tbody') return tbody;
@@ -101,6 +109,31 @@ const globalMock = {
         }
     },
     window: {},
+    location: {
+        protocol: 'https:',
+        href: 'https://m03k0103.github.io/Giin/',
+        pathname: '/Giin/',
+        search: '',
+        hash: ''
+    },
+    history: {
+        replaceState: (_state, _title, url) => {
+            lastReplacedUrl = url;
+            const qIdx = String(url).indexOf('?');
+            globalMock.location.search = qIdx >= 0 ? String(url).slice(qIdx) : '';
+            globalMock.location.href = `https://m03k0103.github.io${url}`;
+        }
+    },
+    navigator: {
+        clipboard: {
+            writeText: (text) => {
+                copiedClipboardText = text;
+            }
+        }
+    },
+    URLSearchParams: URLSearchParams,
+    setTimeout: () => 1,
+    clearTimeout: () => {},
     console: console,
     Date: Date,
     Math: Math,
@@ -112,9 +145,11 @@ const globalMock = {
     Object: Object,
     Array: Array,
     Set: Set,
-    RegExp: RegExp
+    RegExp: RegExp,
+    Promise: Promise
 };
 globalMock.window = globalMock;
+globalMock.window.addEventListener = () => {};
 
 const context = vm.createContext(globalMock);
 
@@ -556,4 +591,63 @@ colorChecks.forEach(([p, hex]) => {
 });
 console.log('11. Donor party side-by-side comparison, metric mode & party color mode checks passed!');
 
-console.log('\nALL DROP 22, DROP 25, DROP 27, DROP 28, DROP 30, DROP 32, DROP 37, DROP 38, DROP 39 & TAB UNIT CHECKS PASSED SUCCESSFULLY!');
+// 12. URL parameter restore, real-time URL sync, share copy & toast checks (Drop 52)
+vm.runInContext("restoreStateFromUrl('?member=001');", context);
+if (getElement('member-detail-modal').hidden !== false) {
+    throw new Error('Expected member-detail-modal to open when ?member=001 is restored');
+}
+if (!globalMock.document.title.includes('逢沢')) {
+    throw new Error(`Expected document.title to include member name, got '${globalMock.document.title}'`);
+}
+const memberShareUrl = vm.runInContext("buildShareUrl();", context);
+if (!memberShareUrl.includes('member=001')) {
+    throw new Error(`Expected buildShareUrl() to include member=001, got '${memberShareUrl}'`);
+}
+if (!getElement('modal-member-footer').innerHTML.includes('modal-share-btn')) {
+    throw new Error('Expected modal-member-footer to include .modal-share-btn');
+}
+vm.runInContext("closeMemberModal();", context);
+const afterCloseUrl = vm.runInContext("buildShareUrl();", context);
+if (afterCloseUrl.includes('member=001')) {
+    throw new Error(`Expected member=001 to be removed after closeMemberModal(), got '${afterCloseUrl}'`);
+}
+
+vm.runInContext("restoreStateFromUrl('?tab=members&house=衆議院&party=自民&sort=age&dir=desc');", context);
+if (getElement('members-section').hidden !== false || getElement('summary-tab-panel').hidden !== true) {
+    throw new Error('Expected members tab to be active after ?tab=members restore');
+}
+if (getElement('filter-house').value !== '衆議院' || getElement('filter-party').value !== '自民') {
+    throw new Error('Expected house=衆議院 & party=自民 filters to be restored');
+}
+const sortAfterRestore = vm.runInContext('currentSort', context);
+if (sortAfterRestore.field !== 'age' || sortAfterRestore.direction !== -1) {
+    throw new Error(`Expected sort age desc (-1), got ${JSON.stringify(sortAfterRestore)}`);
+}
+
+vm.runInContext("restoreStateFromUrl('?tab=donor-analytics&d_scope=party&d_val=自民&d_metric=amount');", context);
+if (getElement('donor-analytics-section').hidden !== false) {
+    throw new Error('Expected donor-analytics tab to be active after restore');
+}
+if (getElement('donor-scope-type').value !== 'party' || getElement('donor-scope-value').value !== '自民' || getElement('donor-metric-mode').value !== 'amount') {
+    throw new Error('Expected donor-analytics scope/val/metric parameters to be restored');
+}
+
+vm.runInContext("copyShareUrl();", context);
+if (!copiedClipboardText.includes('tab=donor-analytics') || !copiedClipboardText.includes('d_scope=party') || !copiedClipboardText.includes('d_metric=amount')) {
+    throw new Error(`Expected clipboard URL to preserve state params, got '${copiedClipboardText}'`);
+}
+const toastEl = getElement('share-toast');
+if (toastEl.hidden !== false || !toastEl.textContent.includes('コピー')) {
+    throw new Error('Expected share-toast to become visible with copy confirmation text');
+}
+
+// Initial boot guard check: location.search must not be stripped by setupDataTabs() before fetchData() restores it
+globalMock.location.search = '?member=001';
+globalMock.location.href = 'https://m03k0103.github.io/Giin/?member=001';
+vm.runInContext("hasInitializedUrlSync = false; setupDataTabs(); fetchData();", context);
+if (getElement('member-detail-modal').hidden !== false || !globalMock.location.search.includes('member=001')) {
+    throw new Error(`Expected initial load to preserve and restore ?member=001, got search='${globalMock.location.search}'`);
+}
+console.log('12. URL parameter restore, real-time URL sync, share copy & toast checks passed!');
+
+console.log('\nALL DROP 22, DROP 25, DROP 27, DROP 28, DROP 30, DROP 32, DROP 37, DROP 38, DROP 39, DROP 52 & TAB UNIT CHECKS PASSED SUCCESSFULLY!');

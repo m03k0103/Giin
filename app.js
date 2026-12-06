@@ -228,10 +228,394 @@ const DATA_TAB_PANELS = [
     { id: 'donor-lookup-section', btnId: 'tab-btn-donor-lookup' }
 ];
 
+let activeTabId = 'summary-tab-panel';
+let activeMemberModalId = null;
+let activeDonorModalKey = null;
+let isRestoringUrlState = false;
+let hasInitializedUrlSync = false;
+let shareToastTimer = null;
+
+const DEFAULT_PAGE_TITLE = '日本の国会議員 属性データ可視化ダッシュボード';
+const TAB_ID_TO_PARAM = {
+    'summary-tab-panel': 'summary',
+    'members-section': 'members',
+    'donor-analytics-section': 'donor-analytics',
+    'donor-lookup-section': 'donor-lookup'
+};
+const TAB_PARAM_TO_ID = {
+    'summary': 'summary-tab-panel',
+    'members': 'members-section',
+    'donor-analytics': 'donor-analytics-section',
+    'donor-lookup': 'donor-lookup-section'
+};
+
+function getSelectValue(id, fallback = '') {
+    if (typeof document === 'undefined') return fallback;
+    const el = document.getElementById(id);
+    return (el && el.value !== undefined && el.value !== null) ? String(el.value) : fallback;
+}
+
+function setSelectValueSafe(id, value) {
+    if (typeof document === 'undefined' || value === null || value === undefined) return false;
+    const el = document.getElementById(id);
+    if (!el) return false;
+    const target = String(value);
+    if (el.options && typeof el.options.length === 'number') {
+        const hasOption = Array.from(el.options).some(opt => String(opt.value) === target);
+        if (!hasOption) return false;
+    }
+    el.value = target;
+    return true;
+}
+
+function createSearchParams(raw = '') {
+    if (typeof URLSearchParams !== 'undefined') {
+        return new URLSearchParams(raw);
+    }
+    const store = Object.create(null);
+    const cleaned = String(raw || '').replace(/^\?/, '');
+    if (cleaned) {
+        cleaned.split('&').forEach(pair => {
+            if (!pair) return;
+            const eqIdx = pair.indexOf('=');
+            const k = decodeURIComponent((eqIdx >= 0 ? pair.slice(0, eqIdx) : pair).replace(/\+/g, ' '));
+            const v = decodeURIComponent((eqIdx >= 0 ? pair.slice(eqIdx + 1) : '').replace(/\+/g, ' '));
+            store[k] = v;
+        });
+    }
+    return {
+        get: (k) => (Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null),
+        set: (k, v) => { store[k] = String(v); },
+        toString: () => Object.keys(store)
+            .map(k => `${encodeURIComponent(k)}=${encodeURIComponent(store[k])}`)
+            .join('&')
+    };
+}
+
+function buildUrlSearchParams() {
+    const params = createSearchParams();
+    const tabParam = TAB_ID_TO_PARAM[activeTabId] || 'summary';
+    if (tabParam !== 'summary') {
+        params.set('tab', tabParam);
+    }
+    if (activeMemberModalId) {
+        params.set('member', String(activeMemberModalId));
+    } else if (activeDonorModalKey) {
+        params.set('donor', String(activeDonorModalKey));
+    }
+
+    const defaultFy = availableFiscalYears[0] || '令和6年';
+    if (currentFiscalYear && currentFiscalYear !== defaultFy) {
+        params.set('fy', currentFiscalYear);
+    }
+
+    // 議員個別リスト
+    const filterMap = [
+        ['house', 'filter-house', 'all'],
+        ['gender', 'filter-gender', 'all'],
+        ['party', 'filter-party', 'all'],
+        ['birthplace', 'filter-birthplace', 'all'],
+        ['school', 'filter-school', 'all'],
+        // サマリーグラフ
+        ['bp_house', 'birthplace-house-filter', 'all'],
+        ['bp_gender', 'birthplace-gender-mode', 'color'],
+        ['bp_sort', 'birthplace-sort', 'geo'],
+        ['bp_display', 'birthplace-display-mode', 'nonzero'],
+        ['gen_house', 'generation-house-filter', 'all'],
+        ['gen_gender', 'generation-gender-mode', 'color'],
+        ['gen_sort', 'generation-sort', 'age_asc'],
+        // 寄附者分析
+        ['d_scope', 'donor-scope-type', 'all'],
+        ['d_val', 'donor-scope-value', 'all'],
+        ['d_type', 'donor-type-filter', 'all'],
+        ['d_metric', 'donor-metric-mode', 'count'],
+        ['d_color', 'donor-party-color-mode', 'color'],
+        ['d_csort', 'donor-party-compare-sort', 'total_desc'],
+        // 寄附者参照
+        ['dl_type', 'donor-lookup-type', 'all'],
+        ['dl_sort', 'donor-lookup-sort', 'total_desc']
+    ];
+    filterMap.forEach(([paramKey, elemId, defVal]) => {
+        const val = getSelectValue(elemId, defVal);
+        if (val && val !== defVal) {
+            params.set(paramKey, val);
+        }
+    });
+
+    if (typeof document !== 'undefined') {
+        const searchEl = document.getElementById('donor-search-input');
+        const qVal = searchEl && searchEl.value && searchEl.value !== 'all' ? String(searchEl.value).trim() : '';
+        if (qVal) {
+            params.set('dq', qVal);
+        }
+    }
+
+    if (currentSort && (currentSort.field !== 'id' || currentSort.direction !== 1)) {
+        params.set('sort', currentSort.field);
+        params.set('dir', currentSort.direction === -1 ? 'desc' : 'asc');
+    }
+
+    return params;
+}
+
+function buildShareUrl() {
+    const params = buildUrlSearchParams();
+    const qs = params.toString();
+    let base = 'https://m03k0103.github.io/Giin/';
+    if (typeof window !== 'undefined' && window.location && window.location.href) {
+        base = String(window.location.href).split('?')[0].split('#')[0];
+    }
+    return qs ? `${base}?${qs}` : base;
+}
+
+function updateDocumentTitle() {
+    if (typeof document === 'undefined') return;
+    if (activeMemberModalId) {
+        const m = (globalData.members || []).find(item => String(item.id) === String(activeMemberModalId));
+        if (m) {
+            const attrs = [m.house, m.party].filter(Boolean).join('・');
+            const label = attrs ? `${m.name}（${attrs}）` : (m.name || '');
+            document.title = `${label} | ${DEFAULT_PAGE_TITLE}`;
+            return;
+        }
+    }
+    if (activeDonorModalKey) {
+        const rawDonor = (seijishikinDonors || []).find(d => String(d.k || '') === String(activeDonorModalKey));
+        if (rawDonor && rawDonor.n) {
+            document.title = `${rawDonor.n}（寄附者詳細） | ${DEFAULT_PAGE_TITLE}`;
+            return;
+        }
+    }
+    if (activeTabId === 'members-section') {
+        const parts = [];
+        const house = getSelectValue('filter-house', 'all');
+        const party = getSelectValue('filter-party', 'all');
+        if (house !== 'all') parts.push(house);
+        if (party !== 'all') parts.push(party);
+        const prefix = parts.length > 0 ? `議員一覧（${parts.join('・')}）` : '議員 個別リスト';
+        document.title = `${prefix} | ${DEFAULT_PAGE_TITLE}`;
+        return;
+    }
+    if (activeTabId === 'donor-analytics-section') {
+        const scope = getSelectValue('donor-scope-type', 'all');
+        const val = getSelectValue('donor-scope-value', 'all');
+        const prefix = (scope === 'party' && val !== 'all') ? `寄附者分析（${val}）` : '政治資金 寄附者分析';
+        document.title = `${prefix} | ${DEFAULT_PAGE_TITLE}`;
+        return;
+    }
+    if (activeTabId === 'donor-lookup-section') {
+        document.title = `寄附者別 寄附先参照 | ${DEFAULT_PAGE_TITLE}`;
+        return;
+    }
+    document.title = DEFAULT_PAGE_TITLE;
+}
+
+function syncUrlWithState() {
+    if (isRestoringUrlState || !hasInitializedUrlSync) return;
+    updateDocumentTitle();
+    if (typeof window === 'undefined' || !window.location || !window.history || typeof window.history.replaceState !== 'function') {
+        return;
+    }
+    try {
+        if (window.location.protocol === 'file:') return;
+        const qs = buildUrlSearchParams().toString();
+        const pathname = window.location.pathname || '/';
+        const hash = window.location.hash || '';
+        const nextUrl = qs ? `${pathname}?${qs}${hash}` : `${pathname}${hash}`;
+        window.history.replaceState(null, '', nextUrl);
+    } catch (e) {}
+}
+
+function extractSearchParams(searchOverride = null) {
+    let rawSearch = '';
+    if (typeof searchOverride === 'string') {
+        rawSearch = searchOverride;
+    } else if (typeof window !== 'undefined' && window.location) {
+        rawSearch = window.location.search || '';
+        if (!rawSearch && window.location.hash && window.location.hash.includes('?')) {
+            rawSearch = window.location.hash.slice(window.location.hash.indexOf('?'));
+        }
+    }
+    const normalized = rawSearch.startsWith('?') ? rawSearch.slice(1) : rawSearch;
+    return createSearchParams(normalized);
+}
+
+function restoreStateFromUrl(searchOverride = null) {
+    if (typeof document === 'undefined') return;
+    const params = extractSearchParams(searchOverride);
+    isRestoringUrlState = true;
+    try {
+        // 1. 収支年度
+        const fyParam = params.get('fy');
+        if (fyParam && seijishikinYears[fyParam]) {
+            currentFiscalYear = fyParam;
+            setSelectValueSafe('filter-fiscal-year', fyParam);
+            applyFiscalYearToMembers(currentFiscalYear);
+            const yearDonors = resolveDonorsForYear(currentFiscalYear);
+            if (Array.isArray(yearDonors)) {
+                seijishikinDonors = yearDonors;
+            }
+            updateFiscalYearUI();
+        }
+
+        // 2. タブ
+        const tabParam = params.get('tab');
+        const targetTabId = (tabParam && TAB_PARAM_TO_ID[tabParam]) ? TAB_PARAM_TO_ID[tabParam] : 'summary-tab-panel';
+        switchDataTab(targetTabId);
+
+        // 3. 議員一覧フィルタ・ソート
+        setSelectValueSafe('filter-house', params.get('house') || 'all');
+        setSelectValueSafe('filter-gender', params.get('gender') || 'all');
+        setSelectValueSafe('filter-party', params.get('party') || 'all');
+        setSelectValueSafe('filter-birthplace', params.get('birthplace') || 'all');
+        setSelectValueSafe('filter-school', params.get('school') || 'all');
+
+        const allowedSortFields = new Set(['id', 'name', 'party', 'elections', 'age', 'gender', 'birthplace', 'school', 'income', 'expenditure']);
+        const sortParam = params.get('sort');
+        const dirParam = params.get('dir');
+        if (sortParam && allowedSortFields.has(sortParam)) {
+            currentSort.field = sortParam;
+            if (dirParam === 'desc') currentSort.direction = -1;
+            else if (dirParam === 'asc') currentSort.direction = 1;
+            else currentSort.direction = (sortParam === 'age' || sortParam === 'elections' || sortParam === 'income' || sortParam === 'expenditure') ? -1 : 1;
+        } else {
+            currentSort = { field: 'id', direction: 1 };
+        }
+        updateSortHeaders();
+        renderMembersList();
+
+        // 4. サマリーグラフ
+        setSelectValueSafe('birthplace-house-filter', params.get('bp_house') || 'all');
+        setSelectValueSafe('birthplace-gender-mode', params.get('bp_gender') || 'color');
+        setSelectValueSafe('birthplace-sort', params.get('bp_sort') || 'geo');
+        setSelectValueSafe('birthplace-display-mode', params.get('bp_display') || 'nonzero');
+        renderBirthplaceChart();
+
+        setSelectValueSafe('generation-house-filter', params.get('gen_house') || 'all');
+        setSelectValueSafe('generation-gender-mode', params.get('gen_gender') || 'color');
+        setSelectValueSafe('generation-sort', params.get('gen_sort') || 'age_asc');
+        renderGenerationChart();
+
+        // 5. 寄附者分析
+        setSelectValueSafe('donor-scope-type', params.get('d_scope') || 'all');
+        populateDonorScopeValues();
+        if (params.get('d_val')) {
+            setSelectValueSafe('donor-scope-value', params.get('d_val'));
+        }
+        setSelectValueSafe('donor-type-filter', params.get('d_type') || 'all');
+        setSelectValueSafe('donor-metric-mode', params.get('d_metric') || 'count');
+        setSelectValueSafe('donor-party-color-mode', params.get('d_color') || 'color');
+        setSelectValueSafe('donor-party-compare-sort', params.get('d_csort') || 'total_desc');
+        renderDonorAnalytics();
+
+        // 6. 寄附者参照
+        const searchEl = document.getElementById('donor-search-input');
+        if (searchEl) {
+            searchEl.value = params.get('dq') || '';
+        }
+        setSelectValueSafe('donor-lookup-type', params.get('dl_type') || 'all');
+        setSelectValueSafe('donor-lookup-sort', params.get('dl_sort') || 'total_desc');
+        renderDonorLookup();
+
+        // 7. 詳細モーダル復元
+        const memberParam = params.get('member');
+        const donorParam = params.get('donor');
+        if (memberParam) {
+            closeDonorModal();
+            openMemberModal(memberParam, fyParam || null);
+        } else if (donorParam) {
+            closeMemberModal();
+            openDonorModal(donorParam, fyParam || null);
+        } else {
+            closeMemberModal();
+            closeDonorModal();
+        }
+    } finally {
+        isRestoringUrlState = false;
+    }
+    hasInitializedUrlSync = true;
+    updateDocumentTitle();
+    syncUrlWithState();
+}
+
+function showShareToast(message) {
+    if (typeof document === 'undefined') return;
+    const toast = document.getElementById('share-toast');
+    if (!toast) return;
+    toast.textContent = message;
+    toast.hidden = false;
+    if (typeof toast.removeAttribute === 'function') toast.removeAttribute('hidden');
+    if (toast.classList && typeof toast.classList.add === 'function') toast.classList.add('is-visible');
+
+    if (shareToastTimer && typeof clearTimeout === 'function') {
+        clearTimeout(shareToastTimer);
+    }
+    if (typeof setTimeout === 'function') {
+        shareToastTimer = setTimeout(() => {
+            if (toast.classList && typeof toast.classList.remove === 'function') toast.classList.remove('is-visible');
+            toast.hidden = true;
+            if (typeof toast.setAttribute === 'function') toast.setAttribute('hidden', '');
+        }, 2500);
+    }
+}
+
+function fallbackCopyText(text) {
+    if (typeof document === 'undefined' || typeof document.createElement !== 'function') return false;
+    try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        if (ta.setAttribute) ta.setAttribute('readonly', '');
+        if (ta.style) {
+            ta.style.position = 'fixed';
+            ta.style.opacity = '0';
+        }
+        if (document.body && typeof document.body.appendChild === 'function') {
+            document.body.appendChild(ta);
+            if (typeof ta.select === 'function') ta.select();
+            const ok = typeof document.execCommand === 'function' ? document.execCommand('copy') : false;
+            if (typeof document.body.removeChild === 'function') document.body.removeChild(ta);
+            return Boolean(ok);
+        }
+    } catch (e) {}
+    return false;
+}
+
+function copyShareUrl() {
+    const shareUrl = buildShareUrl();
+    const successMsg = '表示状態のURLをコピーしました';
+    const failMsg = 'URLのコピーに失敗しました';
+
+    if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        try {
+            const ret = navigator.clipboard.writeText(shareUrl);
+            if (ret && typeof ret.then === 'function') {
+                return ret.then(
+                    () => {
+                        showShareToast(successMsg);
+                        return shareUrl;
+                    },
+                    () => {
+                        const ok = fallbackCopyText(shareUrl);
+                        showShareToast(ok ? successMsg : failMsg);
+                        return ok ? shareUrl : null;
+                    }
+                );
+            }
+            showShareToast(successMsg);
+            return shareUrl;
+        } catch (e) {}
+    }
+
+    const ok = fallbackCopyText(shareUrl);
+    showShareToast(ok ? successMsg : failMsg);
+    return ok ? shareUrl : null;
+}
+
 function switchDataTab(targetSectionId) {
     if (typeof document === 'undefined') return;
     const valid = DATA_TAB_PANELS.some(t => t.id === targetSectionId);
     const activeId = valid ? targetSectionId : DATA_TAB_PANELS[0].id;
+    activeTabId = activeId;
 
     DATA_TAB_PANELS.forEach(tab => {
         const panel = document.getElementById(tab.id);
@@ -255,6 +639,7 @@ function switchDataTab(targetSectionId) {
             }
         }
     });
+    syncUrlWithState();
 }
 
 function setupDataTabs() {
@@ -381,6 +766,19 @@ document.addEventListener('DOMContentLoaded', () => {
                 const memberId = btn.getAttribute('data-member-id');
                 if (memberId) openMemberModal(memberId);
             }
+        });
+    }
+
+    const shareUrlBtn = document.getElementById('share-url-btn');
+    if (shareUrlBtn && shareUrlBtn.addEventListener) {
+        shareUrlBtn.addEventListener('click', () => {
+            copyShareUrl();
+        });
+    }
+
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+        window.addEventListener('popstate', () => {
+            restoreStateFromUrl();
         });
     }
 });
@@ -548,6 +946,7 @@ async function fetchData() {
         populateDonorScopeValues();
         renderDonorAnalytics();
         renderDonorLookup();
+        restoreStateFromUrl();
 
     } catch (e) {
         console.error("データの読み込みに失敗しました", e);
@@ -741,6 +1140,7 @@ function renderBirthplaceChart() {
     const distinctRegions = Object.keys(statsMap).filter(k => statsMap[k].count > 0 && k !== '不明' && k !== '日本国外' && k !== '外国').length;
     summaryEl.textContent = 
         `集計対象: ${houseLabel}（計${totalCount}名） / 出身都道府県数: ${distinctRegions}/47都道府県`;
+    syncUrlWithState();
 }
 
 const GENERATION_KEYS = ['20代', '30代', '40代', '50代', '60代', '70代', '80代'];
@@ -845,6 +1245,7 @@ function renderGenerationChart() {
         : '';
 
     summaryEl.textContent = `集計対象: ${houseLabel}（計${totalCount}名） / ${topGenText}${topFemaleText}`;
+    syncUrlWithState();
 }
 
 function updateHeader(lastUpdatedStr, refDate) {
@@ -1164,6 +1565,20 @@ function initMemberModal() {
             }
         });
     }
+    const memberFooterEl = document.getElementById('modal-member-footer');
+    if (memberFooterEl && memberFooterEl.addEventListener) {
+        memberFooterEl.addEventListener('click', (e) => {
+            const shareBtn = e.target && e.target.closest ? e.target.closest('.modal-share-btn') : null;
+            if (shareBtn) copyShareUrl();
+        });
+    }
+    const donorFooterEl = document.getElementById('modal-donor-footer');
+    if (donorFooterEl && donorFooterEl.addEventListener) {
+        donorFooterEl.addEventListener('click', (e) => {
+            const shareBtn = e.target && e.target.closest ? e.target.closest('.modal-share-btn') : null;
+            if (shareBtn) copyShareUrl();
+        });
+    }
     if (donorBodyEl && donorBodyEl.addEventListener) {
         donorBodyEl.addEventListener('click', (e) => {
             const memBtn = e.target && e.target.closest ? e.target.closest('.donor-member-link-btn') : null;
@@ -1295,6 +1710,9 @@ function openMemberModal(memberId, modalYear = null) {
     const m = (globalData.members || []).find(item => String(item.id) === String(memberId));
     if (!m) return;
 
+    activeMemberModalId = String(m.id);
+    activeDonorModalKey = null;
+
     const nameEl = document.getElementById('modal-member-name');
     const furiEl = document.getElementById('modal-member-furigana');
     const bodyEl = document.getElementById('modal-member-body');
@@ -1361,22 +1779,29 @@ function openMemberModal(memberId, modalYear = null) {
             : '';
         footerEl.innerHTML = `
             <span class="modal-source-note"><span class="source-wiki">オレンジ色</span>は Wikipedia / Wikidata 補完情報です</span>
-            ${extHtml}
+            <div class="modal-footer-actions">
+                <button type="button" class="modal-share-btn" data-share-action="copy">🔗 URLをコピー</button>
+                ${extHtml}
+            </div>
         `;
     }
 
     if (modal.removeAttribute) modal.removeAttribute('hidden');
     modal.hidden = false;
     if (modal.classList && modal.classList.add) modal.classList.add('is-open');
+    syncUrlWithState();
 }
 
 function closeMemberModal() {
     if (typeof document === 'undefined') return;
+    const wasOpen = activeMemberModalId !== null;
+    activeMemberModalId = null;
     const modal = document.getElementById('member-detail-modal');
     if (!modal) return;
     if (modal.setAttribute) modal.setAttribute('hidden', '');
     modal.hidden = true;
     if (modal.classList && modal.classList.remove) modal.classList.remove('is-open');
+    if (wasOpen) syncUrlWithState();
 }
 
 function renderMembersList() {
@@ -1509,6 +1934,7 @@ function renderMembersList() {
     if (pagInfo) {
         pagInfo.textContent = `表示: ${filtered.length} 名 / 全 ${globalData.members.length} 名`;
     }
+    syncUrlWithState();
 }
 
 /**
@@ -1883,6 +2309,7 @@ function renderDonorAnalytics() {
     );
 
     renderDonorPartyComparison();
+    syncUrlWithState();
 }
 
 /**
@@ -2143,6 +2570,7 @@ function renderDonorPartyComparison() {
         const typeNote = donorType === 'all' ? '全区分' : donorType;
         summaryEl.textContent = `表示対象: ${items.length} 政党・会派（区分: ${typeNote} / 政党名クリックで上段の詳細グラフを該当政党に切替）`;
     }
+    syncUrlWithState();
 }
 
 /**
@@ -2292,6 +2720,7 @@ function renderDonorLookup() {
             if (moreBtn.setAttribute) moreBtn.setAttribute('hidden', '');
         }
     }
+    syncUrlWithState();
 }
 
 /**
@@ -2309,6 +2738,9 @@ function openDonorModal(donorKey, requestedYear = null) {
 
     const agg = filterDonorLookup([rawDonor], '', 'all', 'total_desc')[0];
     if (!agg) return;
+
+    activeDonorModalKey = String(donorKey);
+    activeMemberModalId = null;
 
     const nameEl = document.getElementById('modal-donor-name');
     const metaEl = document.getElementById('modal-donor-meta');
@@ -2405,21 +2837,30 @@ function openDonorModal(donorKey, requestedYear = null) {
     }
 
     if (footerEl) {
-        footerEl.innerHTML = `<span class="modal-source-note">※ 各国会議員関係政治団体の「(その7) 寄附の内訳」集計値です（個人情報保護のため詳細住所非表示）。</span>`;
+        footerEl.innerHTML = `
+            <span class="modal-source-note">※ 各国会議員関係政治団体の「(その7) 寄附の内訳」集計値です（個人情報保護のため詳細住所非表示）。</span>
+            <div class="modal-footer-actions">
+                <button type="button" class="modal-share-btn" data-share-action="copy">🔗 URLをコピー</button>
+            </div>
+        `;
     }
 
     if (modal.removeAttribute) modal.removeAttribute('hidden');
     modal.hidden = false;
     if (modal.classList && modal.classList.add) modal.classList.add('is-open');
+    syncUrlWithState();
 }
 
 function closeDonorModal() {
     if (typeof document === 'undefined') return;
+    const wasOpen = activeDonorModalKey !== null;
+    activeDonorModalKey = null;
     const modal = document.getElementById('donor-detail-modal');
     if (!modal) return;
     if (modal.setAttribute) modal.setAttribute('hidden', '');
     modal.hidden = true;
     if (modal.classList && modal.classList.remove) modal.classList.remove('is-open');
+    if (wasOpen) syncUrlWithState();
 }
 
 /**

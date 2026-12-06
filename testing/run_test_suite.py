@@ -80,6 +80,40 @@ def run_gate1_static_checks():
         else:
             print("  ✓ IDソートヘッダー初期表示 'ID ▲' 整合確認")
 
+        # OGP / Twitter Card / 共有ボタン / フッター導線確認 (Drop 52)
+        required_snippets = [
+            ('property="og:title"', 'OGP og:title'),
+            ('property="og:description"', 'OGP og:description'),
+            ('property="og:image"', 'OGP og:image'),
+            ('name="twitter:card" content="summary_large_image"', 'Twitter Card summary_large_image'),
+            ('id="share-url-btn"', 'URL共有コピーボタン'),
+            ('id="share-toast"', '共有トースト通知要素'),
+            ('id="site-footer"', 'フッター要素'),
+            ('https://github.com/m03k0103', '制作者ポートフォリオリンク'),
+            ('https://m03k0103.github.io/PMHub/', '姉妹ツール PMHub リンク'),
+            ('https://m03k0103.github.io/world-blocs/', '姉妹ツール World Blocs リンク'),
+        ]
+        for snippet, label in required_snippets:
+            if snippet not in html:
+                errors.append(f"index.html に '{label}' ({snippet}) が見つかりません")
+            else:
+                print(f"  ✓ {label} 存在確認")
+
+    # 1.5. 静的 OGP 画像 (ogp.png) 検査
+    ogp_path = os.path.join(ROOT_DIR, 'ogp.png')
+    if not os.path.exists(ogp_path):
+        errors.append("静的OGP画像 ogp.png が存在しません")
+    else:
+        try:
+            from PIL import Image
+            with Image.open(ogp_path) as im:
+                if im.size != (1200, 630):
+                    errors.append(f"ogp.png のサイズが 1200x630 ではありません: {im.size}")
+                else:
+                    print("  ✓ 静的OGP画像 ogp.png (1200x630) 確認")
+        except Exception as e:
+            errors.append(f"ogp.png の検証に失敗しました: {e}")
+
     # 2. style.css 検査
     css_path = os.path.join(ROOT_DIR, 'style.css')
     if not os.path.exists(css_path):
@@ -302,6 +336,7 @@ def run_gate4_frontend_runtime_tests():
     test_scripts = [
         os.path.join(TESTING_DIR, 'test_render_runtime.js'),
         os.path.join(TESTING_DIR, 'test_charts_and_date.js'),
+        os.path.join(TESTING_DIR, 'test_ogp_middleware.js'),
     ]
 
     for script in test_scripts:
