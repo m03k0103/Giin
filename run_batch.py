@@ -189,6 +189,8 @@ def run_batch(
                         page_no=page_no,
                         rows=final_rows,
                         needs_review=needs_review,
+                        detected_form_no=ext_res.detected_form_no,
+                        is_attachment=1 if ext_res.is_attachment else 0,
                     )
                     touched_file_ids.add(file_id)
                     processed_in_run += 1

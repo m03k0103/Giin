@@ -57,7 +57,7 @@ def _load_form_specs() -> Dict[int, Dict[str, Any]]:
 
 FORM_SPECS: Dict[int, Dict[str, Any]] = _load_form_specs()
 
-_SONO_X_RE = re.compile(r"[\(（]?\s*そ\s*の\s*(\d{1,2})\s*[\)）]?")
+_SONO_X_RE = re.compile(r"[\(（]?\s*そ\s*の\s*(20|1[0-9]|[1-9])(?![0-9０-９])\s*[\)）]?")
 _STYLE_NO_RE = re.compile(r"第?\s*(15|16)\s*号\s*様\s*式")
 _DATE_CELL_RE = re.compile(
     r"(?:(?:令和|平成|昭和|[RHS])\s*\d{1,2}\s*[年./\-]\s*\d{1,2}\s*[月./\-]\s*\d{1,2}\s*日?|\d{1,2}/\d{1,2}/\d{1,2})"
@@ -95,6 +95,8 @@ def parse_sono_number_from_text(text: Optional[str]) -> Optional[int]:
     if not text:
         return None
     norm = unicodedata.normalize("NFKC", text)
+    # Ignore cross-reference remarks like '(その7)に内訳を記載' inside summary tables
+    norm = re.sub(r"[\(（]?\s*そ\s*の\s*\d{1,2}\s*[\)）]?\s*に(?:内訳|項目|記載)", "", norm)
     sm = _STYLE_NO_RE.search(norm)
     if sm:
         return 1000 + int(sm.group(1))
@@ -110,6 +112,9 @@ def _match_form_by_title(text: str) -> Optional[int]:
     norm = re.sub(r"\s+", "", unicodedata.normalize("NFKC", text or ""))
     if not norm:
         return None
+    # Check その20 (宣誓書) BEFORE attachment keywords because その20 lists '政治資金監査報告書'/'確認書' in attachments
+    if "宣誓書" in norm or ("添付書類" in norm and "領収書等の写し" in norm):
+        return 20
     if any(ex in norm for ex in ("政治資金監査報告書", "政治資金監査意見書", "監査意見書", "(別紙)", "別紙1", "別紙2", "別紙3", "確認書")):
         if "別紙" in norm or "監査報告書" in norm or "監査意見書" in norm or ("確認書" in norm and "宣誓書" not in norm):
             return None
@@ -121,7 +126,15 @@ def _match_form_by_title(text: str) -> Optional[int]:
         return 1
     if "収支の総括表" in norm or ("収入総額" in norm and "前年からの繰越額" in norm):
         return 2
-    if "寄附の内訳" in norm and "あっせん" not in norm:
+    if "機関紙誌の発行その他の事業による収入" in norm:
+        return 3
+    if "借入金" in norm and "資産等" not in norm and "100万円を超える借入金" not in norm and "収入総額" not in norm:
+        return 4
+    if "本部又は支部から供与された交付金に係る収入" in norm:
+        return 5
+    if "その他の収入" in norm and "収入総額" not in norm:
+        return 6
+    if ("寄附の内訳" in norm or "寄附者の氏名" in norm) and "あっせん" not in norm:
         return 7
     if "あっせんによるものの内訳" in norm and "寄附" in norm:
         return 8
@@ -133,20 +146,18 @@ def _match_form_by_title(text: str) -> Optional[int]:
         return 12 if "あっせん" in norm else 11
     if "支出項目別金額の内訳" in norm or "支出の総括表" in norm or ("経常経費" in norm and "政治活動費" in norm and "合計" in norm and "16号" not in norm):
         return 13
-    if "経常経費" in norm and "内訳" in norm:
+    if "経常経費の内訳" in norm or ("経常経費" in norm and "内訳" in norm and "支出項目別" not in norm):
         return 14
     if "政治活動費の内訳" in norm:
         return 15
-    if "交付金に係る支出の内訳" in norm:
+    if "交付金に係る支出の内訳" in norm or "本部又は支部に対して供与した交付金" in norm:
         return 16
-    if "資産等の総括表" in norm:
+    if "資産等の総括表" in norm or "資産等の有無" in norm or "資産等の項目別区分" in norm:
         return 17
     if "資産等の項目別内訳" in norm:
         return 18
     if "不動産の利用の現況" in norm:
         return 19
-    if "宣誓書" in norm or "添付書類" in norm:
-        return 20
     return None
 
 
@@ -158,13 +169,16 @@ def detect_form_number(
 ) -> Tuple[Optional[int], Optional[str]]:
     """Detect the political funds form number (1..20) for a page.
 
-    - Page 1: cover (その1) when cover markers or (その1) present.
-    - Page 2: summary (その2) when summary markers or (その2) present.
-    - Page >= 3: OCR/scan top-left ROI for '(そのX)' first, then fall back to form title keywords.
+    - Page 1: always cover (その1) in single/first-part PDF.
+    - Page >= 2: OCR/scan top-left ROI and title strip without allowing spurious その1 matches.
     """
     form_no = parse_sono_number_from_text(page_text)
+    if page_no > 1 and form_no == 1:
+        form_no = None
     if form_no is None and page_text:
         form_no = _match_form_by_title(page_text)
+    if page_no > 1 and form_no == 1:
+        form_no = None
 
     if form_no is None and img_bgr is not None and ocr_engine is not None:
         h, w = img_bgr.shape[:2]
@@ -172,22 +186,52 @@ def detect_form_number(
         cell_fn = getattr(ocr_engine, "recognize_cell", ocr_engine.recognize_region)
         roi_txt, _ = cell_fn(roi)
         form_no = parse_sono_number_from_text(roi_txt)
+        if page_no > 1 and form_no == 1:
+            form_no = None
         if form_no is None and roi_txt:
             form_no = _match_form_by_title(roi_txt)
 
-        if form_no is None and page_no in (1, 2):
-            # Inspect upper title strip for page 1 (表紙) or page 2 (収支の総括表)
+        if form_no is None:
             banner = img_bgr[0 : max(48, int(h * 0.22)), 0 : w]
             b_txt, _ = cell_fn(banner)
             form_no = parse_sono_number_from_text(b_txt) or _match_form_by_title(b_txt)
+            if page_no > 1 and form_no == 1:
+                form_no = None
             if form_no is None and page_no == 1 and ("政治" in (b_txt or "") or "団体" in (b_txt or "")):
                 form_no = 1
             elif form_no is None and page_no == 2 and ("収支" in (b_txt or "") or "収入" in (b_txt or "")):
                 form_no = 2
+            elif form_no is None and b_txt and "資産等の有無" in re.sub(r"\s+", "", unicodedata.normalize("NFKC", b_txt)):
+                form_no = 17
 
     if form_no is not None and form_no in FORM_SPECS:
         return form_no, FORM_SPECS[form_no]["title"]
     return None, None
+
+
+def _extract_digits_from_cell(raw: str, strip_units: bool = True) -> Optional[str]:
+    raw_str = unicodedata.normalize("NFKC", raw or "").strip()
+    if not raw_str:
+        return None
+    cell_digits_parts: List[str] = []
+    for line in raw_str.splitlines():
+        norm = unicodedata.normalize("NFKC", line or "")
+        if re.fullmatch(r"\s*\d+\.\d{2,}\s*", norm) or re.fullmatch(r"\s*\(\d{2,4}\)\s*", norm):
+            continue
+        if strip_units:
+            norm = re.sub(r"(?:千億|十億|百万|万百|千|円)", "", norm)
+        # Only map box-line OCR I/l -> 1 when real digits exist on the same line
+        cleaned = norm.replace("I", "1").replace("l", "1") if re.search(r"\d", norm) else norm
+        cleaned = re.sub(r"[\s\.,\-ー―_¥￥円/|｜\[\]\(\)\{\}'’\"`]+", "", cleaned)
+        if not cleaned:
+            continue
+        if cleaned.isdigit():
+            cell_digits_parts.append(cleaned)
+        else:
+            digits_only = re.sub(r"[^\d]", "", cleaned)
+            if digits_only and len(digits_only) >= len(cleaned) * 0.7:
+                cell_digits_parts.append(digits_only)
+    return "".join(cell_digits_parts) if cell_digits_parts else None
 
 
 def join_split_amount_cells(cells: List[str], allow_zero: bool = False) -> Optional[int]:
@@ -201,33 +245,27 @@ def join_split_amount_cells(cells: List[str], allow_zero: bool = False) -> Optio
         raw_str = unicodedata.normalize("NFKC", raw or "").strip()
         if "円" in raw_str:
             seen_yen_box = True
-        cell_digits_parts: List[str] = []
-        for line in raw_str.splitlines():
-            norm = unicodedata.normalize("NFKC", line or "")
-            if re.fullmatch(r"\s*\d+\.\d{2,}\s*", norm) or re.fullmatch(r"\s*\(\d{2,4}\)\s*", norm):
-                continue
-            # Only map box-line OCR I/l -> 1 when real digits exist on the same line
-            cleaned = norm.replace("I", "1").replace("l", "1") if re.search(r"\d", norm) else norm
-            cleaned = re.sub(r"[\s\.,\-ー―_¥￥円/|｜\[\]\(\)\{\}'’\"`]+", "", cleaned)
-            if not cleaned:
-                continue
-            if cleaned.isdigit():
-                cell_digits_parts.append(cleaned)
-            else:
-                digits_only = re.sub(r"[^\d]", "", cleaned)
-                if digits_only and len(digits_only) >= len(cleaned) * 0.7:
-                    cell_digits_parts.append(digits_only)
-        if cell_digits_parts:
-            joined_digits.append("".join(cell_digits_parts))
+        d_str = _extract_digits_from_cell(raw_str, strip_units=True)
+        if not d_str and any(int(x) > 0 for x in joined_digits if x.isdigit()):
+            # Map trailing '○ ○ ○' / '〇〇〇' in 3-digit low box only after a non-zero higher box
+            maru_cnt = raw_str.count("○") + raw_str.count("〇")
+            if maru_cnt in (2, 3) and re.fullmatch(r"[\s○〇|｜]+", raw_str):
+                d_str = "0" * maru_cnt
+        if d_str:
+            joined_digits.append(d_str)
             raw_cells_kept.append(raw_str)
 
     if not joined_digits:
         return None
-    # A cell containing a comma-grouped integer (e.g. '161,429') is already a complete amount, never a 3-digit split box
-    if len(joined_digits) >= 2:
-        for d, raw_c in zip(joined_digits, raw_cells_kept):
-            if re.search(r"\d{1,3}(?:,\d{3})+", raw_c) and d.isdigit() and 0 < int(d) <= 999_999_999_999:
-                return int(d)
+    # A cell containing a comma-grouped integer (e.g. '161,429' or border-tainted '2,938,2098') is a complete amount
+    for d, raw_c in zip(joined_digits, raw_cells_kept):
+        m_trim = re.search(r"(\d{1,3}(?:,\d{3})*),(\d{3})\d+$", raw_c.strip())
+        if m_trim:
+            val_trim = int((m_trim.group(1) + m_trim.group(2)).replace(",", ""))
+            if 0 < val_trim <= 999_999_999_999:
+                return val_trim
+        if len(joined_digits) >= 2 and re.search(r"\d{1,3}(?:,\d{3})+", raw_c) and d.isdigit() and 0 < int(d) <= 999_999_999_999:
+            return int(d)
     # Filter box-border artifacts in empty high-order boxes (e.g. '1 1 1' or >3-digit noise)
     if len(joined_digits) >= 2:
         cleaned_boxes: List[str] = []
@@ -259,6 +297,74 @@ def join_split_amount_cells(cells: List[str], allow_zero: bool = False) -> Optio
     if 0 < val <= 999_999_999_999:
         return val
     return None
+
+
+def extract_row_amount_candidates(cells: Sequence[str], allow_zero: bool = True) -> List[int]:
+    """Generate ordered unique amount candidates for equation-constrained reconciliation."""
+    cands: List[int] = []
+
+    def _add(val: Optional[int]) -> None:
+        if val is None or val < 0 or val > 999_999_999_999:
+            return
+        if val == 0 and not allow_zero:
+            return
+        if val not in cands:
+            cands.append(val)
+
+    cell_list = list(cells)
+    _add(join_split_amount_cells(cell_list, allow_zero=allow_zero))
+
+    # Collect formatted amounts within each cell (handles double-strikethrough multi-value and spaced comma cells)
+    for raw in cell_list:
+        raw_s = unicodedata.normalize("NFKC", raw or "").strip()
+        if not raw_s:
+            continue
+        for m in re.finditer(r"(\d{1,3}(?:[,\.]\s*\d{3})+)(?:(\d+))?", raw_s):
+            base_val = int(re.sub(r"[,\.\s]", "", m.group(1)))
+            _add(base_val)
+            if m.group(2):
+                _add(int(re.sub(r"[,\.\s]", "", m.group(0))))
+        if re.search(r"0{4}", raw_s):
+            fixed_zero = re.sub(r"0{4}", "000", raw_s)
+            d_fz = re.sub(r"[^\d]", "", fixed_zero)
+            if d_fz.isdigit():
+                _add(int(d_fz))
+
+    # Alternate split-box joins: with leading box kept (e.g. '11' in 11,031,361) and without leading '1'/'11'/'111'
+    boxes: List[str] = []
+    seen_yen = False
+    for raw in cell_list:
+        if seen_yen:
+            break
+        rs = unicodedata.normalize("NFKC", raw or "").strip()
+        if "円" in rs:
+            seen_yen = True
+        d = _extract_digits_from_cell(rs, strip_units=True)
+        if not d and any(int(x) > 0 for x in boxes if x.isdigit()):
+            mc = rs.count("○") + rs.count("〇")
+            if mc in (2, 3) and re.fullmatch(r"[\s○〇|｜]+", rs):
+                d = "0" * mc
+        if d:
+            boxes.append(d)
+    if len(boxes) >= 2 and all(len(b) <= 3 for b in boxes):
+        _add(int("".join(boxes).lstrip("0") or "0") if "".join(boxes).lstrip("0") else None)
+        for drop_k in (1, 2):
+            if len(boxes) > drop_k and set(boxes[0]) == {"1"}:
+                rem = "".join(boxes[drop_k:]).lstrip("0")
+                if rem:
+                    _add(int(rem))
+        # When first box captured border '1' before real digits, allow trimming 1 leading digit in split-box mode only
+        if len(boxes[0]) >= 2 and boxes[0].startswith("1"):
+            alt_first = boxes[0][1:]
+            rem = (alt_first + "".join(boxes[1:])).lstrip("0")
+            if rem:
+                _add(int(rem))
+
+    # Add trailing border trim variants (e.g. '12,100,0000' -> 12,100,000) without stripping valid leading digits
+    for base_v in list(cands):
+        if base_v >= 100:
+            _add(base_v // 10)
+    return cands
 
 
 def is_suspicious_multi_zero_cells(cells: Sequence[str]) -> bool:
@@ -506,13 +612,27 @@ def parse_son2_summary(
     income_total: Optional[int] = None
     all_keywords = _SONO2_KEYWORDS + _SON13_KEYWORDS
 
+    pending_prev_amount: Optional[int] = None
     for row in recognized_grid:
         split_idx = _find_dual_column_split(row)
         halves = [row[:split_idx], row[split_idx:]] if split_idx is not None else [row]
+        if split_idx is None:
+            texts_only = [normalize_text(c[0]) or "" for c in row if normalize_text(c[0])]
+            joined_s = " ".join(texts_only)
+            if texts_only and not re.search(r"[\u3040-\u9fff]", joined_s):
+                cand_amt = join_split_amount_cells(texts_only, allow_zero=True)
+                if cand_amt is not None and not any(kw in joined_s for kw in all_keywords):
+                    pending_prev_amount = cand_amt
+                    continue
         for half in halves:
             rec = _extract_summary_half_row(half, section, all_keywords)
             if rec is None:
                 continue
+            if not rec["amount_candidates"] and pending_prev_amount is not None:
+                rec["amount_candidates"] = [pending_prev_amount]
+                pending_prev_amount = None
+            else:
+                pending_prev_amount = None
             compact_lbl = re.sub(r"\s+", "", unicodedata.normalize("NFKC", rec["item_name"] or ""))
             if "収入総額" in compact_lbl and rec["amount_candidates"]:
                 income_total = rec["amount_candidates"][0]
@@ -1070,7 +1190,7 @@ def _extract_value_after_label(lines: List[str], label_patterns: Tuple[str, ...]
                         break
         if inline and not any(re.search(sp, re.sub(r"\s+", "", inline)) for sp in stop_patterns):
             cleaned = _clean_cover_value(inline)
-            if cleaned and not re.fullmatch(r"(?:[（(][^）)]{1,4}[）)]\s*)+", cleaned):
+            if cleaned and not re.fullmatch(r"(?:[（(]?[姓氏北名楚][）)]?\s*)+", re.sub(r"\s+", "", cleaned)):
                 return cleaned
         # Otherwise check next 1-3 lines until a stop label appears
         for j in range(i + 1, min(i + 4, len(lines))):
@@ -1082,11 +1202,11 @@ def _extract_value_after_label(lines: List[str], label_patterns: Tuple[str, ...]
                 break
             if any(re.search(lp, nxt_compact) for lp in label_patterns):
                 continue
-            # Skip standalone name-placeholder lines like "(北) (名)" / "(姓) (名)"
-            if re.fullmatch(r"(?:[（(][^）)]{1,4}[）)]\s*)+", nxt_compact):
+            # Skip standalone name-placeholder lines like "(北) (名)", "(姓) 名)", "名)"
+            if re.fullmatch(r"(?:[（(]?[姓氏北名楚][）)]?\s*)+", nxt_compact) or re.fullmatch(r"(?:[（(][^）)]{1,4}[）)]\s*)+", nxt_compact):
                 continue
             cleaned = _clean_cover_value(nxt)
-            if cleaned:
+            if cleaned and not re.fullmatch(r"(?:[（(]?[姓氏北名楚][）)]?\s*)+", re.sub(r"\s+", "", cleaned)):
                 return cleaned
     return None
 
@@ -1172,14 +1292,44 @@ def parse_son1_cover_structured(
         "令和", "総務大臣", "選挙管理委員会",
     )
 
-    org_name_raw = _extract_value_after_label(left_seq, ("政治団体の名称", r"政.{0,2}団体の名称", "団体の名称"), stop_labels)
+    org_name_raw = _extract_value_after_label(
+        left_seq,
+        (
+            "政治団体の名称",
+            r"政.{0,2}団体の名称",
+            "団体の名称",
+            r"^1?\s*政治(?:団体)?(?:の)?(?:名[称、,]|主\s*称|科|種)",
+            r"政治の名称",
+        ),
+        stop_labels,
+    )
+    if org_name_raw:
+        org_name_raw = re.sub(r"^(?:1\s*)?政.{0,8}?(?:名\s*[称、,]?|主\s*称|科|種)\s*", "", org_name_raw).strip(" 　:：") or None
     org_name_kana = _extract_value_after_label(left_seq, ("ふりがな", "フリガナ"), ("政治団体の名称", r"政.{0,2}団体の名称", "主たる事務所", "たる事務所"))
     if not org_name_kana and left_seq:
         for idx, ln in enumerate(left_seq[:-1]):
             c_ln = re.sub(r"[\s　]+", "", unicodedata.normalize("NFKC", ln))
-            if re.fullmatch(r"[ぁ-んー]{4,}", c_ln) and org_name_raw and idx + 1 < len(left_seq):
+            if re.fullmatch(r"[ぁ-んー]{4,}", c_ln) and idx + 1 < len(left_seq):
                 org_name_kana = _clean_cover_value(ln)
                 break
+    # Positional anchor fallback right after ふりがな and before 主たる事務所
+    if not org_name_raw and left_seq:
+        furi_idx = None
+        for idx_l, ln in enumerate(left_seq):
+            if "ふりがな" in re.sub(r"\s+", "", unicodedata.normalize("NFKC", ln)):
+                furi_idx = idx_l
+                break
+        if furi_idx is not None:
+            for ln in left_seq[furi_idx + 1 : furi_idx + 3]:
+                cand_org = unicodedata.normalize("NFKC", ln).strip()
+                comp_org = re.sub(r"\s+", "", cand_org)
+                if any(st in comp_org for st in ("主たる事務所", "たる事務所", "代表者", "所在地")):
+                    break
+                cand_org = re.sub(r"^(?:1\s*)?(?:政\s*治\s*(?:団\s*体\s*)?(?:の\s*)?(?:名\s*[称、,]?|主\s*称|科|種)|団\s*体\s*の\s*名\s*[称、,]?)\s*", "", cand_org).strip(" 　:：")
+                cand_clean = _clean_cover_value(cand_org)
+                if cand_clean and len(cand_clean) >= 2 and cand_clean != org_name_kana:
+                    org_name_raw = cand_clean
+                    break
     # Remove any leaked kana prefix from org_name_raw if identical
     if org_name_raw and org_name_raw == org_name_kana:
         org_name_raw = None
@@ -1427,11 +1577,18 @@ def parse_son2_summary_structured(
 
     label_to_col = (
         ("収入総額", "total_income"),
+        ("入総額", "total_income"),
         ("前年からの繰越額", "carry_over_prev"),
+        ("前年からの", "carry_over_prev"),
         ("本年の収入額", "income_current_year"),
+        ("本年の収入", "income_current_year"),
+        ("本年収入", "income_current_year"),
         ("支出総額", "total_expense"),
+        ("出総額", "total_expense"),
         ("翌年への繰越額", "carry_over_next"),
         ("具年への繰越額", "carry_over_next"),
+        ("年への繰越額", "carry_over_next"),
+        ("年の額", "carry_over_next"),
         ("個人の負担する党費又は会費", "dues_amount"),
         ("党費又は会費", "dues_amount"),
         ("うち特定寄附", "donation_specified"),
@@ -1486,6 +1643,14 @@ def parse_son2_summary_structured(
     multi_zero_flags: List[str] = []
     confs: List[float] = []
     raw_lines: List[str] = []
+    cands_by_col: Dict[str, List[int]] = {}
+
+    def _add_col_cands(col_name: str, vals: Sequence[int]) -> None:
+        bucket = cands_by_col.setdefault(col_name, [])
+        for v in vals:
+            if v is not None and int(v) not in bucket:
+                bucket.append(int(v))
+
     prev_carry_idx: Optional[int] = None
     for idx_r, rec in enumerate(rows):
         if rec.get("confidence") is not None:
@@ -1493,14 +1658,21 @@ def parse_son2_summary_structured(
         if rec.get("raw_text"):
             raw_lines.append(str(rec["raw_text"]))
         lbl = re.sub(r"\s+", "", unicodedata.normalize("NFKC", rec.get("item_name") or ""))
-        cands = rec.get("amount_candidates") or []
+        cands = list(rec.get("amount_candidates") or [])
+        if rec.get("raw_text"):
+            raw_parts = str(rec["raw_text"]).split(" | ")[1:]
+            for cv in extract_row_amount_candidates(raw_parts or [str(rec["raw_text"])], allow_zero=True):
+                if cv not in cands:
+                    cands.append(cv)
         amt = int(cands[0]) if cands else None
         if amt is None and re.search(r"[|｜]\s*[〇○]\s*$", unicodedata.normalize("NFKC", rec.get("raw_text") or "")):
             amt = 0
+            cands.insert(0, 0)
         for kw, col in label_to_col:
             if kw in lbl:
                 if col == "carry_over_prev":
                     prev_carry_idx = idx_r
+                _add_col_cands(col, cands)
                 if out[col] is None and amt is not None:
                     out[col] = amt
                 break
@@ -1512,78 +1684,89 @@ def parse_son2_summary_structured(
 
     # Positional top-5 anchoring around (前年からの繰越額) when garbled OCR damaged '収入総額'/'支出総額'
     if prev_carry_idx is not None:
-        if prev_carry_idx - 1 >= 0 and out["total_income"] is None:
-            c0 = rows[prev_carry_idx - 1].get("amount_candidates") or []
-            if c0:
-                out["total_income"] = int(c0[0])
-        if prev_carry_idx + 1 < len(rows) and out["income_current_year"] is None:
-            c1 = rows[prev_carry_idx + 1].get("amount_candidates") or []
-            if c1:
-                out["income_current_year"] = int(c1[0])
-        if prev_carry_idx + 2 < len(rows) and out["total_expense"] is None:
-            c2 = rows[prev_carry_idx + 2].get("amount_candidates") or []
-            if c2:
-                out["total_expense"] = int(c2[0])
-        if prev_carry_idx + 3 < len(rows) and out["carry_over_next"] is None:
-            c3 = rows[prev_carry_idx + 3].get("amount_candidates") or []
-            if c3:
-                out["carry_over_next"] = int(c3[0])
+        for offset, col_name in ((-1, "total_income"), (1, "income_current_year"), (2, "total_expense"), (3, "carry_over_next")):
+            pos = prev_carry_idx + offset
+            if 0 <= pos < len(rows):
+                c_pos = list(rows[pos].get("amount_candidates") or [])
+                if rows[pos].get("raw_text"):
+                    for cv in extract_row_amount_candidates(str(rows[pos]["raw_text"]).split(" | ")[1:], allow_zero=True):
+                        if cv not in c_pos:
+                            c_pos.append(cv)
+                if c_pos:
+                    _add_col_cands(col_name, c_pos)
+                    if out[col_name] is None:
+                        out[col_name] = int(c_pos[0])
 
-    # Scan raw recognized_grid for 〇/single-0 cells, multi-zero anomalies, and 金額/員数 sub-rows
+    # Scan raw recognized_grid (split dual-column halves first) for 〇/single-0, multi-zero anomalies, and candidates
     in_dues_block = False
-    for r_idx, grid_row in enumerate(recognized_grid or []):
-        row_texts = [normalize_text(c[0]) or "" for c in grid_row]
-        row_text = " ".join(t for t in row_texts if t)
-        row_comp = re.sub(r"\s+", "", unicodedata.normalize("NFKC", row_text))
-        if not row_comp:
-            continue
-        if "寄附" in row_comp and "区分" in row_comp:
-            in_dues_block = False
-        if ("党費" in row_comp or "会費" in row_comp) and "員数" not in row_comp:
-            in_dues_block = True
-            if _row_zero_marker(grid_row) and out["dues_amount"] is None:
-                out["dues_amount"] = 0
-            elif out["dues_amount"] is None and is_suspicious_multi_zero_cells(row_texts[1:]):
-                multi_zero_flags.append("SUSPICIOUS_MULTI_ZERO_AMOUNT:dues_amount")
-            window_rows = recognized_grid[r_idx : min(len(recognized_grid), r_idx + 3)]
-            window_txt = " ".join(normalize_text(c[0]) or "" for r in window_rows for c in r)
-            if out["dues_member_count"] is None:
-                m_cnt = re.search(r"([0-9,]+)\s*人", unicodedata.normalize("NFKC", window_txt))
-                if m_cnt:
-                    out["dues_member_count"] = int(m_cnt.group(1).replace(",", ""))
-        elif in_dues_block:
-            if row_comp.startswith("金額") and out["dues_amount"] is None:
-                if _row_zero_marker(grid_row):
+    core5_set = {"carry_over_prev", "income_current_year", "total_income", "total_expense", "carry_over_next"}
+    for r_idx, orig_grid_row in enumerate(recognized_grid or []):
+        split_idx = _find_dual_column_split(orig_grid_row)
+        grid_halves = [orig_grid_row[:split_idx], orig_grid_row[split_idx:]] if split_idx is not None else [orig_grid_row]
+        for half_idx, grid_row in enumerate(grid_halves):
+            row_texts = [normalize_text(c[0]) or "" for c in grid_row]
+            row_text = " ".join(t for t in row_texts if t)
+            row_comp = re.sub(r"\s+", "", unicodedata.normalize("NFKC", row_text))
+            if not row_comp:
+                continue
+            if "寄附" in row_comp and "区分" in row_comp:
+                in_dues_block = False
+            if ("党費" in row_comp or "会費" in row_comp) and "員数" not in row_comp:
+                in_dues_block = True
+                if _row_zero_marker(grid_row) and out["dues_amount"] is None:
                     out["dues_amount"] = 0
-                elif is_suspicious_multi_zero_cells(row_texts[1:]):
+                elif out["dues_amount"] is None and is_suspicious_multi_zero_cells(row_texts[1:]):
                     multi_zero_flags.append("SUSPICIOUS_MULTI_ZERO_AMOUNT:dues_amount")
-                else:
-                    amt_d = join_split_amount_cells(row_texts[1:], allow_zero=True)
-                    if amt_d is not None:
-                        out["dues_amount"] = amt_d
-            elif "員数" in row_comp and out["dues_member_count"] is None:
-                if _row_zero_marker(grid_row):
-                    out["dues_member_count"] = 0
-                else:
-                    for ct in row_texts[1:]:
-                        nc = re.sub(r"[\s\.・人()（）]+", "", unicodedata.normalize("NFKC", ct))
-                        if nc.isdigit():
-                            out["dues_member_count"] = int(nc)
-                            break
+                window_rows = recognized_grid[r_idx : min(len(recognized_grid), r_idx + 3)]
+                window_txt = " ".join(normalize_text(c[0]) or "" for r in window_rows for c in r)
+                if out["dues_member_count"] is None:
+                    m_cnt = re.search(r"([0-9,]+)\s*人", unicodedata.normalize("NFKC", window_txt))
+                    if m_cnt:
+                        out["dues_member_count"] = int(m_cnt.group(1).replace(",", ""))
+            elif in_dues_block and half_idx == 0:
+                if row_comp.startswith("金額") and out["dues_amount"] is None:
+                    if _row_zero_marker(grid_row):
+                        out["dues_amount"] = 0
+                    elif is_suspicious_multi_zero_cells(row_texts[1:]):
+                        multi_zero_flags.append("SUSPICIOUS_MULTI_ZERO_AMOUNT:dues_amount")
+                    else:
+                        amt_d = join_split_amount_cells(row_texts[1:], allow_zero=True)
+                        if amt_d is not None:
+                            out["dues_amount"] = amt_d
+                elif "員数" in row_comp and out["dues_member_count"] is None:
+                    if _row_zero_marker(grid_row):
+                        out["dues_member_count"] = 0
+                    else:
+                        for ct in row_texts[1:]:
+                            nc = re.sub(r"[\s\.・人()（）]+", "", unicodedata.normalize("NFKC", ct))
+                            if nc.isdigit():
+                                out["dues_member_count"] = int(nc)
+                                break
 
-        for kw, col in label_to_col:
-            if kw in row_comp and out[col] is None:
+            matched_cols_in_row: List[str] = []
+            for kw, col in label_to_col:
+                if kw not in row_comp:
+                    continue
+                if col in matched_cols_in_row:
+                    continue
                 if _row_zero_marker(grid_row):
-                    out[col] = 0
+                    _add_col_cands(col, [0])
+                    if out[col] is None:
+                        out[col] = 0
                 elif is_suspicious_multi_zero_cells(row_texts[1:]):
                     flag = f"SUSPICIOUS_MULTI_ZERO_AMOUNT:{col}"
                     if flag not in multi_zero_flags:
                         multi_zero_flags.append(flag)
                 else:
-                    amt_r = join_split_amount_cells(row_texts[1:], allow_zero=True)
-                    if amt_r is not None:
-                        out[col] = amt_r
-                break
+                    row_cands = extract_row_amount_candidates(row_texts[1:], allow_zero=True)
+                    if row_cands:
+                        _add_col_cands(col, row_cands)
+                        if out[col] is None:
+                            pick_idx = min(len(matched_cols_in_row), len(row_cands) - 1) if len(row_cands) > len(matched_cols_in_row) else 0
+                            out[col] = row_cands[pick_idx]
+                matched_cols_in_row.append(col)
+                if col not in core5_set:
+                    break
 
     # Safe fallback from fallback_text ONLY for explicit single-0 / 〇 or multi-digit formatted amounts
     fb_lines = [unicodedata.normalize("NFKC", ln).strip() for ln in (fallback_text or "").splitlines() if ln and ln.strip()]
@@ -1594,11 +1777,13 @@ def parse_son2_summary_structured(
             if m_cnt:
                 out["dues_member_count"] = int(m_cnt.group(1).replace(",", ""))
         for kw, col in label_to_col:
-            if kw in comp and out[col] is None:
+            if kw in comp:
                 m_kw = re.search(re.escape(kw), comp)
                 tail = comp[m_kw.end() :] if m_kw else ""
                 if re.match(r"^(?:[|｜:：()（）人]*0(?:[人円(]|$)(?!0)|〇|○)", tail):
-                    out[col] = 0
+                    _add_col_cands(col, [0])
+                    if out[col] is None:
+                        out[col] = 0
                 elif re.match(r"^[|｜:：]*0{2,}(?:[円|｜]|$)", tail):
                     flag = f"SUSPICIOUS_MULTI_ZERO_AMOUNT:{col}"
                     if flag not in multi_zero_flags:
@@ -1606,14 +1791,224 @@ def parse_son2_summary_structured(
                 elif tail:
                     cands = extract_amount_candidates(tail, require_currency_or_hundreds=True)
                     if cands:
-                        out[col] = int(cands[-1])
+                        _add_col_cands(col, [int(c) for c in cands])
+                        if out[col] is None:
+                            out[col] = int(cands[-1])
                 break
+
+    # Add sub-income category sum candidates (e.g. donation_total + dues + business + loan + grant + other)
+    don_cands: List[int] = []
+    for dk in ("donation_total", "donation_subtotal"):
+        dv0 = out.get(dk)
+        if dv0 is not None and int(dv0) not in don_cands:
+            don_cands.append(int(dv0))
+        for dv in cands_by_col.get(dk) or []:
+            if int(dv) not in don_cands:
+                don_cands.append(int(dv))
+    if not don_cands:
+        don_cands = [0]
+    other_cats = sum(
+        int(out.get(k) or 0)
+        for k in ("dues_amount", "business_income_total", "loan_income_total", "grant_income_total", "other_income_total")
+    )
+    for dv in don_cands:
+        sub_inc = int(dv) + other_cats
+        if sub_inc > 0:
+            _add_col_cands("income_current_year", [sub_inc])
+
+    reconcile_son2_with_identities(out, cands_by_col)
 
     out["confidence"] = float(min(confs)) if confs else None
     out["raw_text"] = "\n".join(raw_lines) if raw_lines else (fallback_text.strip() or None)
     if multi_zero_flags:
         out["_multi_zero_flags"] = multi_zero_flags
     return out
+
+
+def reconcile_son2_with_identities(
+    out: Dict[str, Any],
+    cands_by_col: Dict[str, List[int]],
+) -> None:
+    """Reconcile the 5 core summary totals on その2 using exact arithmetic equations and OCR candidate lists."""
+    core_cols = ("carry_over_prev", "income_current_year", "total_income", "total_expense", "carry_over_next")
+    present_cnt = sum(1 for col in core_cols if out.get(col) is not None or bool(cands_by_col.get(col)))
+    if present_cnt < 3:
+        return
+
+    p0 = out.get("carry_over_prev")
+    c0 = out.get("income_current_year")
+    i0 = out.get("total_income")
+    e0 = out.get("total_expense")
+    n0 = out.get("carry_over_next")
+    if (
+        p0 is not None and c0 is not None and i0 is not None and e0 is not None and n0 is not None
+        and int(p0) + int(c0) == int(i0) and int(i0) - int(e0) == int(n0)
+    ):
+        return
+
+    # Pass A: Search over OCR candidate combinations for exact satisfaction of BOTH identities
+    opts: Dict[str, List[Tuple[int, int, int]]] = {}  # (val, is_primary, rank_penalty)
+    for col in core_cols:
+        prim = out.get(col)
+        col_cands: List[int] = []
+        if prim is not None:
+            col_cands.append(int(prim))
+        for cv in cands_by_col.get(col) or []:
+            if int(cv) not in col_cands and len(col_cands) < 6:
+                col_cands.append(int(cv))
+        opts[col] = [
+            (val, 1 if (prim is not None and val == int(prim) and idx == 0) else 0, idx)
+            for idx, val in enumerate(col_cands)
+        ]
+
+    if all(opts[col] for col in core_cols):
+        # Quick lookup map for total_income and carry_over_next to keep search O(N^3) ~ <500 checks
+        i_map = {v: (is_p, rk) for v, is_p, rk in opts["total_income"]}
+        n_map = {v: (is_p, rk) for v, is_p, rk in opts["carry_over_next"]}
+        best_score: Optional[Tuple[int, int]] = None
+        best_tuple: Optional[Tuple[int, int, int, int, int]] = None
+        tie = False
+        for vp, pp, rp in opts["carry_over_prev"]:
+            for vc, pc, rc in opts["income_current_year"]:
+                vi = vp + vc
+                if vi not in i_map:
+                    continue
+                pi, ri = i_map[vi]
+                for ve, pe, re_ in opts["total_expense"]:
+                    vn = vi - ve
+                    if vn < 0 or vn not in n_map:
+                        continue
+                    pn, rn = n_map[vn]
+                    prim_hits = pp + pc + pi + pe + pn
+                    if prim_hits < 2:
+                        continue
+                    if vi == 0 and prim_hits < 3:
+                        continue
+                    score = (prim_hits, -(rp + rc + ri + re_ + rn))
+                    if best_score is None or score > best_score:
+                        best_score = score
+                        best_tuple = (vp, vc, vi, ve, vn)
+                        tie = False
+                    elif score == best_score and best_tuple != (vp, vc, vi, ve, vn):
+                        tie = True
+        if best_tuple is not None and not tie:
+            for col, val in zip(core_cols, best_tuple):
+                out[col] = val
+            return
+
+    # Pass B: Check if 4 of 5 fields satisfy identities; first fill a single missing (None) field,
+    # then safely repair a single corrupted non-zero field (never overwrite explicit 0 or break ties arbitrarily).
+    def _solve_single_field(only_missing: bool) -> Optional[Tuple[int, int, int, int, int]]:
+        best_sc: Optional[Tuple[int, int, int]] = None
+        best_res: Optional[Tuple[int, int, int, int, int]] = None
+        tie = False
+
+        def _consider(
+            target_col: str,
+            solved_val: int,
+            ph: int,
+            rank_sum: int,
+            cand_tuple: Tuple[int, int, int, int, int],
+        ) -> None:
+            nonlocal best_sc, best_res, tie
+            cur_v = out.get(target_col)
+            if only_missing:
+                if cur_v is not None or ph < 2:
+                    return
+                suffix_match = 0
+            else:
+                if cur_v is None or int(cur_v) == 0:
+                    return
+                cur_s = str(int(cur_v))
+                sol_s = str(int(solved_val))
+                suffix_match = 1 if (int(cur_v) > 0 and solved_val > 0 and (sol_s.endswith(cur_s) or cur_s.endswith(sol_s))) else 0
+                if not (ph >= 3 or (ph >= 2 and suffix_match == 1)):
+                    return
+            sc = (ph, suffix_match, -rank_sum)
+            if best_sc is None or sc > best_sc:
+                best_sc = sc
+                best_res = cand_tuple
+                tie = False
+            elif sc == best_sc and best_res != cand_tuple:
+                tie = True
+
+        # Case 1: total_income = p + c, matching e + n
+        if opts["carry_over_prev"] and opts["income_current_year"] and opts["total_expense"] and opts["carry_over_next"]:
+            e_plus_n: Dict[int, Tuple[int, int, int, int]] = {}
+            for ve, pe, re_ in opts["total_expense"]:
+                for vn, pn, rn in opts["carry_over_next"]:
+                    s_en = ve + vn
+                    sc_en = (pe + pn, -(re_ + rn))
+                    if s_en not in e_plus_n or sc_en > (e_plus_n[s_en][2], -e_plus_n[s_en][3]):
+                        e_plus_n[s_en] = (ve, vn, pe + pn, re_ + rn)
+            for vp, pp, rp in opts["carry_over_prev"]:
+                for vc, pc, rc in opts["income_current_year"]:
+                    vi = vp + vc
+                    if vi > 0 and vi in e_plus_n:
+                        ve, vn, pen, ren = e_plus_n[vi]
+                        _consider("total_income", vi, pp + pc + pen, rp + rc + ren, (vp, vc, vi, ve, vn))
+        # Case 2: carry_over_prev = i - c, with i - e == n
+        if opts["total_income"] and opts["total_expense"] and opts["carry_over_next"] and opts["income_current_year"]:
+            for vi, pi, ri in opts["total_income"]:
+                if vi <= 0:
+                    continue
+                for ve, pe, re_ in opts["total_expense"]:
+                    vn = vi - ve
+                    for vn2, pn, rn in opts["carry_over_next"]:
+                        if vn != vn2:
+                            continue
+                        for vc, pc, rc in opts["income_current_year"]:
+                            if 0 <= vc <= vi:
+                                vp = vi - vc
+                                _consider("carry_over_prev", vp, pi + pe + pn + pc, ri + re_ + rn + rc, (vp, vc, vi, ve, vn))
+        # Case 3: income_current_year = i - p, with i - e == n
+        if opts["total_income"] and opts["total_expense"] and opts["carry_over_next"] and opts["carry_over_prev"]:
+            for vi, pi, ri in opts["total_income"]:
+                if vi <= 0:
+                    continue
+                for ve, pe, re_ in opts["total_expense"]:
+                    vn = vi - ve
+                    for vn2, pn, rn in opts["carry_over_next"]:
+                        if vn != vn2:
+                            continue
+                        for vp, pp, rp in opts["carry_over_prev"]:
+                            if 0 <= vp <= vi:
+                                vc = vi - vp
+                                _consider("income_current_year", vc, pi + pe + pn + pp, ri + re_ + rn + rp, (vp, vc, vi, ve, vn))
+        # Case 4: total_expense = i - n, with p + c == i
+        if opts["carry_over_prev"] and opts["income_current_year"] and opts["total_income"] and opts["carry_over_next"]:
+            i_set = {vi: (pi, ri) for vi, pi, ri in opts["total_income"] if vi > 0}
+            for vp, pp, rp in opts["carry_over_prev"]:
+                for vc, pc, rc in opts["income_current_year"]:
+                    vi = vp + vc
+                    if vi not in i_set:
+                        continue
+                    pi, ri = i_set[vi]
+                    for vn, pn, rn in opts["carry_over_next"]:
+                        if 0 <= vn <= vi:
+                            ve = vi - vn
+                            _consider("total_expense", ve, pp + pc + pi + pn, rp + rc + ri + rn, (vp, vc, vi, ve, vn))
+        # Case 5: carry_over_next = i - e, with p + c == i
+        if opts["carry_over_prev"] and opts["income_current_year"] and opts["total_income"] and opts["total_expense"]:
+            i_set = {vi: (pi, ri) for vi, pi, ri in opts["total_income"] if vi > 0}
+            for vp, pp, rp in opts["carry_over_prev"]:
+                for vc, pc, rc in opts["income_current_year"]:
+                    vi = vp + vc
+                    if vi not in i_set:
+                        continue
+                    pi, ri = i_set[vi]
+                    for ve, pe, re_ in opts["total_expense"]:
+                        if 0 <= ve <= vi:
+                            vn = vi - ve
+                            _consider("carry_over_next", vn, pp + pc + pi + pe, rp + rc + ri + re_, (vp, vc, vi, ve, vn))
+        return best_res if (best_res is not None and not tie) else None
+
+    solved = _solve_single_field(only_missing=True)
+    if solved is None:
+        solved = _solve_single_field(only_missing=False)
+    if solved is not None:
+        for col, val in zip(core_cols, solved):
+            out[col] = val
 
 
 _SON13_KEY_MAP: Tuple[Tuple[str, str], ...] = (
@@ -1655,6 +2050,14 @@ def parse_son13_expense_summary_structured(
 
     confs: List[float] = []
     raw_lines: List[str] = []
+    cands13: Dict[str, List[int]] = {}
+
+    def _add13(col_name: str, vals: Sequence[int]) -> None:
+        b = cands13.setdefault(col_name, [])
+        for v in vals:
+            if v is not None and int(v) not in b:
+                b.append(int(v))
+
     util_idx: Optional[int] = None
     for idx_r, rec in enumerate(rows):
         if rec.get("confidence") is not None:
@@ -1662,23 +2065,31 @@ def parse_son13_expense_summary_structured(
         if rec.get("raw_text"):
             raw_lines.append(str(rec["raw_text"]))
         lbl_comp = re.sub(r"\s+", "", unicodedata.normalize("NFKC", rec.get("item_name") or ""))
-        cands = rec.get("amount_candidates") or []
+        cands = list(rec.get("amount_candidates") or [])
+        if rec.get("raw_text"):
+            for cv in extract_row_amount_candidates(str(rec["raw_text"]).split(" | ")[1:], allow_zero=True):
+                if cv not in cands:
+                    cands.append(cv)
         amt = int(cands[0]) if cands else None
         if amt is None and re.search(r"[|｜]\s*[〇○]\s*$", unicodedata.normalize("NFKC", rec.get("raw_text") or "")):
             amt = 0
+            cands.insert(0, 0)
         for pat, col in _SON13_KEY_MAP:
             if pat in lbl_comp:
                 if col == "exp_utility":
                     util_idx = idx_r
+                _add13(col, cands)
                 if out[col] is None and amt is not None:
                     out[col] = amt
                 break
 
     # Positional fallback for (1) 人件費 right before (2) 光熱水費
-    if util_idx is not None and util_idx - 1 >= 0 and out["exp_personnel"] is None:
-        c_pers = rows[util_idx - 1].get("amount_candidates") or []
+    if util_idx is not None and util_idx - 1 >= 0:
+        c_pers = list(rows[util_idx - 1].get("amount_candidates") or [])
         if c_pers:
-            out["exp_personnel"] = int(c_pers[0])
+            _add13("exp_personnel", c_pers)
+            if out["exp_personnel"] is None:
+                out["exp_personnel"] = int(c_pers[0])
 
     # Positional fallback for 経常経費小計 (before political section) and 政治活動費小計 (after political section)
     pol_start_idx: Optional[int] = None
@@ -1693,8 +2104,15 @@ def parse_son13_expense_summary_structured(
     for j in range(ord_start, ord_end):
         lbl_j = re.sub(r"\s+", "", unicodedata.normalize("NFKC", rows[j].get("item_name") or ""))
         if "小計" in lbl_j:
-            if out["ordinary_expense_total"] is None and rows[j].get("amount_candidates"):
-                out["ordinary_expense_total"] = int(rows[j]["amount_candidates"][0])
+            cj = list(rows[j].get("amount_candidates") or [])
+            if rows[j].get("raw_text"):
+                for cv in extract_row_amount_candidates(str(rows[j]["raw_text"]).split(" | ")[1:], allow_zero=True):
+                    if cv not in cj:
+                        cj.append(cv)
+            if cj:
+                _add13("ordinary_expense_total", cj)
+                if out["ordinary_expense_total"] is None:
+                    out["ordinary_expense_total"] = int(cj[0])
             if j + 1 < len(rows) and out["exp_org_activity"] is None and rows[j + 1].get("amount_candidates"):
                 out["exp_org_activity"] = int(rows[j + 1]["amount_candidates"][0])
             break
@@ -1702,8 +2120,16 @@ def parse_son13_expense_summary_structured(
     pol_search_start = pol_start_idx if pol_start_idx is not None else ord_start
     for j in range(len(rows) - 1, pol_search_start - 1, -1):
         lbl_j = re.sub(r"\s+", "", unicodedata.normalize("NFKC", rows[j].get("item_name") or ""))
-        if "小計" in lbl_j and out["political_expense_total"] is None and rows[j].get("amount_candidates"):
-            out["political_expense_total"] = int(rows[j]["amount_candidates"][0])
+        if "小計" in lbl_j:
+            cj = list(rows[j].get("amount_candidates") or [])
+            if rows[j].get("raw_text"):
+                for cv in extract_row_amount_candidates(str(rows[j]["raw_text"]).split(" | ")[1:], allow_zero=True):
+                    if cv not in cj:
+                        cj.append(cv)
+            if cj:
+                _add13("political_expense_total", cj)
+                if out["political_expense_total"] is None:
+                    out["political_expense_total"] = int(cj[0])
             break
 
     multi_zero_flags: List[str] = []
@@ -1713,11 +2139,13 @@ def parse_son13_expense_summary_structured(
             continue
         comp = re.sub(r"\s+", "", norm)
         for pat, col in _SON13_KEY_MAP:
-            if pat in comp and out[col] is None:
+            if pat in comp:
                 m_kw = re.search(re.escape(pat), comp)
                 tail = comp[m_kw.end() :] if m_kw else ""
                 if re.match(r"^(?:[|｜:：]*0(?:円|$)(?!0)|〇|○)", tail):
-                    out[col] = 0
+                    _add13(col, [0])
+                    if out[col] is None:
+                        out[col] = 0
                 elif re.match(r"^[|｜:：]*0{2,}(?:[円|｜]|$)", tail):
                     flag = f"SUSPICIOUS_MULTI_ZERO_AMOUNT:{col}"
                     if flag not in multi_zero_flags:
@@ -1725,14 +2153,149 @@ def parse_son13_expense_summary_structured(
                 elif tail:
                     cands = extract_amount_candidates(tail, require_currency_or_hundreds=True)
                     if cands:
-                        out[col] = int(cands[-1])
+                        _add13(col, [int(c) for c in cands])
+                        if out[col] is None:
+                            out[col] = int(cands[-1])
                 break
+
+    # Internal equation reconciliation: ordinary_expense_total + political_expense_total == expense_grand_total
+    reconcile_son13_with_summary2(out, None, cands13)
 
     out["confidence"] = float(min(confs)) if confs else None
     out["raw_text"] = "\n".join(raw_lines) if raw_lines else (fallback_text.strip() or None)
+    if cands13:
+        out["_cands"] = cands13
     if multi_zero_flags:
         out["_multi_zero_flags"] = multi_zero_flags
     return out
+
+
+def reconcile_son13_with_summary2(
+    out: Dict[str, Any],
+    s2_total_expense: Optional[int],
+    cands13: Optional[Dict[str, List[int]]] = None,
+) -> None:
+    """Reconcile その13 subtotals and grand total against internal sums and その2 total_expense."""
+    prim_map = out.setdefault(
+        "_prim",
+        {
+            "ordinary_expense_total": out.get("ordinary_expense_total"),
+            "political_expense_total": out.get("political_expense_total"),
+            "expense_grand_total": out.get("expense_grand_total"),
+        },
+    )
+    for k_p, v_p in prim_map.items():
+        out[k_p] = v_p
+
+    cands = cands13 if cands13 is not None else (out.get("_cands") or {})
+
+    ord_parts = [out.get(c) for c in ("exp_personnel", "exp_utility", "exp_supplies", "exp_office")]
+    calc_ord = sum(int(v or 0) for v in ord_parts) if any(v is not None for v in ord_parts) else None
+    pol_parts = [
+        out.get(c)
+        for c in ("exp_org_activity", "exp_election", "exp_business_total", "exp_research", "exp_grants", "exp_other")
+    ]
+    calc_pol = sum(int(v or 0) for v in pol_parts) if any(v is not None for v in pol_parts) else None
+
+    def _opts(col: str, extra: Optional[int] = None) -> List[int]:
+        res: List[int] = []
+        if out.get(col) is not None:
+            res.append(int(out[col]))
+        for v in cands.get(col) or []:
+            if int(v) not in res and len(res) < 6:
+                res.append(int(v))
+        if extra is not None and extra > 0 and extra not in res and len(res) < 6:
+            res.append(int(extra))
+        return res
+
+    o_opts = _opts("ordinary_expense_total", calc_ord)
+    p_opts = _opts("political_expense_total", calc_pol)
+    g_opts = _opts("expense_grand_total")
+
+    o_cur = prim_map["ordinary_expense_total"]
+    p_cur = prim_map["political_expense_total"]
+    g_cur = prim_map["expense_grand_total"]
+
+    if s2_total_expense is not None:
+        exp_target = int(s2_total_expense)
+        if exp_target == 0 and g_cur is None and (o_cur in (None, 0)) and (p_cur in (None, 0)):
+            out["expense_grand_total"] = 0
+            return
+        anchored = (
+            (exp_target in g_opts)
+            or ((o_cur is not None or p_cur is not None) and int(o_cur or 0) + int(p_cur or 0) == exp_target)
+            or (exp_target in o_opts and p_cur in (None, 0))
+            or (exp_target in p_opts and o_cur in (None, 0))
+        )
+        if anchored:
+            out["expense_grand_total"] = exp_target
+            o_search = o_opts if o_opts else ([0] if o_cur is None else [])
+            p_search = p_opts if p_opts else ([0] if p_cur is None else [])
+            best_pair_sc: Optional[Tuple[int, int]] = None
+            best_pair: Optional[Tuple[int, int]] = None
+            pair_tie = False
+            for idx_o, ov in enumerate(o_search):
+                for idx_p, pv in enumerate(p_search):
+                    if ov + pv == exp_target:
+                        sc = (
+                            int(idx_o == 0 and o_cur is not None) + int(idx_p == 0 and p_cur is not None),
+                            -(idx_o + idx_p),
+                        )
+                        if best_pair_sc is None or sc > best_pair_sc:
+                            best_pair_sc = sc
+                            best_pair = (ov, pv)
+                            pair_tie = False
+                        elif sc == best_pair_sc and best_pair != (ov, pv):
+                            pair_tie = True
+            if best_pair is not None and not pair_tie:
+                if o_opts or o_cur is not None or best_pair[0] > 0:
+                    out["ordinary_expense_total"] = best_pair[0]
+                if p_opts or p_cur is not None or best_pair[1] > 0:
+                    out["political_expense_total"] = best_pair[1]
+            elif o_cur is not None and p_cur is None and 0 <= int(o_cur) <= exp_target:
+                out["political_expense_total"] = exp_target - int(o_cur)
+            elif p_cur is not None and o_cur is None and 0 <= int(p_cur) <= exp_target:
+                out["ordinary_expense_total"] = exp_target - int(p_cur)
+            return
+
+    if o_cur is not None and p_cur is not None and g_cur is not None and int(o_cur) + int(p_cur) == int(g_cur):
+        return
+
+    if o_opts and p_opts and g_opts:
+        g_set = {gv: idx for idx, gv in enumerate(g_opts)}
+        best_sc: Optional[Tuple[int, int]] = None
+        best_tri: Optional[Tuple[int, int, int]] = None
+        tri_tie = False
+        for idx_o, ov in enumerate(o_opts):
+            for idx_p, pv in enumerate(p_opts):
+                gv = ov + pv
+                if gv in g_set:
+                    if gv == 0 and (o_cur not in (None, 0) or p_cur not in (None, 0)):
+                        continue
+                    prim_hits = (
+                        int(idx_o == 0 and o_cur is not None)
+                        + int(idx_p == 0 and p_cur is not None)
+                        + int(g_set[gv] == 0 and g_cur is not None)
+                    )
+                    if prim_hits < 2:
+                        continue
+                    sc = (prim_hits, -(idx_o + idx_p + g_set[gv]))
+                    if best_sc is None or sc > best_sc:
+                        best_sc = sc
+                        best_tri = (ov, pv, gv)
+                        tri_tie = False
+                    elif sc == best_sc and best_tri != (ov, pv, gv):
+                        tri_tie = True
+        if best_tri is not None and not tri_tie:
+            out["ordinary_expense_total"], out["political_expense_total"], out["expense_grand_total"] = best_tri
+            return
+
+    # Cross-infer single missing total when 2 of 3 primary values exist
+    if g_cur is not None and g_cur > 0:
+        if o_cur is not None and p_cur is None and 0 <= int(o_cur) <= int(g_cur):
+            out["political_expense_total"] = int(g_cur) - int(o_cur)
+        elif p_cur is not None and o_cur is None and 0 <= int(p_cur) <= int(g_cur):
+            out["ordinary_expense_total"] = int(g_cur) - int(p_cur)
 
 
 _SON17_TEMPLATE_ITEMS: Tuple[Tuple[str, str, str], ...] = (
@@ -1754,6 +2317,7 @@ _SON17_TEMPLATE_ITEMS: Tuple[Tuple[str, str, str], ...] = (
 def parse_son17_asset_summary(
     recognized_grid: List[List[Tuple[str, float]]],
     fallback_text: str = "",
+    asset_hints: Optional[Dict[str, int]] = None,
 ) -> Tuple[List[Dict[str, Any]], Optional[int]]:
     """Parse その17（資産等の状況）checklist (ア〜シ) without mistaking 有/無 checkboxes for yen amounts."""
     section = FORM_SPECS[17]["title"]
@@ -1808,6 +2372,8 @@ def parse_son17_asset_summary(
                         has_asset = 1
                     elif re.search(r"[■☑✔✓●◆]\s*無", comp):
                         has_asset = 0
+                if has_asset is None and asset_hints and asset_hints.get(ikey) in (0, 1):
+                    has_asset = int(asset_hints[ikey])
                 seen.add(ikey)
                 rows.append({
                     "section_type": section,

@@ -106,6 +106,14 @@ def init_schema(conn: sqlite3.Connection) -> None:
         )
 
         # Non-destructive ALTER TABLE migrations for pre-existing DBs created before extension cols
+        job_cols = {r[1] for r in conn.execute("PRAGMA table_info(page_jobs)").fetchall()}
+        for col_name, col_def in (
+            ("detected_form_no", "INTEGER DEFAULT NULL"),
+            ("is_attachment", "INTEGER NOT NULL DEFAULT 0"),
+        ):
+            if col_name not in job_cols:
+                conn.execute(f"ALTER TABLE page_jobs ADD COLUMN {col_name} {col_def}")
+
         existing_cols = {r[1] for r in conn.execute("PRAGMA table_info(extracted_rows)").fetchall()}
         for col_name, col_def in (
             ("cleaned_payer_or_payee", "TEXT DEFAULT ''"),
@@ -297,6 +305,8 @@ def commit_page_result(
     page_no: int,
     rows: Iterable[Dict[str, Any]],
     needs_review: int,
+    detected_form_no: Optional[int] = None,
+    is_attachment: int = 0,
 ) -> int:
     """Atomically replace extracted_rows for job_id and mark page_job as done."""
     now = _utc_now()
@@ -343,11 +353,13 @@ def commit_page_result(
             UPDATE page_jobs
                SET status = 'done',
                    needs_review = ?,
+                   detected_form_no = COALESCE(?, detected_form_no),
+                   is_attachment = ?,
                    error_message = NULL,
                    updated_at = ?
              WHERE job_id = ?
             """,
-            (1 if needs_review else 0, now, job_id),
+            (1 if needs_review else 0, detected_form_no, 1 if is_attachment else 0, now, job_id),
         )
     return len(row_tuples)
 

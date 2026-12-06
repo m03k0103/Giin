@@ -13,7 +13,8 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import unicodedata
 
 from .entity_id.registry import init_entity_schema
-from .extractor import OcrEngineProtocol, extract_structured_form_page
+from .extractor import OcrEngineProtocol, _is_non_form_attachment, extract_structured_form_page
+from .forms import _match_form_by_title, detect_form_number
 
 
 def _utc_now() -> str:
@@ -816,9 +817,21 @@ def _parse_era_to_iso(date_str: Optional[str]) -> Optional[str]:
     return None
 
 
-def _parse_pdf_metadata(file_name: str) -> Dict[str, Any]:
+def _strip_pdf_part_annotations(org_part: str) -> str:
+    s = unicodedata.normalize("NFKC", org_part or "").strip()
+    s = re.sub(r"__\d+$", "", s).strip()
+    s = re.sub(r"〔.*?〕", "", s).strip()
+    s = re.sub(r"[（(]\s*(?:PDF|pdf)[^）)]*[）)]", "", s).strip()
+    s = re.sub(r"【[^】]*訂正[^】]*】", "", s).strip()
+    return s
+
+
+def _parse_pdf_metadata(
+    file_name: str,
+    sibling_stems: Optional[Sequence[str]] = None,
+) -> Dict[str, Any]:
     """Infer fiscal_year, jurisdiction_type, pref_code, org_name_listed, part_no/total_parts."""
-    stem = Path(file_name).stem
+    stem = re.sub(r"__\d+$", "", Path(file_name).stem)
     norm = unicodedata.normalize("NFKC", stem)
     fiscal_year = "令和7年"
     jurisdiction_type = "national"
@@ -844,17 +857,41 @@ def _parse_pdf_metadata(file_name: str) -> Dict[str, Any]:
                     jurisdiction_type = "national" if pcode == "00" else "prefecture"
                     break
 
+    org_part = _strip_pdf_part_annotations(org_part)
     part_no = 1
     total_parts = 1
     part_label: Optional[str] = None
-    m_part = re.search(r"[（(](\d+)[/／](\d+)[）)]", org_part)
-    if m_part:
-        part_no = int(m_part.group(1))
-        total_parts = int(m_part.group(2))
+
+    m_slash = re.search(r"[（(]\s*(\d{1,2})\s*[/／]\s*(\d{1,2})\s*[）)]", org_part)
+    m_sono_part = re.search(r"[（(]\s*(?:その|分冊|分割|第)\s*(\d{1,2})\s*(?:分冊)?\s*[）)]", org_part)
+    if m_slash:
+        part_no = int(m_slash.group(1))
+        total_parts = int(m_slash.group(2))
         part_label = f"{part_no}/{total_parts}"
-        org_part = re.sub(r"[（(]\d+[/／]\d+[）)]", "", org_part).strip()
+        org_part = (org_part[: m_slash.start()] + org_part[m_slash.end() :]).strip()
+    elif m_sono_part:
+        part_no = int(m_sono_part.group(1))
+        part_label = f"part{part_no}"
+        org_part = (org_part[: m_sono_part.start()] + org_part[m_sono_part.end() :]).strip()
+    elif sibling_stems:
+        m_tail = re.match(r"^(.+?)[_\-](\d{1,2})$", org_part)
+        if m_tail:
+            cand_prefix, cand_num = m_tail.group(1), int(m_tail.group(2))
+            if 1 <= cand_num <= 20:
+                norm_siblings = set()
+                for sib in sibling_stems:
+                    s_clean = _strip_pdf_part_annotations(re.sub(r"^(?:\d{4}|令和\d+年)_[^_]+_", "", unicodedata.normalize("NFKC", sib)))
+                    m_sib = re.match(r"^(.+?)[_\-](\d{1,2})$", s_clean)
+                    if m_sib and m_sib.group(1) == cand_prefix and int(m_sib.group(2)) != cand_num:
+                        norm_siblings.add(int(m_sib.group(2)))
+                if norm_siblings:
+                    part_no = cand_num
+                    total_parts = max(norm_siblings | {cand_num})
+                    part_label = f"{part_no}/{total_parts}"
+                    org_part = cand_prefix.strip()
 
     org_clean = re.sub(r"[（(](?:その\d+|PDF[:：].*?)[）)]", "", org_part).strip()
+    org_clean = re.sub(r"[\s　]+", " ", org_clean).strip()
     org_key = re.sub(r"[\s　]+", "", org_clean)
     group_key = f"{fiscal_year}|{pref_code}|{org_key}|regular|0"
     return {
@@ -867,6 +904,168 @@ def _parse_pdf_metadata(file_name: str) -> Dict[str, Any]:
         "total_parts": total_parts,
         "part_label": part_label,
     }
+
+
+def _form_to_ordinal(form_no: Optional[int]) -> Optional[int]:
+    if form_no is None:
+        return None
+    if 1 <= form_no <= 20:
+        return form_no
+    if form_no == 1015:
+        return 21
+    if form_no == 1016:
+        return 22
+    return None
+
+
+def _ordinal_to_form(ordinal: Optional[int]) -> Optional[int]:
+    if ordinal is None:
+        return None
+    if ordinal == 0:
+        return 0
+    if 1 <= ordinal <= 20:
+        return ordinal
+    if ordinal == 21:
+        return 1015
+    if ordinal == 22:
+        return 1016
+    return None
+
+
+def resolve_report_page_forms(pages_info: Sequence[Dict[str, Any]]) -> List[Optional[int]]:
+    """Resolve form numbers across all pages (and multi-part files) of one logical report.
+
+    Enforces:
+      - First page of part 1 is always form 1 (その1).
+      - No page after (part 1, page 1) can overwrite form_01_cover (その1).
+      - Confirmed forms follow monotonic non-decreasing order その1..その20 (-> 15/16号様式),
+        with OCR digit recovery (e.g. 7 -> 17 after 15) and forward propagation for continuation pages.
+      - Verified non-form attachments receive 0 (excluded from unclassified NULL counts).
+    """
+    n = len(pages_info)
+    if n == 0:
+        return []
+
+    resolved: List[Optional[int]] = [None] * n
+    candidates: List[Optional[Tuple[int, int]]] = [None] * n  # (ordinal, weight)
+    has_rows_list: List[bool] = [bool(p.get("has_rows")) for p in pages_info]
+    is_attach_list: List[bool] = [bool(p.get("is_attachment")) for p in pages_info]
+    raw_hints: List[str] = [
+        re.sub(r"\s+", "", unicodedata.normalize("NFKC", str(p.get("raw_text_hint") or "")))
+        for p in pages_info
+    ]
+
+    for i, p in enumerate(pages_info):
+        part_no = int(p.get("part_no") or 1)
+        page_no = int(p.get("page_no") or 1)
+        is_first_cover = (i == 0 and part_no == 1 and page_no == 1)
+        if is_first_cover:
+            resolved[i] = 1
+            continue
+        if is_attach_list[i]:
+            resolved[i] = 0
+            continue
+
+        det_fn = p.get("detected_form_no")
+        row_fn = p.get("row_form_no")
+        hint = raw_hints[i]
+
+        # Reject erroneous その1 detections on subsequent pages / subsequent parts
+        if part_no >= 2 and page_no == 1 and "収支報告書" in hint and "政治団体の区分" in hint:
+            resolved[i] = 0
+            is_attach_list[i] = True
+            continue
+        if det_fn == 1:
+            det_fn = 17 if ("資産等の有無" in hint or "資産等の総括" in hint) else None
+        if row_fn == 1:
+            row_fn = 17 if ("資産等の有無" in hint or "資産等の総括" in hint) else None
+
+        chosen_fn = det_fn if det_fn is not None else row_fn
+        weight = 2 if det_fn is not None else 1
+        ord_val = _form_to_ordinal(chosen_fn)
+        if ord_val == 1:
+            ord_val = None
+        if ord_val is not None:
+            candidates[i] = (ord_val, weight)
+
+    # Digit recovery: after >=10, single-digit misread d (e.g. 7 for 17) is promoted to 10+d when monotonic
+    last_ord = 1
+    for i in range(n):
+        if resolved[i] is not None:
+            if resolved[i] >= 1:
+                last_ord = resolved[i]
+            continue
+        cand = candidates[i]
+        if cand is None:
+            continue
+        ord_val, wt = cand
+        if last_ord >= 10 and 2 <= ord_val <= 9 and ord_val < last_ord and (10 + ord_val) <= 20:
+            promoted = 10 + ord_val
+            candidates[i] = (promoted, wt)
+            ord_val = promoted
+        if ord_val >= last_ord:
+            last_ord = ord_val
+
+    # Longest Non-Decreasing Subsequence (DP) over i > 0 valid candidates (2..22)
+    valid_indices = [i for i in range(1, n) if resolved[i] is None and candidates[i] is not None]
+    if valid_indices:
+        m = len(valid_indices)
+        dp = [candidates[idx][1] for idx in valid_indices]
+        prev_idx = [-1] * m
+        for a in range(m):
+            ia = valid_indices[a]
+            oa, wa = candidates[ia]  # type: ignore[misc]
+            for b in range(a):
+                ib = valid_indices[b]
+                ob, _wb = candidates[ib]  # type: ignore[misc]
+                if ob <= oa and dp[b] + wa >= dp[a]:
+                    # Keep only the first occurrence of singleton summary/oath forms unless contiguous
+                    if oa in (2, 13, 20) and ob == oa and ia != ib + 1:
+                        continue
+                    dp[a] = dp[b] + wa
+                    prev_idx[a] = b
+        best_pos = max(range(m), key=lambda k: (dp[k], k))
+        kept_indices = set()
+        cur = best_pos
+        while cur != -1:
+            kept_indices.add(valid_indices[cur])
+            cur = prev_idx[cur]
+        for idx in kept_indices:
+            resolved[idx] = candidates[idx][0]  # type: ignore[index]
+
+    # Precompute next confirmed ordinal (>=1) for gap-filling & continuation propagation
+    next_ord_arr: List[int] = [22] * n
+    cur_next = 22
+    for i in range(n - 1, -1, -1):
+        next_ord_arr[i] = cur_next
+        if resolved[i] is not None and resolved[i] >= 1:
+            cur_next = resolved[i]
+
+    prev_ord = 1
+    repeatable_detail = set(range(3, 13)) | {14, 15, 16, 18, 19, 21, 22}
+    for i in range(1, n):
+        rv = resolved[i]
+        if rv is not None:
+            if rv >= 1:
+                prev_ord = rv
+            continue
+        if is_attach_list[i]:
+            resolved[i] = 0
+            continue
+        p = pages_info[i]
+        part_no = int(p.get("part_no") or 1)
+        page_no = int(p.get("page_no") or 1)
+        nxt = next_ord_arr[i]
+
+        if part_no == 1 and page_no == 2 and (has_rows_list[i] or "収支" in raw_hints[i] or "繰越" in raw_hints[i]) and nxt >= 2:
+            resolved[i] = 2
+            prev_ord = 2
+        elif prev_ord == nxt and 2 <= prev_ord <= 22:
+            resolved[i] = prev_ord
+        elif has_rows_list[i] and prev_ord in repeatable_detail and prev_ord <= nxt:
+            resolved[i] = prev_ord
+
+    return [_ordinal_to_form(v) for v in resolved]
 
 
 def _infer_form_no_from_section(section_type: Optional[str]) -> Optional[int]:
@@ -1339,10 +1538,13 @@ def sync_batch_db_to_base_db(
     try:
         _copy_entities_to_base(b_conn, t_conn)
         pdf_rows = [dict(r) for r in b_conn.execute("SELECT * FROM pdf_files ORDER BY file_id").fetchall()]
-        seen_reports = set()
+        sibling_stems = [Path(pf["file_path"]).stem for pf in pdf_rows]
 
+        # Group batch files by logical report_uid (supporting multi-part PDFs ordered by part_no, file_id)
+        grouped_files: Dict[int, Tuple[Dict[str, Any], List[Tuple[Dict[str, Any], Dict[str, Any]]]]] = {}
         for pf in pdf_rows:
-            meta = _parse_pdf_metadata(pf.get("file_name") or Path(pf["file_path"]).name)
+            fname = pf.get("file_name") or Path(pf["file_path"]).name
+            meta = _parse_pdf_metadata(fname, sibling_stems=sibling_stems)
             row_rep = t_conn.execute(
                 "SELECT report_uid FROM base_reports WHERE report_group_key = ?",
                 (meta["report_group_key"],),
@@ -1368,17 +1570,14 @@ def sync_batch_db_to_base_db(
                     ),
                 )
                 report_uid = int(cur.lastrowid)
-            if report_uid not in seen_reports:
-                seen_reports.add(report_uid)
                 stats["reports"] += 1
 
-            # Register / upsert pdf_files in base_db
             existing_pf = t_conn.execute("SELECT file_id FROM pdf_files WHERE file_path = ?", (pf["file_path"],)).fetchone()
             if existing_pf:
                 base_file_id = int(existing_pf["file_id"])
                 t_conn.execute(
-                    "UPDATE pdf_files SET file_hash = ?, total_pages = ? WHERE file_id = ?",
-                    (pf["file_hash"], int(pf["total_pages"]), base_file_id),
+                    "UPDATE pdf_files SET part_no = ?, total_parts = ?, part_label = ?, file_hash = ?, total_pages = ? WHERE file_id = ?",
+                    (meta["part_no"], meta["total_parts"], meta["part_label"], pf["file_hash"], int(pf["total_pages"]), base_file_id),
                 )
             else:
                 cur_pf = t_conn.execute(
@@ -1394,36 +1593,127 @@ def sync_batch_db_to_base_db(
                 )
                 base_file_id = int(cur_pf.lastrowid)
             stats["files"] += 1
+            pf_entry = dict(pf)
+            pf_entry["_base_file_id"] = base_file_id
+            grouped_files.setdefault(report_uid, (meta, []))[1].append((meta, pf_entry))
 
-            batch_file_id = int(pf["file_id"])
-            jobs = [
-                dict(j) for j in b_conn.execute(
-                    "SELECT * FROM page_jobs WHERE file_id = ? ORDER BY page_no",
+        from . import forms as _forms_mod
+
+        for report_uid in sorted(grouped_files.keys()):
+            _rep_meta, file_pairs = grouped_files[report_uid]
+            file_pairs.sort(key=lambda pair: (int(pair[0]["part_no"]), int(pair[1]["file_id"])))
+
+            flat_pages: List[Dict[str, Any]] = []
+            for f_meta, pf in file_pairs:
+                batch_file_id = int(pf["file_id"])
+                base_file_id = int(pf["_base_file_id"])
+                jobs = [
+                    dict(j) for j in b_conn.execute(
+                        "SELECT * FROM page_jobs WHERE file_id = ? ORDER BY page_no",
+                        (batch_file_id,),
+                    ).fetchall()
+                ]
+                rows_by_page: Dict[int, List[Dict[str, Any]]] = {}
+                for er in b_conn.execute(
+                    "SELECT * FROM extracted_rows WHERE file_id = ? ORDER BY page_no, row_id",
                     (batch_file_id,),
-                ).fetchall()
-            ]
-            rows_by_page: Dict[int, List[Dict[str, Any]]] = {}
-            for er in b_conn.execute(
-                "SELECT * FROM extracted_rows WHERE file_id = ? ORDER BY page_no, row_id",
-                (batch_file_id,),
-            ).fetchall():
-                d = dict(er)
-                rows_by_page.setdefault(int(d["page_no"]), []).append(d)
+                ).fetchall():
+                    d = dict(er)
+                    rows_by_page.setdefault(int(d["page_no"]), []).append(d)
 
-            pdf_exists = os.path.exists(pf["file_path"])
-            for jb in jobs:
-                pno = int(jb["page_no"])
-                p_rows = rows_by_page.get(pno, [])
-                form_no: Optional[int] = None
-                for pr in p_rows:
-                    fn = _infer_form_no_from_section(pr.get("section_type"))
-                    if fn is not None:
-                        form_no = fn
-                        break
-                if form_no is None and pno == 1:
-                    form_no = 1
-                elif form_no is None and pno == 2 and not p_rows:
-                    form_no = None
+                pdf_exists = os.path.exists(pf["file_path"])
+                plumber_doc = None
+                pdfium_doc = None
+                try:
+                    for jb in jobs:
+                        pno = int(jb["page_no"])
+                        p_rows = rows_by_page.get(pno, [])
+                        det_fn = jb.get("detected_form_no")
+                        is_att = bool(jb.get("is_attachment") or 0)
+                        row_fn: Optional[int] = None
+                        for pr in p_rows:
+                            fn = _infer_form_no_from_section(pr.get("section_type"))
+                            if fn is not None:
+                                row_fn = fn
+                                break
+                        hint_parts = [str(pr.get("section_type") or "") + " " + str(pr.get("raw_text") or "") for pr in p_rows[:3]]
+                        raw_hint = " ".join(hint_parts)
+
+                        # Inspect 0-row / unclassified non-cover pages so その17 / その20 / attachments resolve reliably
+                        if pdf_exists and not (f_meta["part_no"] == 1 and pno == 1) and det_fn is None and row_fn is None and not is_att:
+                            try:
+                                import pdfplumber as _pdfplumber
+                                import pypdfium2 as _pdfium
+                                import numpy as _np
+
+                                if plumber_doc is None:
+                                    plumber_doc = _pdfplumber.open(pf["file_path"])
+                                p_txt = plumber_doc.pages[pno - 1].extract_text() or "" if 1 <= pno <= len(plumber_doc.pages) else ""
+                                if p_txt.strip():
+                                    raw_hint = f"{raw_hint} {p_txt[:600]}".strip()
+                                    if _is_non_form_attachment(p_txt):
+                                        is_att = True
+                                    else:
+                                        det_fn, _ = detect_form_number(pno, None, p_txt, ocr_engine=None)
+                                elif ocr_engine is not None:
+                                    if pdfium_doc is None:
+                                        pdfium_doc = _pdfium.PdfDocument(pf["file_path"])
+                                    if 1 <= pno <= len(pdfium_doc):
+                                        bmp = pdfium_doc[pno - 1].render(scale=min(dpi, 200) / 72.0)
+                                        img_bgr = _np.ascontiguousarray(_np.array(bmp.to_pil().convert("RGB"))[:, :, ::-1])
+                                        det_fn, _ = detect_form_number(pno, img_bgr, page_text="", ocr_engine=ocr_engine)
+                                        if det_fn is None and not p_rows:
+                                            ih, iw = img_bgr.shape[:2]
+                                            mid_txt, _ = ocr_engine.recognize_region(img_bgr[int(ih * 0.12) : int(ih * 0.65), 0 : iw])
+                                            if mid_txt:
+                                                raw_hint = f"{raw_hint} {mid_txt[:400]}".strip()
+                                                if _is_non_form_attachment(mid_txt):
+                                                    is_att = True
+                                                else:
+                                                    det_fn = _match_form_by_title(mid_txt) or detect_form_number(pno, None, mid_txt, ocr_engine=None)[0]
+                            except Exception:
+                                pass
+
+                        flat_pages.append(
+                            {
+                                "meta": f_meta,
+                                "pf": pf,
+                                "base_file_id": base_file_id,
+                                "pdf_exists": pdf_exists,
+                                "jb": jb,
+                                "part_no": f_meta["part_no"],
+                                "page_no": pno,
+                                "p_rows": p_rows,
+                                "detected_form_no": det_fn,
+                                "row_form_no": row_fn,
+                                "is_attachment": 1 if is_att else 0,
+                                "has_rows": bool(p_rows),
+                                "raw_text_hint": raw_hint,
+                            }
+                        )
+                finally:
+                    if plumber_doc is not None:
+                        try:
+                            plumber_doc.close()
+                        except Exception:
+                            pass
+                    if pdfium_doc is not None:
+                        try:
+                            pdfium_doc.close()
+                        except Exception:
+                            pass
+
+            resolved_forms = resolve_report_page_forms(flat_pages)
+            s2_total_expense_for_report: Optional[int] = None
+
+            for page_entry, form_no in zip(flat_pages, resolved_forms):
+                meta = page_entry["meta"]
+                pf = page_entry["pf"]
+                base_file_id = page_entry["base_file_id"]
+                pdf_exists = page_entry["pdf_exists"]
+                jb = page_entry["jb"]
+                pno = page_entry["page_no"]
+                p_rows = page_entry["p_rows"]
 
                 layout_var = "dual_column" if (form_no == 2 and meta["jurisdiction_type"] == "prefecture") else "standard"
                 t_conn.execute(
@@ -1453,11 +1743,10 @@ def sync_batch_db_to_base_db(
                 )
                 stats["pages"] += 1
 
-                # Idempotently replace rows belonging to this page job across all 22 tables
                 for tbl in BASE_FORM_TABLES:
                     t_conn.execute(f"DELETE FROM {tbl} WHERE job_id = ?", (base_job_id,))
 
-                if form_no == 1:
+                if form_no == 1 and meta["part_no"] == 1 and pno == 1:
                     cover_data: Dict[str, Any] = {}
                     if pdf_exists:
                         try:
@@ -1502,6 +1791,8 @@ def sync_batch_db_to_base_db(
                         ]
                         fb_txt = "\n".join(str(pr.get("raw_text") or "") for pr in p_rows if pr.get("raw_text"))
                         s2_data = parse_son2_summary_structured(synth_grid, fallback_text=fb_txt)
+                    if s2_data.get("total_expense") is not None:
+                        s2_total_expense_for_report = int(s2_data["total_expense"])
                     lv = "prefecture" if meta["jurisdiction_type"] == "prefecture" else "national"
                     s2_flags = _insert_summary2_row(t_conn, report_uid, base_file_id, base_job_id, pno, lv, s2_data, now)
                     if s2_flags:
@@ -1526,6 +1817,8 @@ def sync_batch_db_to_base_db(
                         ]
                         fb_txt = "\n".join(str(pr.get("raw_text") or "") for pr in p_rows if pr.get("raw_text"))
                         s13_data = parse_son13_expense_summary_structured(synth_grid, fallback_text=fb_txt)
+                    if hasattr(_forms_mod, "reconcile_son13_with_summary2"):
+                        _forms_mod.reconcile_son13_with_summary2(s13_data, s2_total_expense_for_report)
                     s13_flags = _insert_expense_summary13_row(t_conn, report_uid, base_file_id, base_job_id, pno, s13_data, now)
                     if s13_flags:
                         t_conn.execute("UPDATE page_jobs SET needs_review = 1 WHERE job_id = ?", (base_job_id,))
@@ -1611,7 +1904,7 @@ def sync_batch_db_to_base_db(
                     )
                     stats["fixed_forms"] += 1
 
-                elif form_no is not None and p_rows:
+                elif form_no is not None and form_no > 0 and p_rows:
                     for r_idx, pr in enumerate(p_rows):
                         _insert_detail_row(t_conn, form_no, report_uid, base_file_id, base_job_id, pno, r_idx, pr, now)
                         stats["detail_rows"] += 1
