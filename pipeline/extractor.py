@@ -460,6 +460,12 @@ class NdlOcrEngine:
             enable_tcy=False,
         )
         resolve_model_paths(ns, base_dir / "model")
+        for req_attr in ("det_weights", "det_classes", "rec_weights", "rec_weights30", "rec_weights50", "rec_classes"):
+            req_val = getattr(ns, req_attr, None)
+            if not req_val or not Path(str(req_val)).exists():
+                raise FileNotFoundError(
+                    f"[FAIL-FAST] Required OCR model/config file missing ({req_attr}): {req_val}"
+                )
 
         if self.device == "npu":
             from .ov_backend import build_hybrid_npu_models
@@ -483,11 +489,9 @@ class NdlOcrEngine:
                     self._initialized = True
                     return
                 except Exception as exc:
-                    print(
-                        f"[WARN] Hybrid NPU init failed ({exc}); falling back to ORT CPU.",
-                        file=sys.stderr,
-                        flush=True,
-                    )
+                    raise RuntimeError(
+                        f"[FAIL-FAST] OpenVINO NPU device is detected but hybrid NPU initialization failed: {exc}"
+                    ) from exc
             else:
                 print(
                     "[INFO] OpenVINO NPU unavailable; using ORT CPU backend.",

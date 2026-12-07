@@ -1,22 +1,89 @@
 # -*- coding: utf-8 -*-
-"""Digital Agency Japan (ABR) geocoder adapter with REST/CLI backends, SQLite cache, and safe fallback."""
+"""Digital Agency Japan (ABR) geocoder adapter with v2.3.1 JSON schema, SQLite cache, and Fail-Fast enforcement."""
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
 import os
-import shutil
+from pathlib import Path
+import re
 import sqlite3
 import subprocess
 from typing import Any, Callable, Dict, List, Optional
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
 
-from .address import AddressResolverProtocol, DefaultAdminAddressResolver, ParsedAddressParts
+from .address import AddressResolverProtocol, ParsedAddressParts
 
-DEFAULT_ABR_CACHE_DB = r"D:\dev\Giin\data\private\abr_geocode_cache.db"
-DEFAULT_ABR_ENDPOINT = "http://127.0.0.1:3000/geocode"
+_GIIN_ROOT = Path(__file__).resolve().parent.parent.parent
+DEFAULT_ABRG_DIR = str(_GIIN_ROOT / "data" / "private" / "abr_geocoder")
+DEFAULT_ABR_CACHE_DB = str(_GIIN_ROOT / "data" / "private" / "abr_geocode_cache.db")
+DEFAULT_ABR_PORT = 8013
+DEFAULT_ABR_ENDPOINT = f"http://127.0.0.1:{DEFAULT_ABR_PORT}/geocode"
+
+_MATCH_LEVEL_MAP: Dict[str, int] = {
+    "unknown": 0,
+    "prefecture": 1,
+    "city": 2,
+    "machiaza": 3,
+    "machiaza_detail": 4,
+    "parcel": 5,
+    "residential_block": 6,
+    "residential_detail": 7,
+}
+
+# Used strictly when ABR returns match_level=="city" (town omitted in ABR result.oaza_cho)
+_BANCHI_START_RE = re.compile(
+    r"(?="
+    r"\d"
+    r"|(?:[〇零一二三四五六七八九十百千]+(?:丁目|番地|番(?!町)|号|[ー―−‐\-]|の(?=[〇零一二三四五六七八九十\d])))"
+    r")"
+)
+
+
+class RequiredResourceUnavailableError(RuntimeError):
+    """Raised when a required local service or master dataset is unavailable (Fail-Fast)."""
+
+
+class AbrGeocoderUnavailableError(RequiredResourceUnavailableError):
+    """Raised when the Digital Agency ABR geocoder server or CLI fails or is unreachable."""
+
+
+def resolve_default_abr_endpoint(abrg_dir: str = DEFAULT_ABRG_DIR) -> str:
+    """Resolve ABR REST endpoint URL from ABR_GEOCODER_URL -> .server_port -> default port 8013."""
+    env_url = os.environ.get("ABR_GEOCODER_URL", "").strip()
+    if env_url:
+        return env_url
+    port_file = Path(abrg_dir) / ".server_port"
+    if port_file.exists():
+        try:
+            txt = port_file.read_text(encoding="utf-8").strip()
+            if txt.isdigit():
+                return f"http://127.0.0.1:{txt}/geocode"
+        except Exception:
+            pass
+    return DEFAULT_ABR_ENDPOINT
+
+
+def _resolve_default_cli_paths(abrg_dir: str = DEFAULT_ABRG_DIR) -> Optional[List[str]]:
+    base = Path(abrg_dir) / "runtime"
+    node_exe = base / "node-v22.23.5-win-x64" / ("node.exe" if os.name == "nt" else "node")
+    cli_js = (
+        base
+        / "app"
+        / "node_modules"
+        / "@digital-go-jp"
+        / "abr-geocoder"
+        / "build"
+        / "interface"
+        / "cli"
+        / "cli.js"
+    )
+    if node_exe.exists() and cli_js.exists():
+        return [str(node_exe), str(cli_js), "geocode", "--abrgDir", abrg_dir]
+    return None
 
 
 def _utc_now() -> str:
@@ -45,7 +112,12 @@ class AbrGeocodeResult:
         num_parts = [p for p in (self.block, self.addr1) if p]
         joined = "-".join(num_parts)
         if self.other:
-            return f"{joined} {self.other}".strip() if joined else self.other
+            if joined:
+                # e.g. chome ("2丁目") + remainder ("8-1") or ("-1") -> "2丁目8-1"
+                if joined.endswith("丁目") or self.other.startswith("-"):
+                    return f"{joined}{self.other}"
+                return f"{joined} {self.other}".strip()
+            return self.other
         return joined
 
     def to_parsed_parts(self) -> ParsedAddressParts:
@@ -57,7 +129,11 @@ class AbrGeocodeResult:
         )
 
 
-def _as_int(val: Any, default: int = 0) -> int:
+def _as_match_level(val: Any, default: int = 0) -> int:
+    if isinstance(val, str):
+        key = val.strip().lower()
+        if key in _MATCH_LEVEL_MAP:
+            return _MATCH_LEVEL_MAP[key]
     try:
         return int(float(val))
     except (TypeError, ValueError):
@@ -71,28 +147,125 @@ def _as_float(val: Any) -> Optional[float]:
         return None
 
 
+def _split_unmatched_town_and_banchi(text: str) -> tuple[str, str]:
+    s = (text or "").strip()
+    if not s:
+        return "", ""
+    m = _BANCHI_START_RE.search(s)
+    if m:
+        idx = m.start()
+        return s[:idx], s[idx:]
+    return s, ""
+
+
 def _parse_single_abr_item(obj: Dict[str, Any]) -> Optional[AbrGeocodeResult]:
     if not isinstance(obj, dict):
         return None
+    if obj.get("status") == "error":
+        raise AbrGeocoderUnavailableError(
+            f"ABR server returned error payload: {obj.get('message') or obj}"
+        )
+
     query = obj.get("query") if isinstance(obj.get("query"), dict) else {}
     res = obj.get("result") if isinstance(obj.get("result"), dict) else obj
     if not isinstance(res, dict):
         return None
 
+    is_v2_schema = any(
+        k in res for k in ("county", "ward", "oaza_cho", "chome", "koaza", "machiaza_id", "others")
+    )
+
+    pref = str(res.get("pref") or "")
+    match_level = _as_match_level(res.get("match_level"), 0)
+
+    if is_v2_schema:
+        municipality = f"{res.get('county') or ''}{res.get('city') or ''}{res.get('ward') or ''}"
+        oaza_cho = str(res.get("oaza_cho") or "")
+        chome = unicodedata.normalize("NFKC", str(res.get("chome") or ""))
+        koaza = str(res.get("koaza") or "")
+        try:
+            koaza_aka = int(res.get("koaza_aka_code") or 0)
+        except (TypeError, ValueError):
+            koaza_aka = 0
+
+        if koaza_aka == 2:
+            town = f"{koaza}{oaza_cho}"
+        else:
+            town = f"{oaza_cho}{koaza}"
+
+        others_raw = res.get("others")
+        if isinstance(others_raw, list):
+            other_str = " ".join(str(x).strip() for x in others_raw if str(x or "").strip())
+        elif others_raw is not None:
+            other_str = str(others_raw).strip()
+        else:
+            other_str = str(res.get("other") or "").strip()
+
+        if chome and not town and not oaza_cho and not koaza:
+            town = ""
+        # Check whether blk/rsdt/prc numbers exist
+        rsdt_parts = [
+            str(res.get("blk_num") or "").strip(),
+            str(res.get("rsdt_num") or "").strip(),
+            str(res.get("rsdt_num2") or "").strip(),
+        ]
+        rsdt_parts = [p for p in rsdt_parts if p]
+        if not rsdt_parts:
+            prc_parts = [
+                str(res.get("prc_num1") or "").strip(),
+                str(res.get("prc_num2") or "").strip(),
+                str(res.get("prc_num3") or "").strip(),
+            ]
+            rsdt_parts = [p for p in prc_parts if p]
+        num_str = "-".join(rsdt_parts)
+
+        if match_level >= 1 and not town and other_str and not chome and not num_str:
+            town_split, banchi_split = _split_unmatched_town_and_banchi(other_str)
+            town = town_split
+            other_str = banchi_split
+
+        if chome and num_str:
+            block = f"{chome}{num_str}"
+            addr1 = ""
+        elif chome:
+            block = chome
+            addr1 = ""
+        elif num_str:
+            block = num_str
+            addr1 = ""
+        else:
+            block = ""
+            addr1 = ""
+
+        town_id = str(res.get("machiaza_id") or res.get("town_id") or "")
+    else:
+        municipality = str(res.get("city") or "")
+        town = str(res.get("town") or "")
+        block = str(res.get("block") or "")
+        addr1 = str(res.get("addr1") or "")
+        other_str = str(res.get("other") or "")
+        town_id = str(res.get("town_id") or "")
+
+    lat = _as_float(res.get("lat"))
+    lon = _as_float(res.get("lon"))
+    if lat == 0.0 and lon == 0.0:
+        lat = None
+        lon = None
+
     return AbrGeocodeResult(
         input_address=str(query.get("input") or obj.get("input") or ""),
         output=str(res.get("output") or ""),
-        pref=str(res.get("pref") or ""),
-        city=str(res.get("city") or ""),
-        town=str(res.get("town") or ""),
-        block=str(res.get("block") or ""),
-        addr1=str(res.get("addr1") or ""),
-        other=str(res.get("other") or ""),
+        pref=pref,
+        city=municipality,
+        town=town,
+        block=block,
+        addr1=addr1,
+        other=other_str,
         lg_code=str(res.get("lg_code") or ""),
-        town_id=str(res.get("town_id") or ""),
-        lat=_as_float(res.get("lat")),
-        lon=_as_float(res.get("lon")),
-        match_level=_as_int(res.get("match_level"), 0),
+        town_id=town_id,
+        lat=lat,
+        lon=lon,
+        match_level=match_level,
     )
 
 
@@ -112,18 +285,14 @@ def parse_abr_json_list(payload: Any) -> List[AbrGeocodeResult]:
         try:
             data = json.loads(text)
         except json.JSONDecodeError:
-            # NDJSON fallback: 1 JSON object per line
             out: List[AbrGeocodeResult] = []
             for line in text.splitlines():
                 line = line.strip()
                 if not line:
                     continue
-                try:
-                    item = _parse_single_abr_item(json.loads(line))
-                    if item is not None:
-                        out.append(item)
-                except json.JSONDecodeError:
-                    continue
+                item = _parse_single_abr_item(json.loads(line))
+                if item is not None:
+                    out.append(item)
             return out
 
     if isinstance(data, list):
@@ -139,39 +308,79 @@ def parse_abr_json_list(payload: Any) -> List[AbrGeocodeResult]:
     return []
 
 
+def _has_admin_anchor_in_input(query_text: str, abr_res: AbrGeocodeResult) -> bool:
+    """Return True iff query_text contains the matched prefecture (or stem) or municipality/county/ward.
+
+    Prevents nationwide town-only fuzzy matches (e.g. bare '花園町1-1', '中央通り', or stray digits '1')
+    from fabricating an arbitrary prefecture/city not present in the input text.
+    """
+    q = unicodedata.normalize("NFKC", query_text or "")
+    if not q:
+        return False
+    pref = unicodedata.normalize("NFKC", abr_res.pref or "")
+    city = unicodedata.normalize("NFKC", abr_res.city or "")
+    if not pref and not city:
+        return False
+
+    tokens: List[str] = []
+    if pref:
+        tokens.append(pref)
+        if pref.endswith(("都", "府", "県")) and len(pref) >= 3:
+            tokens.append(pref[:-1])
+    if city:
+        tokens.append(city)
+        for sep in ("郡", "市"):
+            if sep in city:
+                idx = city.find(sep) + 1
+                left, right = city[:idx], city[idx:]
+                if left:
+                    tokens.append(left)
+                if right:
+                    tokens.append(right)
+
+    return any(len(tok) >= 2 and tok in q for tok in tokens)
+
+
 class AbrGeocoderResolver:
-    """AddressResolverProtocol adapter backed by Digital Agency ABR geocoder + SQLite cache + fallback."""
+    """Strict Digital Agency ABR geocoder adapter + SQLite cache (no rule-based fallback)."""
 
     def __init__(
         self,
-        endpoint_url: Optional[str] = DEFAULT_ABR_ENDPOINT,
-        cli_command: str = "abrg",
-        mode: str = "auto",
+        endpoint_url: Optional[str] = None,
+        cli_command: Optional[str] = None,
+        mode: str = "rest",
         cache_db_path: Optional[str] = DEFAULT_ABR_CACHE_DB,
-        min_match_level: int = 2,
-        timeout_sec: float = 3.0,
-        fallback: Optional[AddressResolverProtocol] = None,
+        timeout_sec: float = 5.0,
+        abrg_dir: str = DEFAULT_ABRG_DIR,
         http_getter: Optional[Callable[[str, float], str]] = None,
         cli_runner: Optional[Callable[[List[str], str, float], str]] = None,
     ) -> None:
-        self.endpoint_url = (endpoint_url or "").strip() or None
+        normalized_mode = (mode or "rest").strip().lower()
+        if normalized_mode not in ("rest", "cli"):
+            raise ValueError(
+                f"Unsupported ABR geocoder mode: {mode!r}. Allowed modes are 'rest' and 'cli' (rule-based fallback is abolished)."
+            )
+        self.mode = normalized_mode
+        self.abrg_dir = abrg_dir
+        self.endpoint_url = (
+            resolve_default_abr_endpoint(abrg_dir)
+            if endpoint_url is None and self.mode == "rest"
+            else endpoint_url
+        )
         self.cli_command = cli_command
-        self.mode = mode
         self.cache_db_path = cache_db_path
-        self.min_match_level = min_match_level
         self.timeout_sec = timeout_sec
-        self.fallback = fallback or DefaultAdminAddressResolver()
         self._http_getter = http_getter or self._default_http_get
         self._cli_runner = cli_runner or self._default_cli_run
         self._cache_conn: Optional[sqlite3.Connection] = None
         self.last_result: Optional[AbrGeocodeResult] = None
-        self._rest_disabled: bool = False
-        self._cli_disabled: bool = False
 
     @staticmethod
     def _default_http_get(url: str, timeout: float) -> str:
         req = urllib.request.Request(url, headers={"Accept": "application/json"})
         with urllib.request.urlopen(req, timeout=timeout) as resp:
+            if getattr(resp, "status", 200) != 200:
+                raise RuntimeError(f"Unexpected HTTP status {getattr(resp, 'status', '?')} from {url}")
             return resp.read().decode("utf-8", errors="replace")
 
     @staticmethod
@@ -187,8 +396,18 @@ class AbrGeocoderResolver:
             check=False,
         )
         if proc.returncode != 0:
-            raise RuntimeError(f"abrg exited with {proc.returncode}: {proc.stderr.strip()}")
+            raise RuntimeError(f"abrg CLI exited with {proc.returncode}: {proc.stderr.strip()}")
         return proc.stdout
+
+    def _get_cli_base_cmd(self) -> List[str]:
+        if self.cli_command:
+            return [self.cli_command, "-"]
+        resolved = _resolve_default_cli_paths(self.abrg_dir)
+        if resolved:
+            return resolved + ["-"]
+        raise AbrGeocoderUnavailableError(
+            f"[FAIL-FAST] ABR CLI runtime not found in {self.abrg_dir}."
+        )
 
     def _get_cache_conn(self) -> Optional[sqlite3.Connection]:
         if not self.cache_db_path:
@@ -203,7 +422,7 @@ class AbrGeocoderResolver:
         conn.execute("PRAGMA journal_mode = WAL;")
         conn.execute(
             """
-            CREATE TABLE IF NOT EXISTS abr_cache (
+            CREATE TABLE IF NOT EXISTS abr_cache_v2 (
                 input_key TEXT PRIMARY KEY,
                 result_json TEXT NOT NULL,
                 updated_at TEXT NOT NULL
@@ -223,7 +442,7 @@ class AbrGeocoderResolver:
         conn = self._get_cache_conn()
         if conn is None:
             return None
-        row = conn.execute("SELECT result_json FROM abr_cache WHERE input_key = ?", (address,)).fetchone()
+        row = conn.execute("SELECT result_json FROM abr_cache_v2 WHERE input_key = ?", (address,)).fetchone()
         if not row:
             return None
         return parse_abr_json_payload(row[0])
@@ -254,89 +473,107 @@ class AbrGeocoderResolver:
         )
         with conn:
             conn.execute(
-                "INSERT OR REPLACE INTO abr_cache (input_key, result_json, updated_at) VALUES (?, ?, ?)",
+                "INSERT OR REPLACE INTO abr_cache_v2 (input_key, result_json, updated_at) VALUES (?, ?, ?)",
                 (address, payload, _utc_now()),
             )
 
-    def _query_rest(self, address: str) -> Optional[AbrGeocodeResult]:
+    def _query_rest(self, address: str) -> AbrGeocodeResult:
         if not self.endpoint_url:
-            return None
+            raise AbrGeocoderUnavailableError("[FAIL-FAST] ABR REST endpoint_url is not configured.")
         qs = urllib.parse.urlencode({"address": address, "format": "json"})
         sep = "&" if "?" in self.endpoint_url else "?"
         url = f"{self.endpoint_url}{sep}{qs}"
-        raw = self._http_getter(url, self.timeout_sec)
-        return parse_abr_json_payload(raw)
+        try:
+            raw = self._http_getter(url, self.timeout_sec)
+        except AbrGeocoderUnavailableError:
+            raise
+        except Exception as exc:
+            raise AbrGeocoderUnavailableError(
+                f"[FAIL-FAST] ABR geocoder REST server is unavailable at {self.endpoint_url}: {exc}"
+            ) from exc
 
-    def _query_cli_batch(self, addresses: List[str]) -> List[Optional[AbrGeocodeResult]]:
+        try:
+            res = parse_abr_json_payload(raw)
+        except AbrGeocoderUnavailableError:
+            raise
+        except Exception as exc:
+            raise AbrGeocoderUnavailableError(
+                f"[FAIL-FAST] Invalid JSON response from ABR geocoder REST server: {exc}"
+            ) from exc
+
+        if res is None:
+            raise AbrGeocoderUnavailableError(
+                f"[FAIL-FAST] Empty response from ABR geocoder REST server for address={address!r}"
+            )
+        return res
+
+    def _query_cli_batch(self, addresses: List[str]) -> List[AbrGeocodeResult]:
         if not addresses:
             return []
-        if self._cli_runner is self._default_cli_run and shutil.which(self.cli_command) is None:
-            return [None] * len(addresses)
+        base_cmd = ["mock-abrg", "-"] if (self._cli_runner is not self._default_cli_run and not self.cli_command) else self._get_cli_base_cmd()
         stdin_text = "\n".join(addresses) + "\n"
-        raw = self._cli_runner([self.cli_command, "-"], stdin_text, max(self.timeout_sec, len(addresses) * 0.5))
-        parsed = parse_abr_json_list(raw)
+        try:
+            raw = self._cli_runner(base_cmd, stdin_text, max(self.timeout_sec, len(addresses) * 0.5))
+            parsed = parse_abr_json_list(raw)
+        except AbrGeocoderUnavailableError:
+            raise
+        except Exception as exc:
+            raise AbrGeocoderUnavailableError(
+                f"[FAIL-FAST] ABR geocoder CLI execution failed: {exc}"
+            ) from exc
+
+        if len(parsed) < len(addresses):
+            raise AbrGeocoderUnavailableError(
+                f"[FAIL-FAST] ABR CLI returned fewer items ({len(parsed)}) than requested ({len(addresses)})."
+            )
+
         by_input = {r.input_address: r for r in parsed if r.input_address}
-        results: List[Optional[AbrGeocodeResult]] = []
+        results: List[AbrGeocodeResult] = []
         for idx, addr in enumerate(addresses):
             if addr in by_input:
                 results.append(by_input[addr])
-            elif idx < len(parsed):
-                results.append(parsed[idx])
             else:
-                results.append(None)
+                results.append(parsed[idx])
         return results
 
+    def preflight_check(self) -> None:
+        """Verify live ABR connectivity & non-cached geocoding works before processing (Fail-Fast)."""
+        probe_addr = "東京都千代田区"
+        if self.mode == "rest":
+            res = self._query_rest(probe_addr)
+        else:
+            res = self._query_cli_batch([probe_addr])[0]
+        if res.pref != "東京都" or "千代田区" not in res.city:
+            raise AbrGeocoderUnavailableError(
+                f"[FAIL-FAST] ABR geocoder preflight sanity check failed for {probe_addr!r}: got pref={res.pref!r}, city={res.city!r}"
+            )
+
     def is_available(self) -> bool:
-        """Check whether either REST server or abrg CLI binary is reachable."""
-        if self.mode == "off":
+        """Return True iff live ABR preflight succeeds."""
+        try:
+            self.preflight_check()
+            return True
+        except Exception:
             return False
-        if self.mode in ("auto", "rest") and self.endpoint_url:
-            try:
-                res = self._query_rest("東京都千代田区")
-                if res is not None:
-                    return True
-            except Exception:
-                pass
-        if self.mode in ("auto", "cli"):
-            if shutil.which(self.cli_command) is not None:
-                return True
-        return False
 
     def geocode(self, address: str) -> Optional[AbrGeocodeResult]:
-        """Resolve a single address via cache -> REST -> CLI, returning None on unavailable/failure."""
+        """Resolve a single address via cache -> REST/CLI. Raises AbrGeocoderUnavailableError on outage."""
         key = (address or "").strip()
-        if not key or self.mode == "off":
+        if not key:
             return None
 
         cached = self._cache_get(key)
         if cached is not None:
             return cached
 
-        if self.mode in ("auto", "rest") and self.endpoint_url and not self._rest_disabled:
-            try:
-                res = self._query_rest(key)
-                if res is not None:
-                    self._cache_put(key, res)
-                    return res
-            except Exception:
-                # Circuit-break unreachable local REST endpoint to avoid per-row timeout penalties
-                self._rest_disabled = True
-                if self.mode == "rest":
-                    return None
+        if self.mode == "rest":
+            res = self._query_rest(key)
+            self._cache_put(key, res)
+            return res
 
-        if self.mode in ("auto", "cli") and not self._cli_disabled:
-            if self._cli_runner is self._default_cli_run and shutil.which(self.cli_command) is None:
-                self._cli_disabled = True
-                return None
-            try:
-                batch = self._query_cli_batch([key])
-                if batch and batch[0] is not None:
-                    self._cache_put(key, batch[0])
-                    return batch[0]
-            except Exception:
-                self._cli_disabled = True
-                return None
-        return None
+        res = self._query_cli_batch([key])[0]
+        self._cache_put(key, res)
+        return res
 
     def geocode_batch(self, addresses: List[str]) -> List[Optional[AbrGeocodeResult]]:
         """Geocode multiple addresses efficiently, consulting SQLite cache first."""
@@ -344,7 +581,7 @@ class AbrGeocoderResolver:
         missing_indices: List[int] = []
         for idx, addr in enumerate(addresses):
             key = (addr or "").strip()
-            if not key or self.mode == "off":
+            if not key:
                 continue
             cached = self._cache_get(key)
             if cached is not None:
@@ -355,30 +592,29 @@ class AbrGeocoderResolver:
         if not missing_indices:
             return out
 
-        if self.mode == "cli" or (
-            self.mode == "auto" and shutil.which(self.cli_command) is not None and not self.endpoint_url
-        ):
-            try:
-                batch_inputs = [addresses[i].strip() for i in missing_indices]
-                batch_res = self._query_cli_batch(batch_inputs)
-                for idx, res in zip(missing_indices, batch_res):
-                    if res is not None:
-                        self._cache_put(addresses[idx].strip(), res)
-                        out[idx] = res
-                return out
-            except Exception:
-                pass
+        if self.mode == "cli":
+            batch_inputs = [addresses[i].strip() for i in missing_indices]
+            batch_res = self._query_cli_batch(batch_inputs)
+            for idx, res in zip(missing_indices, batch_res):
+                self._cache_put(addresses[idx].strip(), res)
+                out[idx] = res
+            return out
 
         for idx in missing_indices:
-            res = self.geocode(addresses[idx])
-            out[idx] = res
+            out[idx] = self.geocode(addresses[idx])
         return out
 
     def resolve(self, compact_addr: str) -> ParsedAddressParts:
-        """Implement AddressResolverProtocol with automatic fallback to DefaultAdminAddressResolver."""
+        """Implement AddressResolverProtocol strictly via ABR geocoder (no rule-based fallback)."""
         self.last_result = None
+        if not (compact_addr or "").strip():
+            return ParsedAddressParts("", "", "", "")
         abr_res = self.geocode(compact_addr)
-        if abr_res is not None and abr_res.match_level >= self.min_match_level and abr_res.city:
-            self.last_result = abr_res
-            return abr_res.to_parsed_parts()
-        return self.fallback.resolve(compact_addr)
+        if abr_res is None:
+            raise AbrGeocoderUnavailableError(
+                f"[FAIL-FAST] ABR geocoder returned None for non-empty address: {compact_addr!r}"
+            )
+        self.last_result = abr_res
+        if not _has_admin_anchor_in_input(compact_addr, abr_res):
+            return ParsedAddressParts("", "", "", compact_addr)
+        return abr_res.to_parsed_parts()

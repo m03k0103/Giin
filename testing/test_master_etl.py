@@ -375,8 +375,7 @@ class MasterEtlTest(unittest.TestCase):
             res = run_batch(
                 pdf_dir=pdf_dir,
                 db_path=batch_db,
-                abr_mode="off",
-                nta_index_db=None,
+                abr_mode="rest",
                 install_signal_handlers=False,
                 base_db_path=base_db,
                 master_private_db_path=priv_db,

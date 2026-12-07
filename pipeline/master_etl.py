@@ -244,13 +244,16 @@ def _build_politician_lookup(
     conn: sqlite3.Connection,
     member_db_path: Optional[str] = None,
 ) -> Tuple[Optional[Dict[str, Any]], Dict[str, int], Dict[str, Tuple[int, str]], List[Tuple[str, int, str]]]:
-    db_obj: Optional[Dict[str, Any]] = None
-    mpath = member_db_path or mndb.DEFAULT_DB_PATH
-    if mpath and os.path.exists(mpath):
-        try:
-            db_obj = mndb.load_member_name_db(mpath)
-        except Exception:
-            db_obj = None
+    mpath = mndb.DEFAULT_DB_PATH if member_db_path is None else member_db_path
+    if not mpath or not os.path.exists(mpath):
+        raise FileNotFoundError(
+            f"[FAIL-FAST] Required member_name_db.json not found: {mpath}"
+        )
+    db_obj: Optional[Dict[str, Any]] = mndb.load_member_name_db(mpath)
+    if not isinstance(db_obj, dict):
+        raise RuntimeError(
+            f"[FAIL-FAST] Failed to load valid member_name_db.json object: {mpath}"
+        )
 
     by_dmid: Dict[str, int] = {}
     by_compact_name: Dict[str, Tuple[int, str]] = {}
@@ -570,14 +573,15 @@ def sync_base_db_to_master_db(
     private_db_path: str,
     public_db_path: Optional[str] = None,
     *,
-    data_js_path: str = pfdb.DEFAULT_DATA_JS,
-    pages_csv_path: str = pfdb.DEFAULT_PAGES_CSV,
+    data_js_path: Optional[str] = pfdb.DEFAULT_DATA_JS,
+    pages_csv_path: Optional[str] = pfdb.DEFAULT_PAGES_CSV,
     member_db_path: Optional[str] = None,
     donors_js_path: Optional[str] = None,
     export_csv_dir: Optional[str] = None,
     export_private_csv_dir: Optional[str] = None,
     require_complete_parts: bool = True,
     linked_or_parsed_only: bool = True,
+    address_resolver: Optional[Any] = None,
 ) -> Dict[str, Any]:
     """
     基本DB (`base.db`) から統合マスターDB（非公開 `private.db` / 公開 `public.db`）を生成・同期する。
@@ -589,6 +593,21 @@ def sync_base_db_to_master_db(
     """
     if not os.path.exists(base_db_path):
         raise FileNotFoundError(f"基本DBが見つかりません: {base_db_path}")
+    if data_js_path is not None:
+        if not str(data_js_path).strip() or not os.path.exists(data_js_path):
+            raise FileNotFoundError(
+                f"[FAIL-FAST] Required data.js not found: {data_js_path}"
+            )
+    if pages_csv_path is not None:
+        if not str(pages_csv_path).strip() or not os.path.exists(pages_csv_path):
+            raise FileNotFoundError(
+                f"[FAIL-FAST] Required pages CSV not found: {pages_csv_path}"
+            )
+    mpath_check = mndb.DEFAULT_DB_PATH if member_db_path is None else member_db_path
+    if not mpath_check or not os.path.exists(mpath_check):
+        raise FileNotFoundError(
+            f"[FAIL-FAST] Required member_name_db.json not found: {mpath_check}"
+        )
 
     b_conn = sqlite3.connect(base_db_path, timeout=30.0)
     b_conn.row_factory = sqlite3.Row
@@ -612,10 +631,10 @@ def sync_base_db_to_master_db(
     try:
         with p_conn:
             pfdb.seed_prefectures(p_conn)
-            if data_js_path and os.path.exists(data_js_path):
+            if data_js_path is not None:
                 pfdb.sync_politicians_from_data_js(p_conn, data_js_path)
             pfdb.seed_parties(p_conn)
-            if pages_csv_path and os.path.exists(pages_csv_path):
+            if pages_csv_path is not None:
                 pfdb.sync_source_urls_from_csv(p_conn, pages_csv_path)
 
             ent_res = _copy_entities_to_master(b_conn, p_conn)
@@ -901,7 +920,11 @@ def sync_base_db_to_master_db(
                     if not donor_name:
                         continue
                     dtype = _infer_donor_type(inc["donor_type"], inc["entity_id"], donor_name)
-                    pref = inc["pref"] or pfdb.normalize_prefecture_from_address(inc["raw_addr"], hint_prefecture=report_pref_name)
+                    pref = inc["pref"] or pfdb.normalize_prefecture_from_address(
+                        inc["raw_addr"],
+                        hint_prefecture=report_pref_name,
+                        address_resolver=address_resolver,
+                    )
                     occ_raw_clean = inc["occ_raw"] if dtype == "個人" else ""
                     occ_cat = pfdb.normalize_occupation(occ_raw_clean, dtype)
                     donor_id = _resolve_donor_id(
@@ -1004,7 +1027,15 @@ def sync_base_db_to_master_db(
                     else:
                         payee_name = b_payee
 
-                    pref_val = "" if is_other else (pref_in or pfdb.normalize_prefecture_from_address(raw_addr, hint_prefecture=report_pref_name) or "不明")
+                    pref_val = "" if is_other else (
+                        pref_in
+                        or pfdb.normalize_prefecture_from_address(
+                            raw_addr,
+                            hint_prefecture=report_pref_name,
+                            address_resolver=address_resolver,
+                        )
+                        or "不明"
+                    )
                     off_addr = raw_addr if (not is_other and rec_type in ("法人その他の団体", "政治団体")) else ""
                     tx_date = "" if is_other else pfdb.normalize_and_validate_date(date_in)
 

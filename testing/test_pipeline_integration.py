@@ -7,7 +7,7 @@ import sqlite3
 import tempfile
 import unittest
 
-from pipeline.cleansing import AbrGeocoderResolver
+from pipeline.cleansing import AbrGeocoderResolver, AbrGeocoderUnavailableError
 from pipeline.db import connect_db, init_schema, register_pdf_files
 from pipeline.entity_id import classify_entity_id, register_or_get_entity
 from pipeline.postprocess import enrich_file_rows
@@ -166,7 +166,7 @@ class PipelineIntegrationTest(unittest.TestCase):
                         return "4010005002276"
                     return None
 
-            abr = AbrGeocoderResolver(mode="off", cache_db_path=None)
+            abr = AbrGeocoderResolver(cache_db_path=None)
             try:
                 stats = enrich_file_rows(conn, fid, address_resolver=abr, corp_resolver=StubCorpResolver(), is_private=True)
                 self.assertEqual(stats["enriched_rows"], 6)
@@ -265,8 +265,7 @@ class PipelineIntegrationTest(unittest.TestCase):
                 pdf_dir=pdf_dir,
                 db_path=db_path,
                 ocr_engine=ocr_stub,
-                abr_mode="off",
-                nta_index_db=None,
+                abr_mode="rest",
                 install_signal_handlers=False,
             )
             self.assertEqual(summary["done"], 1)
@@ -282,3 +281,18 @@ class PipelineIntegrationTest(unittest.TestCase):
                 self.assertEqual(classify_entity_id(assigned[0]["entity_id"]), "individual")
             finally:
                 conn.close()
+
+            # Fail-Fast check: closed ABR endpoint stops run_batch immediately before any page OCR
+            bad_abr = AbrGeocoderResolver(
+                endpoint_url="http://127.0.0.1:59998/geocode",
+                cache_db_path=None,
+                timeout_sec=0.1,
+            )
+            with self.assertRaises(AbrGeocoderUnavailableError):
+                run_batch(
+                    pdf_dir=pdf_dir,
+                    db_path=os.path.join(tmp, "failfast.db"),
+                    ocr_engine=StubGridOcr(),
+                    address_resolver=bad_abr,
+                    install_signal_handlers=False,
+                )
