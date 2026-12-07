@@ -371,8 +371,10 @@ def select_pass1_core_pdfs(
             if triage_limit is not None:
                 pending_triage = pending_triage[: max(0, triage_limit)]
             path_to_grp = {p_str: grp for grp, p_str in pending_triage}
+            total_triage = len(pending_triage)
+            t_triage = time.perf_counter()
             triage_workers = min(max(1, int(workers)), 4)
-            if triage_workers > 1 and len(pending_triage) > 8 and ocr_engine is None:
+            if triage_workers > 1 and total_triage > 8 and ocr_engine is None:
                 mp_ctx = multiprocessing.get_context("spawn")
                 with ProcessPoolExecutor(
                     max_workers=triage_workers,
@@ -385,6 +387,14 @@ def select_pass1_core_pdfs(
                         if res.get("is_diet_related"):
                             _add_group(path_to_grp[p_str], "mixed_cover_triage")
                             triage_positive += 1
+                        if triage_checked % 200 == 0 or triage_checked == total_triage:
+                            el_t = max(0.01, time.perf_counter() - t_triage)
+                            eta_t = ((total_triage - triage_checked) / (triage_checked / el_t)) if triage_checked > 0 else 0.0
+                            print(
+                                f"[TRIAGE] {triage_checked:,}/{total_triage:,} ({triage_checked * 100.0 / total_triage:.1f}%) "
+                                f"positive={triage_positive:,} elapsed={el_t:.1f}s eta={eta_t:.1f}s",
+                                flush=True,
+                            )
                         if triage_cache_path and triage_checked % 200 == 0:
                             _atomic_write_json(triage_cache_path, triage_cache)
             else:
@@ -396,6 +406,14 @@ def select_pass1_core_pdfs(
                     if res.get("is_diet_related"):
                         _add_group(grp, "mixed_cover_triage")
                         triage_positive += 1
+                    if triage_checked % 200 == 0 or triage_checked == total_triage:
+                        el_t = max(0.01, time.perf_counter() - t_triage)
+                        eta_t = ((total_triage - triage_checked) / (triage_checked / el_t)) if triage_checked > 0 else 0.0
+                        print(
+                            f"[TRIAGE] {triage_checked:,}/{total_triage:,} ({triage_checked * 100.0 / total_triage:.1f}%) "
+                            f"positive={triage_positive:,} elapsed={el_t:.1f}s eta={eta_t:.1f}s",
+                            flush=True,
+                        )
                     if triage_cache_path and triage_checked % 200 == 0:
                         _atomic_write_json(triage_cache_path, triage_cache)
         if triage_cache_path and triage_checked > 0:

@@ -920,8 +920,21 @@ def sync_base_db_to_master_db(
             org_by_eid[str(r_org["eid"])] = int(r_org["org_id"])
         org_by_name = pfdb.build_org_name_lookup(p_conn)
 
+        import time as _time_mod
+
+        total_elig = len(eligible_reports)
+        t_master_sync = _time_mod.perf_counter()
         with p_conn:
-            for sr, _cov, _org_name, _pref_code, _norm_fy, master_report_id, _pol_m, rep_src_pdf in eligible_reports:
+            for m_idx, (sr, _cov, _org_name, _pref_code, _norm_fy, master_report_id, _pol_m, rep_src_pdf) in enumerate(eligible_reports, start=1):
+                if total_elig >= 200 and (m_idx % 200 == 0 or m_idx == total_elig):
+                    el_m = max(0.01, _time_mod.perf_counter() - t_master_sync)
+                    eta_m = ((total_elig - m_idx) / (m_idx / el_m)) if m_idx > 0 else 0.0
+                    print(
+                        f"[MASTER_DB] {m_idx:,}/{total_elig:,} ({m_idx * 100.0 / total_elig:.1f}%) "
+                        f"synced={stats['reports_synced']:,} income={stats['income_details']:,} "
+                        f"expense={stats['expense_details']:,} elapsed={el_m:.1f}s eta={eta_m:.1f}s",
+                        flush=True,
+                    )
                 uid = int(sr["report_uid"])
                 src_pdf, org_src_pdf = pfdb._get_report_source_pdf_names(p_conn, master_report_id)
                 src_pdf = src_pdf or rep_src_pdf

@@ -17,6 +17,13 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _fmt_duration(seconds: float) -> str:
+    sec = max(0, int(round(seconds)))
+    h, rem = divmod(sec, 3600)
+    m, s = divmod(rem, 60)
+    return f"{h:02d}:{m:02d}:{s:02d}" if h > 0 else f"{m:02d}:{s:02d}"
+
+
 def _compute_sha256(file_path: str) -> str:
     digest = hashlib.sha256()
     with open(file_path, "rb") as f:
@@ -227,29 +234,35 @@ def register_pdf_files(
     registered_files = 0
     created_jobs = 0
     now = _utc_now()
+    total_files = len(resolved_paths)
+    t_scan = time.perf_counter()
 
-    prepared: List[Tuple[str, str, int]] = []
-    for pdf_path in resolved_paths:
-        abs_path = str(pdf_path.resolve())
-        file_hash = _compute_sha256(abs_path)
-        doc = pdfium.PdfDocument(abs_path)
-        try:
-            total_pages = len(doc)
-        finally:
-            doc.close()
-        prepared.append((abs_path, file_hash, total_pages))
+    existing_map: Dict[str, Tuple[int, str, int]] = {
+        str(r["file_path"]): (int(r["file_id"]), str(r["file_hash"]), int(r["total_pages"]))
+        for r in conn.execute("SELECT file_id, file_path, file_hash, total_pages FROM pdf_files").fetchall()
+    }
 
     chunk_size = 200
-    for start in range(0, len(prepared), chunk_size):
-        batch = prepared[start : start + chunk_size]
-        with conn:
-            for abs_path, file_hash, total_pages in batch:
-                existing = conn.execute(
-                    "SELECT file_id, file_hash, total_pages FROM pdf_files WHERE file_path = ?",
-                    (abs_path,),
-                ).fetchone()
+    for start in range(0, total_files, chunk_size):
+        chunk_paths = resolved_paths[start : start + chunk_size]
+        prepared: List[Tuple[str, str, int, Optional[Tuple[int, str, int]]]] = []
+        for pdf_path in chunk_paths:
+            abs_path = str(pdf_path.resolve())
+            file_hash = _compute_sha256(abs_path)
+            ex = existing_map.get(abs_path)
+            if ex is not None and ex[1] == file_hash and ex[2] > 0:
+                total_pages = ex[2]
+            else:
+                doc = pdfium.PdfDocument(abs_path)
+                try:
+                    total_pages = len(doc)
+                finally:
+                    doc.close()
+            prepared.append((abs_path, file_hash, total_pages, ex))
 
-                if existing is None:
+        with conn:
+            for abs_path, file_hash, total_pages, ex in prepared:
+                if ex is None:
                     cur = conn.execute(
                         """
                         INSERT INTO pdf_files (file_path, file_hash, total_pages, registered_at)
@@ -259,9 +272,10 @@ def register_pdf_files(
                     )
                     file_id = int(cur.lastrowid)
                     registered_files += 1
+                    existing_map[abs_path] = (file_id, file_hash, total_pages)
                 else:
-                    file_id = int(existing["file_id"])
-                    if existing["file_hash"] != file_hash or int(existing["total_pages"]) != total_pages:
+                    file_id = ex[0]
+                    if ex[1] != file_hash or ex[2] != total_pages:
                         conn.execute(
                             """
                             UPDATE pdf_files
@@ -279,6 +293,7 @@ def register_pdf_files(
                             (now, file_id),
                         )
                         registered_files += 1
+                        existing_map[abs_path] = (file_id, file_hash, total_pages)
 
                 for page_no in range(1, total_pages + 1):
                     cur = conn.execute(
@@ -289,6 +304,18 @@ def register_pdf_files(
                         (file_id, page_no, now),
                     )
                     created_jobs += cur.rowcount
+
+        scanned = min(start + len(chunk_paths), total_files)
+        if total_files >= chunk_size:
+            elapsed = max(0.01, time.perf_counter() - t_scan)
+            rate = scanned / elapsed
+            eta_s = ((total_files - scanned) / rate) if rate > 0 else 0.0
+            print(
+                f"[SCAN] {scanned:,}/{total_files:,} ({scanned * 100.0 / total_files:.1f}%) "
+                f"new_files={registered_files:,} new_jobs={created_jobs:,} "
+                f"elapsed={_fmt_duration(elapsed)} eta={_fmt_duration(eta_s)}",
+                flush=True,
+            )
 
     return registered_files, created_jobs
 

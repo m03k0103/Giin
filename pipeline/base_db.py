@@ -2398,8 +2398,20 @@ def sync_batch_db_to_base_db(
             grouped_files.setdefault(report_uid, (meta, []))[1].append((meta, pf_entry))
 
         from . import forms as _forms_mod
+        import time as _time_mod
 
-        for report_uid in sorted(grouped_files.keys()):
+        total_reports_sync = len(grouped_files)
+        t_base_sync = _time_mod.perf_counter()
+        for r_idx, report_uid in enumerate(sorted(grouped_files.keys()), start=1):
+            if total_reports_sync >= 200 and (r_idx % 200 == 0 or r_idx == total_reports_sync):
+                el_b = max(0.01, _time_mod.perf_counter() - t_base_sync)
+                eta_b = ((total_reports_sync - r_idx) / (r_idx / el_b)) if r_idx > 0 else 0.0
+                print(
+                    f"[BASE_DB] {r_idx:,}/{total_reports_sync:,} ({r_idx * 100.0 / total_reports_sync:.1f}%) "
+                    f"reports={stats['reports']:,} detail_rows={stats['detail_rows']:,} "
+                    f"elapsed={el_b:.1f}s eta={eta_b:.1f}s",
+                    flush=True,
+                )
             _rep_meta, file_pairs = grouped_files[report_uid]
             file_pairs.sort(key=lambda pair: (int(pair[0]["part_no"]), int(pair[1]["file_id"])))
 

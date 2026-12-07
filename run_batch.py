@@ -217,6 +217,34 @@ def _process_single_job_record(
         return file_id, False, False
 
 
+def _format_eta(seconds: float) -> str:
+    sec = max(0, int(round(seconds)))
+    h, rem = divmod(sec, 3600)
+    m, s = divmod(rem, 60)
+    return f"{h:02d}:{m:02d}:{s:02d}"
+
+
+def _print_ocr_progress(
+    conn: Any,
+    initial_done: int,
+    run_start_ts: float,
+) -> None:
+    prog = get_progress_summary(conn)
+    elapsed = max(0.01, time.perf_counter() - run_start_ts)
+    cur_done = int(prog["done"])
+    cur_tot = max(1, int(prog["total"]))
+    eff_done_session = max(0, cur_done - initial_done)
+    eff_rate = eff_done_session / elapsed
+    eta_s = (int(prog["pending"]) / eff_rate) if eff_rate > 0 else 0.0
+    print(
+        f"[PROGRESS] done={cur_done:,}/{cur_tot:,} ({cur_done * 100.0 / cur_tot:.1f}%) "
+        f"pending={int(prog['pending']):,} skipped={int(prog['skipped']):,} "
+        f"zero_files={int(prog['zero_activity_files']):,} rate={eff_rate:.2f} p/s "
+        f"elapsed={_format_eta(elapsed)} eta={_format_eta(eta_s)}",
+        flush=True,
+    )
+
+
 def _worker_process_main(
     worker_idx: int,
     cfg: Dict[str, Any],
@@ -224,6 +252,7 @@ def _worker_process_main(
     shared_lock: Any,
     mp_stop_event: Any,
     result_queue: Any,
+    progress_counter: Any = None,
 ) -> None:
     """Spawned worker loop for parallel page extraction against SQLite WAL queue."""
     if sys.platform == "win32":
@@ -294,6 +323,18 @@ def _worker_process_main(
             if became_zero:
                 zero_fids.add(fid)
             processed += 1
+            if progress_counter is not None:
+                should_log = False
+                with shared_lock:
+                    progress_counter.value += 1
+                    if progress_counter.value % 50 == 0:
+                        should_log = True
+                if should_log:
+                    _print_ocr_progress(
+                        conn,
+                        initial_done=int(cfg.get("initial_done", 0)),
+                        run_start_ts=float(cfg.get("run_start_ts", time.perf_counter())),
+                    )
     except Exception as exc:
         fatal_err = f"[W{worker_idx}] {type(exc).__name__}: {exc}\n{traceback.format_exc()}"
         mp_stop_event.set()
@@ -400,6 +441,9 @@ def run_batch(
                 print(f"[REQUEUE] Re-queued {re_rev} needs_review job(s).", flush=True)
 
             pre_prog = get_progress_summary(conn)
+            initial_done = int(pre_prog.get("done", 0))
+            total_jobs = int(pre_prog.get("total", 0))
+            run_start_ts = time.perf_counter()
             if int(pre_prog.get("pending", 0)) == 0:
                 print("[OCR] No pending page jobs; skipping worker startup.", flush=True)
             elif workers > 1 and ocr_engine is None:
@@ -408,6 +452,7 @@ def run_batch(
                 conn = None
                 worker_cfgs = _assign_worker_devices(workers, device)
                 shared_counter = mp_ctx.Value("i", 0)
+                progress_counter = mp_ctx.Value("i", 0)
                 shared_lock = mp_ctx.Lock()
                 result_queue = mp_ctx.Queue()
                 procs = []
@@ -424,10 +469,13 @@ def run_batch(
                         "min_confidence": min_confidence,
                         "son2_zero_skip": son2_zero_skip,
                         "limit": limit,
+                        "initial_done": initial_done,
+                        "total_jobs": total_jobs,
+                        "run_start_ts": run_start_ts,
                     }
                     p = mp_ctx.Process(
                         target=_worker_process_main,
-                        args=(w_idx, cfg_dict, shared_counter, shared_lock, mp_stop, result_queue),
+                        args=(w_idx, cfg_dict, shared_counter, shared_lock, mp_stop, result_queue, progress_counter),
                     )
                     p.start()
                     procs.append(p)
@@ -478,6 +526,8 @@ def run_batch(
                     if ok:
                         touched_file_ids.add(fid)
                     processed_in_run += 1
+                    if total_jobs >= 50 and processed_in_run % 50 == 0:
+                        _print_ocr_progress(conn, initial_done=initial_done, run_start_ts=run_start_ts)
 
             # Skip postprocess/enrich on zero-activity files when son2_zero_skip=True
             zero_file_ids: Set[int] = set()
@@ -486,7 +536,10 @@ def run_batch(
                     int(r[0]) for r in conn.execute("SELECT file_id FROM pdf_files WHERE is_zero_activity = 1").fetchall()
                 }
 
-            for fid in sorted(touched_file_ids - zero_file_ids):
+            enrich_targets = sorted(touched_file_ids - zero_file_ids)
+            total_enrich = len(enrich_targets)
+            enrich_start = time.perf_counter()
+            for idx_e, fid in enumerate(enrich_targets, start=1):
                 merged_cnt = consolidate_cross_page_groups(conn, fid)
                 if merged_cnt:
                     print(f"[CONSOLIDATE] file_id={fid} unified {merged_cnt} cross-page row(s).", flush=True)
@@ -498,8 +551,11 @@ def run_batch(
                         corp_resolver=active_corp_resolver,
                         is_private=True,
                     )
+                    el_e = max(0.01, time.perf_counter() - enrich_start)
+                    eta_e = ((total_enrich - idx_e) / (idx_e / el_e)) if idx_e > 0 else 0.0
                     print(
-                        f"[ENRICH] file_id={fid} rows={estats['enriched_rows']} "
+                        f"[ENRICH] file_id={fid} ({idx_e:,}/{total_enrich:,} {idx_e * 100.0 / total_enrich:.1f}% eta={_format_eta(eta_e)}) "
+                        f"rows={estats['enriched_rows']} "
                         f"ids={estats['assigned_entity_ids']} corp={estats['corporation']} "
                         f"U={estats['unidentified_corp']} D={estats['political_org']} "
                         f"P={estats['individual']} flagged={estats['flagged_rows']}",
