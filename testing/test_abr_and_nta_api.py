@@ -3,15 +3,20 @@
 
 import json
 import os
+import sqlite3
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from pipeline.cleansing import (
     AbrGeocoderResolver,
+    AbrGeocoderUnavailableError,
+    RequiredResourceUnavailableError,
     clean_address,
     parse_abr_json_list,
     parse_abr_json_payload,
 )
+from pipeline.cleansing.loader import load_dictionary
 from pipeline.column_constraints import (
     apply_logit_mask_and_decode,
     build_allowed_indices,
@@ -28,7 +33,7 @@ from pipeline.entity_id import (
 class AbrAndNtaWebApiTest(unittest.TestCase):
     """Covers offline/mocked ABR geocoding, NTA Web-API XML parsing & caching, and PARSEQ logit masks."""
 
-    def test_abr_json_parsing_and_rest_cache_with_fallback(self):
+    def test_abr_json_parsing_v2_and_rest_cache_and_fail_fast(self):
         sample_json = json.dumps(
             [
                 {
@@ -60,6 +65,46 @@ class AbrAndNtaWebApiTest(unittest.TestCase):
         self.assertEqual(parsed.to_banchi(), "1-3")
         self.assertEqual(parsed.lg_code, "131016")
 
+        # v2.3.1 schema with county/ward + oaza_cho/chome + others[] + sentinel 0 lat/lon
+        v2_json = json.dumps(
+            [
+                {
+                    "query": {"input": "横浜市青葉区美しが丘1-2-3"},
+                    "result": {
+                        "output": "神奈川県横浜市青葉区美しが丘一丁目2-3",
+                        "others": ["2-3"],
+                        "match_level": "machiaza_detail",
+                        "lat": 0,
+                        "lon": 0,
+                        "lg_code": "141178",
+                        "machiaza_id": "0007001",
+                        "pref": "神奈川県",
+                        "county": None,
+                        "city": "横浜市",
+                        "ward": "青葉区",
+                        "oaza_cho": "美しが丘",
+                        "chome": "一丁目",
+                        "koaza": None,
+                        "koaza_aka_code": 0,
+                        "blk_num": None,
+                        "rsdt_num": None,
+                        "rsdt_num2": None,
+                    },
+                }
+            ],
+            ensure_ascii=False,
+        )
+        p_v2 = parse_abr_json_payload(v2_json)
+        self.assertIsNotNone(p_v2)
+        assert p_v2 is not None
+        self.assertEqual(p_v2.pref, "神奈川県")
+        self.assertEqual(p_v2.city, "横浜市青葉区")
+        self.assertEqual(p_v2.town, "美しが丘")
+        self.assertEqual(p_v2.to_banchi(), "一丁目2-3")
+        self.assertEqual(p_v2.match_level, 4)
+        self.assertIsNone(p_v2.lat)
+        self.assertIsNone(p_v2.lon)
+
         calls = []
 
         def fake_http_get(url: str, timeout: float) -> str:
@@ -69,14 +114,14 @@ class AbrAndNtaWebApiTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             cache_db = os.path.join(tmp, "abr_cache.db")
             resolver = AbrGeocoderResolver(
-                endpoint_url="http://localhost:3000/geocode",
+                endpoint_url="http://localhost:8013/geocode",
                 mode="rest",
                 cache_db_path=cache_db,
                 http_getter=fake_http_get,
             )
             try:
                 res1 = clean_address("東京都千代田区紀尾井町一丁目三番", resolver=resolver)
-                # Wait: since query input is normalized compact text, verify HTTP call was made once and cached!
+                # Query input is compact text; verify HTTP call was made once and cached!
                 res2 = clean_address("東京都千代田区紀尾井町一丁目三番", resolver=resolver)
                 self.assertEqual(res1.cleaned_text, "東京都千代田区紀尾井町1-3")
                 self.assertEqual(res2.entity_key, "東京都千代田区紀尾井町1-3")
@@ -87,17 +132,21 @@ class AbrAndNtaWebApiTest(unittest.TestCase):
             finally:
                 resolver.close()
 
-        # When ABR server is down / CLI unavailable, must gracefully fall back to DefaultAdminAddressResolver
+        # Fail-Fast: When ABR server is unreachable, MUST NOT fall back to rule-based resolver
         offline_resolver = AbrGeocoderResolver(
             endpoint_url="http://127.0.0.1:59999/geocode",
-            cli_command="nonexistent_abrg_cmd_xyz",
-            mode="auto",
+            mode="rest",
             cache_db_path=None,
             timeout_sec=0.1,
         )
-        fb = clean_address("新潟県新潟市西区五十嵐一の町7788-11", resolver=offline_resolver)
-        self.assertEqual(fb.cleaned_text, "新潟県新潟市西区五十嵐一の町7788-11")
-        self.assertEqual(fb.extra["town"], "五十嵐一の町")
+        with self.assertRaises(AbrGeocoderUnavailableError):
+            offline_resolver.preflight_check()
+        with self.assertRaises(AbrGeocoderUnavailableError):
+            clean_address("新潟県新潟市西区五十嵐一の町7788-11", resolver=offline_resolver)
+
+        # Abolished 'off' / 'auto' fallback modes must be rejected
+        with self.assertRaises(ValueError):
+            AbrGeocoderResolver(mode="off")
 
     def test_abr_cli_batch_and_ndjson_parsing(self):
         ndjson = "\n".join(
@@ -211,14 +260,28 @@ class AbrAndNtaWebApiTest(unittest.TestCase):
                     "8011105001478",
                 )
 
-                # 3. HybridCorporateResolver delegates to Web-API when local index is empty/absent
-                local_empty = LocalNtaCorporateResolver(index_db_path=None)
-                hybrid = HybridCorporateResolver(local_resolver=local_empty, web_resolver=web)
-                self.assertEqual(hybrid.resolve_corporate_number("自由民主党"), "4010005002276")  # Local seed
-                self.assertEqual(
-                    hybrid.resolve_corporate_number("サンプル商事株式会社", prefecture="東京都", address="東京都新宿区西新宿1-1"),
-                    "8011105001478",
+                # 3. HybridCorporateResolver delegates to Web-API when local index misses
+                dummy_idx = os.path.join(tmp, "nta_dummy.db")
+                dconn = sqlite3.connect(dummy_idx)
+                dconn.execute(
+                    "CREATE TABLE nta_corporations (corporate_number TEXT, entity_key TEXT, prefecture TEXT, city TEXT, street TEXT, close_date TEXT)"
                 )
+                dconn.execute(
+                    "INSERT INTO nta_corporations VALUES ('9999999999999', '別会社', '東京都', '港区', '赤坂', '')"
+                )
+                dconn.commit()
+                dconn.close()
+                local_min = LocalNtaCorporateResolver(index_db_path=dummy_idx)
+                try:
+                    local_min.preflight_check()
+                    hybrid = HybridCorporateResolver(local_resolver=local_min, web_resolver=web)
+                    self.assertEqual(hybrid.resolve_corporate_number("自由民主党"), "4010005002276")  # Local seed
+                    self.assertEqual(
+                        hybrid.resolve_corporate_number("サンプル商事株式会社", prefecture="東京都", address="東京都新宿区西新宿1-1"),
+                        "8011105001478",
+                    )
+                finally:
+                    local_min.close()
             finally:
                 web.close()
 
@@ -260,3 +323,71 @@ class AbrAndNtaWebApiTest(unittest.TestCase):
         self.assertEqual(txt_free, "A社役員")
         self.assertEqual(txt_occ, "会社役員")
         self.assertGreater(conf_occ, 0.9)
+
+    def test_horizontal_fail_fast_guards_for_required_local_files_and_services(self):
+        import political_funds_db as pfdb
+        from pipeline.base_db import connect_base_db, init_base_db_schema
+        from pipeline.extractor import NdlOcrEngine
+        from pipeline.master_etl import sync_base_db_to_master_db
+
+        # 1. LocalNtaCorporateResolver: missing DB / empty DB / missing seed dictionary
+        with self.assertRaises(FileNotFoundError):
+            LocalNtaCorporateResolver(seed_path="/nonexistent/party_corporate_numbers.json")
+
+        bad_nta = LocalNtaCorporateResolver(index_db_path="/nonexistent/nta_corp_index.db")
+        with self.assertRaises(FileNotFoundError):
+            bad_nta.preflight_check()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            empty_nta_db = os.path.join(tmp, "empty_nta.db")
+            ec = sqlite3.connect(empty_nta_db)
+            ec.execute("CREATE TABLE nta_corporations (corporate_number TEXT, entity_key TEXT, prefecture TEXT, city TEXT, street TEXT, close_date TEXT)")
+            ec.commit()
+            ec.close()
+            empty_nta = LocalNtaCorporateResolver(index_db_path=empty_nta_db)
+            try:
+                with self.assertRaises(RequiredResourceUnavailableError):
+                    empty_nta.preflight_check()
+            finally:
+                empty_nta.close()
+
+            # 2. party_colors.js missing / invalid format
+            with self.assertRaises(FileNotFoundError):
+                pfdb.load_party_colors("/nonexistent/party_colors.js")
+            bad_palette = os.path.join(tmp, "party_colors.js")
+            with open(bad_palette, "w", encoding="utf-8") as f:
+                f.write("// invalid")
+            with self.assertRaises(RuntimeError):
+                pfdb.load_party_colors(bad_palette)
+
+            # 3. Cleansing dictionary missing
+            with self.assertRaises(FileNotFoundError):
+                load_dictionary("nonexistent_dict_xyz.json")
+
+            # 4. master_etl missing data.js / pages_csv / member_name_db.json
+            base_db = os.path.join(tmp, "base.db")
+            bconn = connect_base_db(base_db)
+            init_base_db_schema(bconn)
+            bconn.close()
+            priv_db = os.path.join(tmp, "priv.db")
+            with self.assertRaises(FileNotFoundError):
+                sync_base_db_to_master_db(base_db, priv_db, data_js_path=os.path.join(tmp, "missing_data.js"), pages_csv_path=None)
+            with self.assertRaises(FileNotFoundError):
+                sync_base_db_to_master_db(base_db, priv_db, data_js_path=None, pages_csv_path=os.path.join(tmp, "missing_pages.csv"))
+            with self.assertRaises(FileNotFoundError):
+                sync_base_db_to_master_db(
+                    base_db,
+                    priv_db,
+                    data_js_path=None,
+                    pages_csv_path=None,
+                    member_db_path=os.path.join(tmp, "missing_member.json"),
+                )
+
+        # 5. OCR engine NPU available but init failed must NOT silently fall back to CPU
+        eng = NdlOcrEngine(device="auto")
+        with patch("pipeline.ov_backend.is_openvino_npu_available", return_value=True), patch(
+            "pipeline.ov_backend.build_hybrid_npu_models", side_effect=RuntimeError("simulated NPU driver error")
+        ):
+            with self.assertRaises(RuntimeError) as ctx:
+                eng._ensure_loaded()
+            self.assertIn("NPU", str(ctx.exception))

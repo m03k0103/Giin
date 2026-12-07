@@ -7,6 +7,7 @@ from pathlib import Path
 import sqlite3
 from typing import Dict, List, Optional, Protocol
 
+from ..cleansing.abr_geocoder import RequiredResourceUnavailableError
 from ..cleansing.name import clean_name
 from .nta_index import DEFAULT_NTA_INDEX_DB_PATH, normalize_corp_key
 from .validator import is_valid_corporate_number
@@ -27,7 +28,7 @@ class CorporateNumberResolverProtocol(Protocol):
 
 
 class LocalNtaCorporateResolver:
-    """Resolve 13-digit corporate numbers offline via curated seed dict + NTA local SQLite index."""
+    """Resolve 13-digit corporate numbers offline via curated seed dict + NTA local SQLite index (Fail-Fast)."""
 
     def __init__(
         self,
@@ -41,7 +42,9 @@ class LocalNtaCorporateResolver:
 
     def _load_seed_map(self) -> Dict[str, str]:
         if not self._seed_path.exists():
-            return {}
+            raise FileNotFoundError(
+                f"[FAIL-FAST] Required party corporate numbers seed dictionary not found: {self._seed_path}"
+            )
         with open(self._seed_path, "r", encoding="utf-8") as f:
             raw = json.load(f).get("parties", {})
         out: Dict[str, str] = {}
@@ -49,13 +52,35 @@ class LocalNtaCorporateResolver:
             corp_num = str(v or "").strip()
             if corp_num and is_valid_corporate_number(corp_num):
                 out[normalize_corp_key(k)] = corp_num
+        if not out:
+            raise RequiredResourceUnavailableError(
+                f"[FAIL-FAST] Party corporate numbers seed dictionary is empty: {self._seed_path}"
+            )
         return out
 
-    def _get_conn(self) -> Optional[sqlite3.Connection]:
+    def preflight_check(self) -> None:
+        """Verify NTA SQLite index DB exists and contains nta_corporations records (Fail-Fast)."""
+        conn = self._get_conn()
+        row = conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='nta_corporations'"
+        ).fetchone()
+        if row is None:
+            raise RequiredResourceUnavailableError(
+                f"[FAIL-FAST] Table 'nta_corporations' missing in NTA index DB: {self._index_db_path}"
+            )
+        cnt_row = conn.execute("SELECT 1 FROM nta_corporations LIMIT 1").fetchone()
+        if cnt_row is None:
+            raise RequiredResourceUnavailableError(
+                f"[FAIL-FAST] NTA index DB contains 0 rows: {self._index_db_path}"
+            )
+
+    def _get_conn(self) -> sqlite3.Connection:
         if self._conn is not None:
             return self._conn
         if not self._index_db_path or not os.path.exists(self._index_db_path):
-            return None
+            raise FileNotFoundError(
+                f"[FAIL-FAST] Required NTA corporate number index DB not found: {self._index_db_path}"
+            )
         conn = sqlite3.connect(f"file:{self._index_db_path}?mode=ro", uri=True)
         conn.row_factory = sqlite3.Row
         self._conn = conn

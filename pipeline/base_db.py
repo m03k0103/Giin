@@ -1435,6 +1435,7 @@ def _insert_detail_row(
     now: str,
     page_category: Optional[str] = None,
     hint_prefecture: str = "",
+    address_resolver: Optional[Any] = None,
 ) -> None:
     conf = _clean_val(r.get("confidence"))
     cflags = _clean_val(r.get("confidence_flags"))
@@ -1468,15 +1469,10 @@ def _insert_detail_row(
     pref = _clean_val(r.get("prefecture"))
     if not pref and (caddr or addr):
         resolved_pref = str(
-            clean_address(caddr or addr, hint_prefecture=hint_prefecture).extra.get("prefecture") or ""
+            clean_address(caddr or addr, resolver=address_resolver, hint_prefecture=hint_prefecture).extra.get("prefecture") or ""
         ).strip()
         if resolved_pref:
             pref = resolved_pref
-    if not pref and caddr:
-        for pname in PREF_NAME_TO_CODE:
-            if pname != "総務省" and caddr.startswith(pname):
-                pref = pname
-                break
     cocc = _clean_val(r.get("cleaned_occupation"))
     eid = _clean_val(r.get("entity_id"))
     meta = [report_uid, file_id, job_id, page_no, row_index, conf, cflags, raw_t, now]
@@ -2266,6 +2262,7 @@ def sync_batch_db_to_base_db(
     base_db_path: str,
     ocr_engine: Optional[OcrEngineProtocol] = None,
     dpi: int = 300,
+    address_resolver: Optional[Any] = None,
 ) -> Dict[str, Any]:
     """Populate/update normalized Base DB (all 22 form tables + v_base_report_summary) from batch DB."""
     b_conn = sqlite3.connect(batch_db_path, timeout=30.0)
@@ -2696,7 +2693,7 @@ def sync_batch_db_to_base_db(
                             pass
                     _hint_pref = PREF_CODE_TO_NAME.get(str(meta.get("pref_code") or "").zfill(2), "")
                     for r_idx, pr in enumerate(p_rows):
-                        _insert_detail_row(t_conn, form_no, report_uid, base_file_id, base_job_id, pno, r_idx, pr, now, page_category=page_cat, hint_prefecture=_hint_pref)
+                        _insert_detail_row(t_conn, form_no, report_uid, base_file_id, base_job_id, pno, r_idx, pr, now, page_category=page_cat, hint_prefecture=_hint_pref, address_resolver=address_resolver)
                         stats["detail_rows"] += 1
 
             _reconcile_report_cross_forms(t_conn, report_uid)

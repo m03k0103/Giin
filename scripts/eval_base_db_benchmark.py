@@ -401,7 +401,7 @@ def stage_and_run_benchmark(
         pdf_dir=str(pdf_dir),
         db_path=batch_db_path,
         device=device,
-        nta_index_db=nta_index_db if (nta_index_db and os.path.exists(nta_index_db)) else None,
+        nta_index_db=nta_index_db,
         base_db_path=base_db_path,
         export_base_csv_dir=csv_dir,
         install_signal_handlers=False,

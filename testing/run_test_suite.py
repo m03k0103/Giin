@@ -259,16 +259,23 @@ def run_gate2_backend_and_parser_tests():
 
     for test_path in root_tests + testing_tests:
         rel_name = os.path.relpath(test_path, ROOT_DIR)
-        if os.path.basename(test_path) in ('test_pipeline_batch.py', 'test_pipeline_integration.py'):
-            # cv2 / pypdfium2 等が .venv 側に導入されている場合を優先利用
+        if os.path.basename(test_path) in (
+            'test_pipeline_batch.py',
+            'test_pipeline_integration.py',
+            'test_abr_and_nta_api.py',
+            'test_master_etl.py',
+            'test_base_db.py',
+        ):
+            # cv2 / pypdfium2 / requests 等が .venv 側に導入されている場合を優先利用
             try:
                 import cv2  # noqa: F401
+                import requests  # noqa: F401
                 py_exe = sys.executable
             except ImportError:
                 if venv_python:
                     py_exe = venv_python
                 else:
-                    print(f"  ✗ {rel_name}: cv2 未導入かつ .venv が見つかりません", file=sys.stderr)
+                    print(f"  ✗ {rel_name}: 必須依存パッケージ未導入かつ .venv が見つかりません", file=sys.stderr)
                     return False
         else:
             py_exe = sys.executable

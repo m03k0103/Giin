@@ -4,10 +4,12 @@
 import unittest
 
 from pipeline.cleansing import (
+    AbrGeocoderUnavailableError,
     ParsedAddressParts,
     clean_address,
     clean_name,
     clean_occupation,
+    correct_address_ocr_errors,
     levenshtein_distance,
     preprocess_common,
     validate_records,
@@ -25,6 +27,7 @@ class CleansingModuleTest(unittest.TestCase):
         self.assertEqual(preprocess_common("コンサルタント株式会社"), "コンサルタント株式会社")
 
     def test_clean_address_postal_pref_completion_and_banchi_only_normalization(self):
+        # Tested against live Digital Agency ABR server (mt_town_all.csv.zip)
         res = clean_address("〒150-0043 渋谷区道玄坂二丁目八―一")
         self.assertEqual(res.raw_text, "〒150-0043 渋谷区道玄坂二丁目八―一")
         self.assertEqual(res.extra["postal_code"], "150-0043")
@@ -33,7 +36,8 @@ class CleansingModuleTest(unittest.TestCase):
         self.assertEqual(res.confidence_flags, [])
 
         res_yokohama = clean_address("横浜市青葉区美しが丘1-2-3")
-        self.assertEqual(res_yokohama.cleaned_text, "神奈川県横浜市青葉区美しが丘1-2-3")
+        self.assertEqual(res_yokohama.cleaned_text, "神奈川県横浜市青葉区美しが丘1丁目2-3")
+        self.assertEqual(res_yokohama.entity_key, "神奈川県横浜市青葉区美しが丘1-2-3")
         self.assertEqual(res_yokohama.confidence_flags, [])
 
         res_niigata = clean_address("新潟県新潟市西区五十嵐一の町7788-11")
@@ -42,24 +46,48 @@ class CleansingModuleTest(unittest.TestCase):
         self.assertEqual(res_niigata.confidence_flags, [])
 
         res_sapporo = clean_address("北海道札幌市中央区南十六条西5-3-1")
-        self.assertEqual(res_sapporo.cleaned_text, "北海道札幌市中央区南十六条西5-3-1")
-        self.assertEqual(res_sapporo.extra["town"], "南十六条西")
+        self.assertEqual(res_sapporo.cleaned_text, "北海道札幌市中央区南16条西5丁目3-1")
+        self.assertEqual(res_sapporo.extra["town"], "南16条西")
 
         res_newtown = clean_address("千葉県印西市千葉ニュータウン三丁目四―五")
         self.assertEqual(res_newtown.cleaned_text, "千葉県印西市千葉ニュータウン3丁目4-5")
         self.assertEqual(res_newtown.entity_key, "千葉県印西市千葉ニュータウン3-4-5")
 
-    def test_clean_address_swappable_resolver_and_anomaly_flags(self):
+    def test_clean_address_swappable_resolver_ocr_hook_and_anomaly_flags(self):
+        self.assertEqual(correct_address_ocr_errors("東京部千代田区永田町1-1"), "東京都千代田区永田町1-1")
+        self.assertEqual(correct_address_ocr_errors("大阪行大阪市中央区大手前2-1"), "大阪府大阪市中央区大手前2-1")
+        self.assertEqual(correct_address_ocr_errors("京都行京都市上京区"), "京都府京都市上京区")
+
+        seen_inputs = []
+
         class CustomStubResolver:
             def resolve(self, compact_addr: str) -> ParsedAddressParts:
+                seen_inputs.append(compact_addr)
+                if "永田町" in compact_addr and "東京都" in compact_addr:
+                    return ParsedAddressParts("東京都", "千代田区", "永田町", "")
+                if "ビル" in compact_addr:
+                    return ParsedAddressParts("", "", "", compact_addr)
                 return ParsedAddressParts("東京都", "千代田区", "霞が関", "1-1-1")
 
         stub_res = clean_address("ダミー文字列", resolver=CustomStubResolver())
         self.assertEqual(stub_res.cleaned_text, "東京都千代田区霞が関1-1-1")
+        self.assertFalse(stub_res.extra["ocr_corrected"])
 
-        no_muni = clean_address("中央通り")
+        ocr_res = clean_address("東京部千代田区永田町", resolver=CustomStubResolver())
+        self.assertEqual(seen_inputs[-1], "東京都千代田区永田町")
+        self.assertTrue(ocr_res.extra["ocr_corrected"])
+        self.assertEqual(ocr_res.confidence_flags, ["ADDR_NO_NUMBER"])
+
+        no_muni = clean_address("ビル3F")
         self.assertIn("ADDR_NO_MUNICIPALITY", no_muni.confidence_flags)
-        self.assertIn("ADDR_NO_NUMBER", no_muni.confidence_flags)
+
+        bare_town = clean_address("中央通り")
+        self.assertEqual(bare_town.extra["prefecture"], "")
+        self.assertIn("ADDR_NO_MUNICIPALITY", bare_town.confidence_flags)
+
+        bare_hanazono = clean_address("花園町1-1")
+        self.assertEqual(bare_hanazono.extra["prefecture"], "")
+        self.assertIn("ADDR_NO_MUNICIPALITY", bare_hanazono.confidence_flags)
 
         no_num = clean_address("東京都千代田区永田町")
         self.assertEqual(no_num.confidence_flags, ["ADDR_NO_NUMBER"])
@@ -178,7 +206,7 @@ class CleansingModuleTest(unittest.TestCase):
         self.assertIn("OCC_REPEAT_AT_BOUNDARY", results[4].confidence_flags)
 
     def test_drop62_nationwide_municipality_prefecture_and_corp_detection(self):
-        # Nationwide non-designated municipalities & county+towns + homonym hint disambiguation
+        # Nationwide municipalities & county+towns resolved via live Digital Agency ABR
         for raw_addr, expected_pref in (
             ("山口市中央二丁目6-15", "山口県"),
             ("甲府市中央2丁目11-23", "山梨県"),
@@ -186,13 +214,11 @@ class CleansingModuleTest(unittest.TestCase):
             ("球磨郡あさぎり町上北427-1", "熊本県"),
             ("南九州市川辺町清水5045", "鹿児島県"),
             ("名取市手倉田字諏訪609-1", "宮城県"),
+            ("府中市宮町1-1", "東京都"),
+            ("伊達市保原町1-1", "福島県"),
         ):
             r = clean_address(raw_addr)
             self.assertEqual(r.extra["prefecture"], expected_pref, raw_addr)
-
-        self.assertEqual(clean_address("府中市宮町1-1").extra["prefecture"], "")
-        self.assertEqual(clean_address("府中市宮町1-1", hint_prefecture="東京都").extra["prefecture"], "東京都")
-        self.assertEqual(clean_address("伊達市保原町1-1", hint_prefecture="福島県").extra["prefecture"], "福島県")
 
         # Corporate/political org OCR repair & detection vs personal names
         for org_raw in (

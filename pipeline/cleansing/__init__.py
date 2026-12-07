@@ -3,15 +3,17 @@
 
 from .abr_geocoder import (
     AbrGeocoderResolver,
+    AbrGeocoderUnavailableError,
     AbrGeocodeResult,
+    RequiredResourceUnavailableError,
     parse_abr_json_list,
     parse_abr_json_payload,
 )
 from .address import (
     AddressResolverProtocol,
-    DefaultAdminAddressResolver,
     ParsedAddressParts,
     clean_address,
+    correct_address_ocr_errors,
 )
 from .models import CleansedField, CleansedRecord
 from .name import clean_name
@@ -22,14 +24,16 @@ from .validator import validate_records
 __all__ = [
     "AbrGeocodeResult",
     "AbrGeocoderResolver",
+    "AbrGeocoderUnavailableError",
     "AddressResolverProtocol",
     "CleansedField",
     "CleansedRecord",
-    "DefaultAdminAddressResolver",
     "ParsedAddressParts",
+    "RequiredResourceUnavailableError",
     "clean_address",
     "clean_name",
     "clean_occupation",
+    "correct_address_ocr_errors",
     "levenshtein_distance",
     "parse_abr_json_list",
     "parse_abr_json_payload",

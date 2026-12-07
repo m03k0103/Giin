@@ -7,10 +7,14 @@ import signal
 import sys
 import threading
 import traceback
-from typing import Dict, Optional
+from typing import Any, Dict, Optional
 
 from pipeline.base_db import export_base_db_to_csv, sync_batch_db_to_base_db
-from pipeline.cleansing import AbrGeocoderResolver, AddressResolverProtocol
+from pipeline.cleansing import (
+    AbrGeocoderResolver,
+    AddressResolverProtocol,
+    RequiredResourceUnavailableError,
+)
 from pipeline.db import (
     claim_next_pending_job,
     commit_page_result,
@@ -84,7 +88,7 @@ def run_batch(
     ov_cache_dir: Optional[str] = None,
     enable_column_constraints: bool = True,
     skip_postprocess: bool = False,
-    abr_mode: str = "auto",
+    abr_mode: str = "rest",
     nta_index_db: Optional[str] = DEFAULT_NTA_INDEX_DB_PATH,
     address_resolver: Optional[AddressResolverProtocol] = None,
     corp_resolver: Optional[CorporateNumberResolverProtocol] = None,
@@ -112,15 +116,8 @@ def run_batch(
             prev_sigterm = signal.getsignal(signal.SIGTERM)
             signal.signal(signal.SIGTERM, _handle_signal)
 
-    conn = connect_db(db_path)
-    doc_cache = PdfDocumentCache()
-    if ocr_engine is not None:
-        engine = ocr_engine
-    elif ocr_engine_name == "rapidocr":
-        engine = RapidOcrEngine()
-    else:
-        engine = NdlOcrEngine(device=device, ov_cache_dir=ov_cache_dir)
-        print(f"[OCR] engine={ocr_engine_name} device={device}", flush=True)
+    conn: Optional[Any] = None
+    doc_cache: Optional[PdfDocumentCache] = None
     processed_in_run = 0
     touched_file_ids = set()
     owned_abr_resolver: Optional[AbrGeocoderResolver] = None
@@ -128,15 +125,29 @@ def run_batch(
     active_addr_resolver: Optional[AddressResolverProtocol] = address_resolver
     active_corp_resolver: Optional[CorporateNumberResolverProtocol] = corp_resolver
 
-    if not skip_postprocess:
-        if active_addr_resolver is None:
-            owned_abr_resolver = AbrGeocoderResolver(mode=abr_mode)
-            active_addr_resolver = owned_abr_resolver
-        if active_corp_resolver is None:
-            owned_corp_resolver = LocalNtaCorporateResolver(index_db_path=nta_index_db)
-            active_corp_resolver = owned_corp_resolver
-
     try:
+        if not skip_postprocess:
+            if active_addr_resolver is None:
+                owned_abr_resolver = AbrGeocoderResolver(mode=abr_mode)
+                active_addr_resolver = owned_abr_resolver
+            if hasattr(active_addr_resolver, "preflight_check"):
+                active_addr_resolver.preflight_check()
+            if active_corp_resolver is None:
+                owned_corp_resolver = LocalNtaCorporateResolver(index_db_path=nta_index_db)
+                active_corp_resolver = owned_corp_resolver
+            if hasattr(active_corp_resolver, "preflight_check"):
+                active_corp_resolver.preflight_check()
+
+        conn = connect_db(db_path)
+        doc_cache = PdfDocumentCache()
+        if ocr_engine is not None:
+            engine = ocr_engine
+        elif ocr_engine_name == "rapidocr":
+            engine = RapidOcrEngine()
+        else:
+            engine = NdlOcrEngine(device=device, ov_cache_dir=ov_cache_dir)
+            print(f"[OCR] engine={ocr_engine_name} device={device}", flush=True)
+
         with WindowsSleepPreventer():
             init_schema(conn)
             zombies = recover_zombie_jobs(conn)
@@ -201,6 +212,8 @@ def run_batch(
                         f"src={ext_res.source_type} rows={saved_cnt} review={needs_review}",
                         flush=True,
                     )
+                except (RequiredResourceUnavailableError, FileNotFoundError):
+                    raise
                 except Exception as exc:
                     err_msg = f"{type(exc).__name__}: {exc}\n{traceback.format_exc()}"
                     mark_job_error(conn, job_id, err_msg)
@@ -241,6 +254,7 @@ def run_batch(
                     base_db_path=base_db_path,
                     ocr_engine=engine,
                     dpi=dpi,
+                    address_resolver=active_addr_resolver,
                 )
                 summary["base_db_reports"] = bstats.get("reports", 0)
                 summary["base_db_fixed_forms"] = bstats.get("fixed_forms", 0)
@@ -264,6 +278,7 @@ def run_batch(
                         base_db_path=base_db_path,
                         private_db_path=priv_out,
                         public_db_path=master_public_db_path,
+                        address_resolver=active_addr_resolver,
                     )
                     summary["master_reports_synced"] = mstats.get("reports_synced", 0)
                     print(
@@ -286,8 +301,10 @@ def run_batch(
             owned_abr_resolver.close()
         if owned_corp_resolver is not None:
             owned_corp_resolver.close()
-        doc_cache.close()
-        conn.close()
+        if doc_cache is not None:
+            doc_cache.close()
+        if conn is not None:
+            conn.close()
         if install_signal_handlers:
             if prev_sigint is not None:
                 signal.signal(signal.SIGINT, prev_sigint)
@@ -326,9 +343,9 @@ def main() -> None:
     )
     parser.add_argument(
         "--abr-mode",
-        choices=["auto", "rest", "cli", "off"],
-        default="auto",
-        help="Digital Agency ABR geocoder mode (auto falls back to built-in rules if unavailable)",
+        choices=["rest", "cli"],
+        default="rest",
+        help="Digital Agency ABR geocoder mode (rule-based fallback is abolished; fails fast if unreachable)",
     )
     parser.add_argument(
         "--nta-index-db",

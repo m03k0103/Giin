@@ -101,21 +101,25 @@ PREFECTURES: List[Tuple[str, str, str]] = [
 PREF_NAME_TO_CODE: Dict[str, str] = {name: code for code, name, _ in PREFECTURES}
 
 def load_party_colors(palette_path: Optional[str] = None) -> Dict[str, str]:
-    """party_colors.js（唯一のカラーパレット定義）から政党別 HEX カラーを読み込む。"""
+    """party_colors.js（唯一のカラーパレット定義）から政党別 HEX カラーを読み込む（不在・異常時は即停止）。"""
     target = palette_path or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'party_colors.js')
     if not os.path.exists(target):
-        return {}
-    try:
-        with open(target, 'r', encoding='utf-8') as f:
-            raw = f.read()
-        m = re.search(r'window\.PARTY_COLOR_MAP\s*=\s*(\{.*?\})\s*;', raw, re.DOTALL)
-        if m:
-            data = json.loads(m.group(1))
-            if isinstance(data, dict):
-                return {str(k): str(v) for k, v in data.items()}
-    except Exception:
-        pass
-    return {}
+        raise FileNotFoundError(
+            f"[FAIL-FAST] Required party_colors.js not found: {target}"
+        )
+    with open(target, 'r', encoding='utf-8') as f:
+        raw = f.read()
+    m = re.search(r'window\.PARTY_COLOR_MAP\s*=\s*(\{.*?\})\s*;', raw, re.DOTALL)
+    if not m:
+        raise RuntimeError(
+            f"[FAIL-FAST] window.PARTY_COLOR_MAP not found in: {target}"
+        )
+    data = json.loads(m.group(1))
+    if not isinstance(data, dict) or not data:
+        raise RuntimeError(
+            f"[FAIL-FAST] window.PARTY_COLOR_MAP is empty or invalid in: {target}"
+        )
+    return {str(k): str(v) for k, v in data.items()}
 
 
 _PARTY_COLOR_MAP: Dict[str, str] = load_party_colors()
@@ -154,17 +158,6 @@ PARTY_MATCH_RULES: List[Tuple[str, Tuple[str, ...]]] = [
     ('民主改革の会', ('民主改革の会',)),
 ]
 
-_TOKYO_WARDS = (
-    '千代田区', '中央区', '港区', '新宿区', '文京区', '台東区', '墨田区', '江東区',
-    '品川区', '目黒区', '大田区', '世田谷区', '渋谷区', '中野区', '杉並区', '豊島区',
-    '北区', '荒川区', '板橋区', '練馬区', '足立区', '葛飾区', '江戸川区',
-)
-
-_SHORT_PREF_PREFIX = [
-    ('北海道', '北海道'), ('東京都', '東京都'), ('大阪府', '大阪府'), ('京都府', '京都府'),
-    ('東京', '東京都'), ('大阪', '大阪府'), ('京都', '京都府'),
-] + [(p[:-1], p) for p in PARSER_PREFECTURES if p.endswith('県')]
-
 OCCUPATION_CATEGORIES = (
     '会社役員',
     '会社員',
@@ -180,31 +173,22 @@ OCCUPATION_CATEGORIES = (
     '政治団体',
 )
 
-
-def normalize_prefecture_from_address(address: str, hint_prefecture: str = '') -> str:
-    """住所文字列から都道府県名（47都道府県・日本国外・不明）を抽出・正規化する。"""
+def normalize_prefecture_from_address(
+    address: str,
+    hint_prefecture: str = '',
+    address_resolver: Optional[Any] = None,
+) -> str:
+    """住所文字列から ABR ジオコーダー経由で都道府県名（47都道府県・日本国外・不明）を解決する（Fail-Fast）。"""
     s = re.sub(r'\s+', '', unicodedata.normalize('NFKC', address or ''))
     if not s or s in ('-', '―', '不明', 'なし'):
         return '不明'
-    for pref in PARSER_PREFECTURES:
-        if pref in s:
-            return pref
-    try:
-        from pipeline.cleansing.address import clean_address as _clean_addr_pref
-        res_pref = str(_clean_addr_pref(address, hint_prefecture=hint_prefecture).extra.get('prefecture') or '')
-        if res_pref:
-            return res_pref
-    except Exception:
-        pass
-    for ward in _TOKYO_WARDS:
-        if s.startswith(ward):
-            return '東京都'
-    for city, pref in CITY_TO_PREF.items():
-        if city in s:
-            return pref
-    for short, full in _SHORT_PREF_PREFIX:
-        if s.startswith(short):
-            return full
+    from pipeline.cleansing.address import clean_address as _clean_addr_pref
+    res_pref = str(
+        _clean_addr_pref(address, resolver=address_resolver, hint_prefecture=hint_prefecture).extra.get('prefecture')
+        or ''
+    ).strip()
+    if res_pref:
+        return res_pref
     for fc in FOREIGN_COUNTRIES:
         if fc in s:
             return '日本国外'
