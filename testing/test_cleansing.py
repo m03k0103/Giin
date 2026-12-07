@@ -92,6 +92,98 @@ class CleansingModuleTest(unittest.TestCase):
         no_num = clean_address("東京都千代田区永田町")
         self.assertEqual(no_num.confidence_flags, ["ADDR_NO_NUMBER"])
 
+    def test_drop64_pre_abr_ocr_error_corrections_and_false_positive_guards(self):
+        # Category 1: Leading label / adjacent amount+date / punctuation / single stray kanji before valid prefecture
+        c1 = clean_address("847,567R7/l1/10球磨郡あさぎり町上北427-1")
+        self.assertEqual((c1.extra["prefecture"], c1.extra["municipality"]), ("熊本県", "球磨郡あさぎり町"))
+        c1_lbl = clean_address("事務局京都市南区東九条河辺町23-19")
+        self.assertEqual((c1_lbl.extra["prefecture"], c1_lbl.extra["municipality"]), ("京都府", "京都市南区"))
+        c1_stray = clean_address("日東京都中央区日本橋室町1-2-6")
+        self.assertEqual((c1_stray.extra["prefecture"], c1_stray.extra["municipality"]), ("東京都", "中央区"))
+
+        # Category 2: Building OCR corruptions & unbalanced parens/tilde (with intact balanced parens preserved)
+        c2_semi = clean_address(";奈川県横浜行戸塚又戸塚町3922")
+        self.assertEqual((c2_semi.extra["prefecture"], c2_semi.extra["municipality"]), ("神奈川県", "横浜市戸塚区"))
+        c2_tilde = clean_address("台東区東上野2-1-17リーアネックスビ)~502")
+        self.assertEqual((c2_tilde.extra["prefecture"], c2_tilde.extra["municipality"]), ("東京都", "台東区"))
+        c2_paren = clean_address("名取市手倉田字諏訪609-1)")
+        self.assertEqual((c2_paren.extra["prefecture"], c2_paren.extra["municipality"]), ("宮城県", "名取市"))
+        c2_v = clean_address("東京都港区台場2-3-3サントリーリー)Vド")
+        self.assertEqual((c2_v.extra["prefecture"], c2_v.extra["municipality"]), ("東京都", "港区"))
+        self.assertEqual(
+            correct_address_ocr_errors("滋賀県草津市青地町299番1号(電気工事組合内)"),
+            "滋賀県草津市青地町299番1号(電気工事組合内)",
+        )
+
+        # Category 3: Diet Members' Office Buildings shorthand
+        for raw_kaikan in ("参議院議員会館1015号室", "衆議院第一議員会館405号室", "衆議院第議員会館703号室"):
+            ck = clean_address(raw_kaikan)
+            self.assertEqual((ck.extra["prefecture"], ck.extra["municipality"], ck.extra["town"]), ("東京都", "千代田区", "永田町"))
+
+        # Category 4: Prefecture OCR character misreads
+        c4_tokyo = clean_address("東凩都千代田区永田町2-2-1")
+        self.assertEqual((c4_tokyo.extra["prefecture"], c4_tokyo.extra["municipality"]), ("東京都", "千代田区"))
+        c4_hokkaido = clean_address("北海道市中央区北4条西4丁日ニュー幌ビル9F")
+        self.assertEqual((c4_hokkaido.extra["prefecture"], c4_hokkaido.extra["municipality"]), ("北海道", "札幌市中央区"))
+
+        # Category 5: Clipped prefecture suffixes (unique restore vs ambiguous prefix strip -> ABR)
+        self.assertEqual((clean_address("野県飯田市川路4825").extra["prefecture"],), ("長野県",))
+        self.assertEqual((clean_address("児島県薩摩川内市中郷3-65").extra["prefecture"],), ("鹿児島県",))
+        self.assertEqual((clean_address("都練馬区中村南2-12-1").extra["prefecture"],), ("東京都",))
+        self.assertEqual(correct_address_ocr_errors("川県能美市湯谷町ト185"), "能美市湯谷町ト185")
+        self.assertEqual((clean_address("川県能美市湯谷町ト185").extra["prefecture"],), ("石川県",))
+        self.assertEqual(correct_address_ocr_errors("府向日市森本町野田3-1"), "向日市森本町野田3-1")
+        self.assertEqual((clean_address("府向日市森本町野田3-1").extra["prefecture"],), ("京都府",))
+
+        # Category 6: Municipality / ward OCR misreads & nationwide-unique 1-char clipped municipalities
+        cases_cat6 = [
+            ("東京都十代出区水田町2-2-1", ("東京都", "千代田区", "永田町")),
+            ("東京都文頁区本駒込三丁目40-13", ("東京都", "文京区", "本駒込")),
+            ("新宿正市谷台町14-6-2", ("東京都", "新宿区", "市谷台町")),
+            ("代田区大手町2-3-1", ("東京都", "千代田区", "大手町")),
+            ("古屋市東区東新町1", ("愛知県", "名古屋市東区", "東新町")),
+            ("浜市旭区中白根2-3-8", ("神奈川県", "横浜市旭区", "中白根")),
+            ("都市中京区新烏丸通夷川下る", ("京都府", "京都市中京区", "新烏丸通夷川下る")),
+            ("香川県頁かがわ干湊14", ("香川県", "東かがわ市", "湊")),
+            ("富士林市若松町西1-1874-1", ("大阪府", "富田林市", "若松町西")),
+            ("徳島円北田宮1丁865", ("徳島県", "徳島市", "北田宮")),
+            ("福井テ花堂北2丁目22", ("福井県", "福井市", "花堂北")),
+            ("山口戸熊野町4-27", ("山口県", "山口市", "熊野町")),
+            ("取行戎町515-3", ("鳥取県", "鳥取市", "戎町")),
+        ]
+        for raw_addr, expected in cases_cat6:
+            res = clean_address(raw_addr)
+            self.assertEqual(
+                (res.extra["prefecture"], res.extra["municipality"], res.extra["town"]),
+                expected,
+                msg=f"Failed for {raw_addr!r}",
+            )
+
+        # Category 7: Banchi OCR misreads & unresolved string kanji->1000 prevention
+        self.assertEqual(correct_address_ocr_errors("東京都千代田区永田町ト11-1"), "東京都千代田区永田町1-11-1")
+        self.assertEqual(correct_address_ocr_errors("神奈川県横浜市鶴見区駒岡ト3ト53"), "神奈川県横浜市鶴見区駒岡1-3-1-53")
+        self.assertEqual(correct_address_ocr_errors("東京都千代田区永田町2ート2"), "東京都千代田区永田町2-1-2")
+
+        # False-positive / non-destruction guards
+        untouched_cases = (
+            "福岡県福岡市中央区地行4-3-2",
+            "杉並区高円寺北3-1-4",
+            "日置市伊集院町妙円寺1-117-6",
+            "大阪府大阪市大正区千島1-23",
+            "大分県大分市二又町3-3-1",
+            "京都市左京区吉田本町",
+            "府中市宮町1-1",
+            "石川県能美市湯谷町ト185",
+            "央区銀座8-13-1",
+            "田区両国2-10-14",
+        )
+        for sample in untouched_cases:
+            self.assertEqual(correct_address_ocr_errors(sample), sample)
+
+        unresolved_multi = clean_address("支出を受けた者の住所千葉県千葉市東京都千代田区")
+        self.assertNotIn("1000", unresolved_multi.cleaned_text)
+        self.assertIn("千葉県千葉市東京都千代田区", unresolved_multi.cleaned_text)
+
     def test_clean_name_corp_misreads_honorifics_and_entity_keys(self):
         for raw in ("(株)山田建設", "㈱山田建設", "株） 山田建設", "（株山田建設"):
             res = clean_name(raw)
