@@ -87,6 +87,7 @@ def init_schema(conn: sqlite3.Connection) -> None:
                 remarks TEXT,
                 raw_text TEXT,
                 confidence REAL,
+                page_category TEXT DEFAULT NULL,
                 cleaned_payer_or_payee TEXT DEFAULT '',
                 payer_entity_key TEXT DEFAULT '',
                 cleaned_address TEXT DEFAULT '',
@@ -116,6 +117,7 @@ def init_schema(conn: sqlite3.Connection) -> None:
 
         existing_cols = {r[1] for r in conn.execute("PRAGMA table_info(extracted_rows)").fetchall()}
         for col_name, col_def in (
+            ("page_category", "TEXT DEFAULT NULL"),
             ("cleaned_payer_or_payee", "TEXT DEFAULT ''"),
             ("payer_entity_key", "TEXT DEFAULT ''"),
             ("cleaned_address", "TEXT DEFAULT ''"),
@@ -310,44 +312,59 @@ def commit_page_result(
 ) -> int:
     """Atomically replace extracted_rows for job_id and mark page_job as done."""
     now = _utc_now()
+    er_cols = {r[1] for r in conn.execute("PRAGMA table_info(extracted_rows)").fetchall()}
+    has_page_cat = "page_category" in er_cols
     row_tuples: List[Tuple[Any, ...]] = []
     for r in rows:
         amt = _coerce_int_or_none(r.get("amount"))
         conf_raw = r.get("confidence")
         conf = float(conf_raw) if conf_raw is not None else None
-        row_tuples.append(
-            (
-                job_id,
-                file_id,
-                page_no,
-                r.get("section_type"),
-                r.get("item_name"),
-                amt,
-                r.get("date_str"),
-                r.get("payer_or_payee"),
-                r.get("address"),
-                r.get("occupation"),
-                r.get("remarks"),
-                r.get("raw_text"),
-                conf,
-            )
+        base_vals = (
+            job_id,
+            file_id,
+            page_no,
+            r.get("section_type"),
+            r.get("item_name"),
+            amt,
+            r.get("date_str"),
+            r.get("payer_or_payee"),
+            r.get("address"),
+            r.get("occupation"),
+            r.get("remarks"),
+            r.get("raw_text"),
+            conf,
         )
+        row_tuples.append(base_vals + (r.get("page_category"),) if has_page_cat else base_vals)
 
     with conn:
         conn.execute("DELETE FROM extracted_rows WHERE job_id = ?", (job_id,))
         if row_tuples:
-            conn.executemany(
-                """
-                INSERT INTO extracted_rows (
-                    job_id, file_id, page_no,
-                    section_type, item_name, amount, date_str,
-                    payer_or_payee, address, occupation, remarks,
-                    raw_text, confidence
+            if has_page_cat:
+                conn.executemany(
+                    """
+                    INSERT INTO extracted_rows (
+                        job_id, file_id, page_no,
+                        section_type, item_name, amount, date_str,
+                        payer_or_payee, address, occupation, remarks,
+                        raw_text, confidence, page_category
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    row_tuples,
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                row_tuples,
-            )
+            else:
+                conn.executemany(
+                    """
+                    INSERT INTO extracted_rows (
+                        job_id, file_id, page_no,
+                        section_type, item_name, amount, date_str,
+                        payer_or_payee, address, occupation, remarks,
+                        raw_text, confidence
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    row_tuples,
+                )
         conn.execute(
             """
             UPDATE page_jobs

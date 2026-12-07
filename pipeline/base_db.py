@@ -13,9 +13,16 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import unicodedata
 
 from download_seijishikin import strip_pdf_noise
-from .entity_id.registry import init_entity_schema
-from .extractor import OcrEngineProtocol, _is_non_form_attachment, extract_structured_form_page
-from .forms import _DATE_CELL_RE, _match_form_by_title, detect_form_number, extract_row_amount_candidates
+from .cleansing.name import clean_name
+from .entity_id.registry import init_entity_schema, register_or_get_entity
+from .extractor import OcrEngineProtocol, _is_non_form_attachment, _looks_like_usable_text, extract_structured_form_page
+from .forms import (
+    _DATE_CELL_RE,
+    _match_form_by_title,
+    classify_detail_page_category,
+    detect_form_number,
+    extract_row_amount_candidates,
+)
 from .validator import resolve_amounts_subset_sum
 
 
@@ -1424,6 +1431,7 @@ def _insert_detail_row(
     row_index: int,
     r: Dict[str, Any],
     now: str,
+    page_category: Optional[str] = None,
 ) -> None:
     conf = _clean_val(r.get("confidence"))
     cflags = _clean_val(r.get("confidence_flags"))
@@ -1491,15 +1499,25 @@ def _insert_detail_row(
         )
     elif form_no == 7:
         rk = _classify_row_kind(r, ("detail", "page_subtotal", "other_aggregate", "total"))
+        cat7 = _clean_val(r.get("donor_category")) or item or _clean_val(page_category)
+        if not cat7 and rk == "detail" and eid:
+            eid_s = str(eid)
+            if eid_s.startswith("D"):
+                cat7 = "政治団体"
+            elif eid_s.startswith(("P", "M")):
+                cat7 = "個人"
+            elif eid_s.startswith("U") or eid_s.isdigit():
+                cat7 = "法人その他の団体"
         base_conn.execute(
             "INSERT INTO form_07_donations(report_uid,file_id,job_id,page_no,row_index,confidence,confidence_flags,raw_text,extracted_at,row_kind,donor_category,donor_name_raw,amount,date_str,date_iso,address_raw,occupation_raw,remarks,cleaned_name,name_entity_key,cleaned_address,address_entity_key,postal_code,prefecture,cleaned_occupation,entity_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            meta + [rk, item, payer, amt, dstr, diso, addr, occ, rem] + el8,
+            meta + [rk, cat7, payer, amt, dstr, diso, addr, occ, rem] + el8,
         )
     elif form_no == 8:
         rk = _classify_row_kind(r, ("detail", "page_subtotal", "other_aggregate", "total"))
+        cat8 = item or _clean_val(page_category)
         base_conn.execute(
             "INSERT INTO form_08_donation_mediation(report_uid,file_id,job_id,page_no,row_index,confidence,confidence_flags,raw_text,extracted_at,row_kind,mediator_category,mediator_name_raw,amount,provided_date_str,provided_date_iso,collection_period,address_raw,occupation_raw,remarks,cleaned_name,name_entity_key,cleaned_address,address_entity_key,postal_code,prefecture,cleaned_occupation,entity_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            meta + [rk, item, payer, amt, dstr, diso, None, addr, occ, rem] + el8,
+            meta + [rk, cat8, payer, amt, dstr, diso, None, addr, occ, rem] + el8,
         )
     elif form_no == 9:
         rk = _classify_row_kind(r, ("detail", "page_subtotal", "total"))
@@ -1515,27 +1533,36 @@ def _insert_detail_row(
         )
     elif form_no == 11:
         rk = _classify_row_kind(r, ("detail", "page_subtotal", "total"))
+        cat11 = item or _clean_val(page_category)
         base_conn.execute(
             "INSERT INTO form_11_party_payments(report_uid,file_id,job_id,page_no,row_index,confidence,confidence_flags,raw_text,extracted_at,row_kind,party_name,payer_category,payer_name_raw,amount,date_str,date_iso,address_raw,occupation_raw,remarks,cleaned_name,name_entity_key,cleaned_address,address_entity_key,postal_code,prefecture,cleaned_occupation,entity_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            meta + [rk, None, item, payer, amt, dstr, diso, addr, occ, rem] + el8,
+            meta + [rk, None, cat11, payer, amt, dstr, diso, addr, occ, rem] + el8,
         )
     elif form_no == 12:
         rk = _classify_row_kind(r, ("detail", "page_subtotal", "total"))
+        cat12 = item or _clean_val(page_category)
         base_conn.execute(
             "INSERT INTO form_12_party_mediation(report_uid,file_id,job_id,page_no,row_index,confidence,confidence_flags,raw_text,extracted_at,row_kind,party_name,mediator_category,mediator_name_raw,amount,provided_date_str,provided_date_iso,collection_period,address_raw,occupation_raw,remarks,cleaned_name,name_entity_key,cleaned_address,address_entity_key,postal_code,prefecture,cleaned_occupation,entity_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            meta + [rk, None, item, payer, amt, dstr, diso, None, addr, occ, rem] + el8,
+            meta + [rk, None, cat12, payer, amt, dstr, diso, None, addr, occ, rem] + el8,
         )
     elif form_no == 14:
         rk = _classify_row_kind(r, ("detail", "page_subtotal", "other_aggregate", "total"))
+        cat14 = _clean_val(r.get("item_category")) or _clean_val(page_category)
         base_conn.execute(
             "INSERT INTO form_14_ordinary_expenses(report_uid,file_id,job_id,page_no,row_index,confidence,confidence_flags,raw_text,extracted_at,row_kind,item_category,purpose_raw,amount,date_str,date_iso,payee_name_raw,address_raw,remarks,cleaned_name,name_entity_key,cleaned_address,address_entity_key,postal_code,prefecture,cleaned_occupation,entity_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            meta + [rk, None, item, amt, dstr, diso, payer, addr, rem] + el8,
+            meta + [rk, cat14, item, amt, dstr, diso, payer, addr, rem] + el8,
         )
     elif form_no == 15:
         rk = _classify_row_kind(r, ("detail", "page_subtotal", "other_aggregate", "total"))
+        pcat15 = str(_clean_val(page_category) or "")
+        if "|" in pcat15:
+            cat15, sub15 = pcat15.split("|", 1)
+        else:
+            cat15 = _clean_val(r.get("item_category")) or (pcat15 or None)
+            sub15 = _clean_val(r.get("sub_category")) or (pcat15 or None)
         base_conn.execute(
             "INSERT INTO form_15_political_expenses(report_uid,file_id,job_id,page_no,row_index,confidence,confidence_flags,raw_text,extracted_at,row_kind,item_category,sub_category,purpose_raw,amount,date_str,date_iso,payee_name_raw,address_raw,remarks,cleaned_name,name_entity_key,cleaned_address,address_entity_key,postal_code,prefecture,cleaned_occupation,entity_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            meta + [rk, None, None, item, amt, dstr, diso, payer, addr, rem] + el8,
+            meta + [rk, cat15, sub15, item, amt, dstr, diso, payer, addr, rem] + el8,
         )
     elif form_no == 16:
         rk = _classify_row_kind(r, ("detail", "page_subtotal", "total"))
@@ -2014,6 +2041,94 @@ def _reconcile_report_cross_forms(t_conn: sqlite3.Connection, report_uid: int) -
                 t_conn.execute(f"UPDATE {target_tbl} SET confidence_flags = ? WHERE report_uid = ?", (upd, report_uid))
                 t_conn.execute("UPDATE page_jobs SET needs_review = 1 WHERE job_id = ?", (cur_r["job_id"],))
 
+    # --- C. Infer missing detail categories (donor_category / item_category) from summary totals ---
+    if f2_cur is not None:
+        don_opts = [
+            (lbl, int(f2_cur[col]))
+            for col, lbl in (
+                ("donation_individual", "個人"),
+                ("donation_corp", "法人その他の団体"),
+                ("donation_political_org", "政治団体"),
+            )
+            if f2_cur[col] is not None and int(f2_cur[col]) > 0
+        ]
+        if len(don_opts) == 1:
+            t_conn.execute(
+                "UPDATE form_07_donations SET donor_category = ? WHERE report_uid = ? AND COALESCE(donor_category, '') = ''",
+                (don_opts[0][0], report_uid),
+            )
+        else:
+            don_by_amt = {amt: lbl for lbl, amt in don_opts if sum(1 for _, a in don_opts if a == amt) == 1}
+            for jrow in t_conn.execute(
+                "SELECT job_id, SUM(COALESCE(amount, 0)) AS s FROM form_07_donations WHERE report_uid = ? AND row_kind IN ('detail', 'other_aggregate') AND COALESCE(donor_category, '') = '' GROUP BY job_id",
+                (report_uid,),
+            ).fetchall():
+                lbl = don_by_amt.get(int(jrow["s"] or 0))
+                if lbl:
+                    t_conn.execute(
+                        "UPDATE form_07_donations SET donor_category = ? WHERE report_uid = ? AND job_id = ? AND COALESCE(donor_category, '') = ''",
+                        (lbl, report_uid, int(jrow["job_id"])),
+                    )
+
+    exp_src = f13_cur if f13_cur is not None else f2_cur
+    if exp_src is not None:
+        ord_opts = [
+            (lbl, int(exp_src[col]))
+            for col, lbl in (
+                ("exp_utility", "光熱水費"),
+                ("exp_supplies", "備品・消耗品費"),
+                ("exp_office", "事務所費"),
+            )
+            if exp_src[col] is not None and int(exp_src[col]) > 0
+        ]
+        if len(ord_opts) == 1:
+            t_conn.execute(
+                "UPDATE form_14_ordinary_expenses SET item_category = ? WHERE report_uid = ? AND COALESCE(item_category, '') = ''",
+                (ord_opts[0][0], report_uid),
+            )
+        else:
+            ord_by_amt = {amt: lbl for lbl, amt in ord_opts if sum(1 for _, a in ord_opts if a == amt) == 1}
+            for jrow in t_conn.execute(
+                "SELECT job_id, SUM(COALESCE(amount, 0)) AS s FROM form_14_ordinary_expenses WHERE report_uid = ? AND row_kind IN ('detail', 'other_aggregate') AND COALESCE(item_category, '') = '' GROUP BY job_id",
+                (report_uid,),
+            ).fetchall():
+                lbl = ord_by_amt.get(int(jrow["s"] or 0))
+                if lbl:
+                    t_conn.execute(
+                        "UPDATE form_14_ordinary_expenses SET item_category = ? WHERE report_uid = ? AND job_id = ? AND COALESCE(item_category, '') = ''",
+                        (lbl, report_uid, int(jrow["job_id"])),
+                    )
+
+        pol_opts = [
+            (lbl, int(exp_src[col]))
+            for col, lbl in (
+                ("exp_org_activity", "組織活動費"),
+                ("exp_election", "選挙関係費"),
+                ("exp_business_total", "機関紙誌の発行その他の事業費"),
+                ("exp_research", "調査研究費"),
+                ("exp_grants", "寄附・交付金"),
+                ("exp_other", "その他の経費"),
+            )
+            if exp_src[col] is not None and int(exp_src[col]) > 0
+        ]
+        if len(pol_opts) == 1:
+            t_conn.execute(
+                "UPDATE form_15_political_expenses SET item_category = ?, sub_category = COALESCE(NULLIF(sub_category, ''), ?) WHERE report_uid = ? AND COALESCE(item_category, '') = ''",
+                (pol_opts[0][0], pol_opts[0][0], report_uid),
+            )
+        else:
+            pol_by_amt = {amt: lbl for lbl, amt in pol_opts if sum(1 for _, a in pol_opts if a == amt) == 1}
+            for jrow in t_conn.execute(
+                "SELECT job_id, SUM(COALESCE(amount, 0)) AS s FROM form_15_political_expenses WHERE report_uid = ? AND row_kind IN ('detail', 'other_aggregate') AND COALESCE(item_category, '') = '' GROUP BY job_id",
+                (report_uid,),
+            ).fetchall():
+                lbl = pol_by_amt.get(int(jrow["s"] or 0))
+                if lbl:
+                    t_conn.execute(
+                        "UPDATE form_15_political_expenses SET item_category = ?, sub_category = COALESCE(NULLIF(sub_category, ''), ?) WHERE report_uid = ? AND job_id = ? AND COALESCE(item_category, '') = ''",
+                        (lbl, lbl, report_uid, int(jrow["job_id"])),
+                    )
+
 
 def sync_batch_db_to_base_db(
     batch_db_path: str,
@@ -2268,6 +2383,24 @@ def sync_batch_db_to_base_db(
                         cover_data["org_name_raw"] = meta["org_name_listed"]
                     if not cover_data.get("fiscal_year"):
                         cover_data["fiscal_year"] = meta["fiscal_year"]
+                    if not cover_data.get("org_entity_id"):
+                        org_nm_clean = re.sub(r"__\d+$", "", str(cover_data.get("org_name_raw") or meta.get("org_name_listed") or "").strip())
+                        if org_nm_clean:
+                            cl_org = clean_name(org_nm_clean)
+                            org_eid = register_or_get_entity(
+                                t_conn,
+                                entity_type="political_org",
+                                canonical_name=cl_org.cleaned_text or org_nm_clean,
+                                entity_key=cl_org.entity_key or org_nm_clean,
+                                prefecture=str(cover_data.get("office_prefecture") or ""),
+                                pref_code=meta["pref_code"],
+                                is_private=True,
+                            )
+                            cover_data["org_entity_id"] = org_eid
+                            t_conn.execute(
+                                "UPDATE base_reports SET org_entity_id = ? WHERE report_uid = ? AND COALESCE(org_entity_id, '') = ''",
+                                (org_eid, report_uid),
+                            )
                     _insert_cover_row(t_conn, report_uid, base_file_id, base_job_id, pno, cover_data, now)
                     stats["fixed_forms"] += 1
 
@@ -2403,8 +2536,35 @@ def sync_batch_db_to_base_db(
                     stats["fixed_forms"] += 1
 
                 elif form_no is not None and form_no > 0 and p_rows:
+                    page_cat = next((str(pr.get("page_category") or "").strip() for pr in p_rows if pr.get("page_category")), None)
+                    if not page_cat and form_no in (7, 8, 11, 12, 14, 15) and pdf_exists:
+                        try:
+                            import pdfplumber as _pdfplumber_cat
+                            import pypdfium2 as _pdfium_cat
+                            import numpy as _np_cat
+
+                            with _pdfplumber_cat.open(pf["file_path"]) as _pdoc_c:
+                                if 1 <= pno <= len(_pdoc_c.pages):
+                                    _pp = _pdoc_c.pages[pno - 1]
+                                    _top_txt = _pp.crop((0, 0, _pp.width, _pp.height * 0.28)).extract_text() or ""
+                                    if _top_txt.strip() and _looks_like_usable_text(_top_txt):
+                                        page_cat = classify_detail_page_category(form_no, _top_txt)
+                            if not page_cat and ocr_engine is not None:
+                                _pdf_c = _pdfium_cat.PdfDocument(pf["file_path"])
+                                try:
+                                    if 1 <= pno <= len(_pdf_c):
+                                        _bmp = _pdf_c[pno - 1].render(scale=min(dpi, 220) / 72.0)
+                                        _img = _np_cat.ascontiguousarray(_np_cat.array(_bmp.to_pil().convert("RGB"))[:, :, ::-1])
+                                        _ih, _iw = _img.shape[:2]
+                                        _hdr_txt, _ = ocr_engine.recognize_region(_img[int(_ih * 0.04) : int(_ih * 0.25), int(_iw * 0.35) : _iw])
+                                        if _hdr_txt:
+                                            page_cat = classify_detail_page_category(form_no, _hdr_txt)
+                                finally:
+                                    _pdf_c.close()
+                        except Exception:
+                            pass
                     for r_idx, pr in enumerate(p_rows):
-                        _insert_detail_row(t_conn, form_no, report_uid, base_file_id, base_job_id, pno, r_idx, pr, now)
+                        _insert_detail_row(t_conn, form_no, report_uid, base_file_id, base_job_id, pno, r_idx, pr, now, page_category=page_cat)
                         stats["detail_rows"] += 1
 
             _reconcile_report_cross_forms(t_conn, report_uid)

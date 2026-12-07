@@ -2180,13 +2180,161 @@ def normalize_and_validate_date(date_str: Optional[str]) -> str:
     return ''
 
 
+MASTER_COLUMN_LOGICAL_NAMES: Dict[str, str] = {
+    'pref_code': 'JIS都道府県コード',
+    'pref_name': '都道府県・届出先名',
+    'region': '地方区分',
+    'source_url_id': '公開URL連番ID',
+    'fiscal_year': '対象会計年度',
+    'category': '区分・費目',
+    'status': '公開状態',
+    'published_date': '公表日',
+    'page_type': '遷移ルール種別',
+    'target_url': '対象URL',
+    'sub_url': 'サブURL',
+    'notes': '備考',
+    'updated_at': '最終更新日時',
+    'politician_id': '国会議員連番ID',
+    'diet_member_id': '国会議員ID',
+    'name': '議員氏名',
+    'furigana': 'ふりがな',
+    'office_type': '公職種別',
+    'house': '議院',
+    'constituency': '選挙区',
+    'party': '会派・政党',
+    'elections': '当選回数',
+    'gender': '性別',
+    'profile_url': '公式プロフィールURL',
+    'entity_id': '13桁統合エンティティID',
+    'org_id': '政治団体ID',
+    'org_name': '政治団体名',
+    'org_category': '政治団体区分',
+    'law_clause': '適用号数',
+    'representative_name': '代表者氏名',
+    'treasurer_name': '会計責任者氏名',
+    'source_pdf_name': '参照PDFファイル名',
+    'org_source_pdf_name': '原本PDFファイル名',
+    'link_id': '紐づけ連番ID',
+    'is_primary': '主紐づけフラグ',
+    'match_status': '名寄せ判定状態',
+    'ocr_verified': 'OCR検算状態',
+    'source_candidate_name': '照合候補氏名',
+    'created_at': '登録日時',
+    'party_link_id': '政党紐づけID',
+    'party_id': '政党ID',
+    'link_source': '紐づけ由来',
+    'confidence': '確信度',
+    'matched_rule': '一致ルール',
+    'is_verified': '確認済みフラグ',
+    'party_name': '政党略称',
+    'official_name': '政党正式名称',
+    'color_hex': '公式HEXカラー',
+    'report_id': '収支報告書ID',
+    'carry_over_prev': '前年からの繰越額',
+    'income_current_year': '本年の収入額',
+    'total_income': '収入総額',
+    'total_expense': '支出総額',
+    'carry_over_next': '翌年への繰越額',
+    'pdf_url': 'PDF公表URL',
+    'local_pdf_path': 'ローカルPDFパス',
+    'parse_status': '解析ステータス',
+    'verified_status': '検算ステータス',
+    'page_used': '参照ページ番号',
+    'parsed_at': '解析完了日時',
+    'grant_expense_total': '寄附・交付金総括額',
+    'grant_expense_itemized_total': '寄附・交付金明細合計',
+    'grant_expense_other_total': '寄附・交付金その他合計',
+    'grant_reconcile_status': '交付金突合状態',
+    'expense_reconcile_status': '全支出突合状態',
+    'donor_id': '寄附者ID',
+    'donor_key': '寄附者匿名一意キー',
+    'donor_type': '寄附者区分',
+    'donor_name': '寄附者氏名・名称',
+    'full_address': '寄附者詳細住所（非公開）',
+    'office_address': '事務所所在地（法人・政治団体のみ）',
+    'prefecture': '都道府県',
+    'occupation_raw': '職業（原文）',
+    'occupation_category': '職業代表カテゴリ',
+    'org_donor_type': '寄附者区分（原票）',
+    'org_donor_name': '寄附者名（原票）',
+    'org_occupation_raw': '職業（原票）',
+    'income_id': '収入明細ID',
+    'payer_name': '寄附者名',
+    'payer_address': '寄附者住所（非公開）',
+    'payer_prefecture': '寄附者都道府県',
+    'payer_occupation': '寄附者職業',
+    'org_payer_name': '寄附者名（原票）',
+    'org_payer_occupation': '職業（原票）',
+    'org_transaction_date': '取引日付（原票）',
+    'transaction_date': '取引日付（正規化）',
+    'amount': '金額（円）',
+    'donor_entity_id': '寄附者13桁統合ID',
+    'expense_id': '支出明細ID',
+    'expense_group': '支出大区分',
+    'sub_category': '補助細目',
+    'purpose': '支出の目的',
+    'payee_name': '支出先名',
+    'payee_address': '支出先住所（非公開）',
+    'payee_prefecture': '支出先都道府県',
+    'recipient_type': '受領者区分',
+    'recipient_org_id': '支出先政治団体ID',
+    'is_other_aggregate': 'その他集約フラグ',
+    'org_payee_name': '支出先名（原票）',
+    'payee_entity_id': '支出先13桁統合ID',
+    'prefix': 'IDプレフィックス',
+    'next_seq': '次回連番',
+    'entity_type': 'エンティティ種別',
+    'canonical_name': '代表表記名',
+    'entity_key': '照合キー',
+    'occupation': '職業',
+    'corporate_number': '法人番号（13桁）',
+    'private_address_key': '非公開住所照合キー',
+    'merged_into_id': '統合先ID',
+    'old_entity_id': '旧13桁ID',
+    'new_entity_id': '新13桁ID',
+    'reason': '統合理由',
+    'merged_at': '統合日時',
+    'politician_name': '国会議員氏名',
+    'org_count': '関連団体数',
+    'sum_income_current_year': '本年収入合計',
+    'sum_total_income': '収入総額合計',
+    'sum_total_expense': '支出総額合計',
+    'sum_carry_over_next': '翌年繰越合計',
+    'filing_authority': '届出先',
+    'total_amount': '合計金額',
+    'gift_count': '寄附回数',
+    'unique_donors': 'ユニーク寄附者数',
+    'avg_amount_per_donor': '1人あたり平均寄附額',
+    'detail_total_sum': '明細合計額',
+    'detail_itemized_sum': '個別明細合計額',
+    'detail_other_sum': 'その他集約額',
+    'detail_itemized_count': '個別明細件数',
+    'grant_diff': '交付金差額',
+    'flow_direction': '資金フロー方向',
+    'counterparty_type': '相手方区分',
+    'counterparty_name': '相手方名称',
+    'counterparty_org_id': '相手方団体ID',
+    'counterparty_prefecture': '相手方都道府県',
+    'link_type': '紐づけ種別',
+    'party_official_name': '政党正式名称',
+    'party_link_source': '政党紐づけ由来',
+    'party_link_confidence': '政党紐づけ確信度',
+    'party_matched_rule': '政党一致ルール',
+    'party_is_verified': '政党紐づけ確認済みフラグ',
+    'politician_house': '議員議院',
+    'politician_party': '議員会派',
+    'politician_match_status': '議員一致判定状態',
+}
+
+
 def export_db_to_csv(
     db_path: str = DEFAULT_PUBLIC_DB_PATH,
     out_dir: str = DEFAULT_CSV_DIR,
     include_views: bool = True,
 ) -> Dict[str, int]:
     """
-    SQLite DB 内の全テーブル（および任意でビュー）を UTF-8 (BOM付) CSV ファイルへアトミックに出力する。
+    SQLite DB 内の全テーブル（および任意でビュー）を AGENTS.md 第6章準拠の
+    2 行ヘッダ（1行目物理名・2行目日本語論理名）・NULL明示・UTF-8 BOM 形式 CSV へアトミックに出力する。
     """
     os.makedirs(out_dir, exist_ok=True)
     conn = sqlite3.connect(db_path)
@@ -2202,19 +2350,23 @@ def export_db_to_csv(
         ]
         for name in objs:
             cur = conn.execute(f'SELECT * FROM "{name}"')
-            headers = [desc[0] for desc in (cur.description or [])]
+            headers_phys = [desc[0] for desc in (cur.description or [])]
+            if not headers_phys:
+                headers_phys = [c[1] for c in conn.execute(f'PRAGMA table_info("{name}")').fetchall()]
+            headers_log = [MASTER_COLUMN_LOGICAL_NAMES.get(h, h) for h in headers_phys]
             csv_path = os.path.join(out_dir, f'{name}.csv')
             tmp_path = csv_path + '.tmp'
             row_cnt = 0
             with open(tmp_path, 'w', encoding='utf-8-sig', newline='') as f:
                 writer = csv.writer(f)
-                if headers:
-                    writer.writerow(headers)
+                if headers_phys:
+                    writer.writerow(headers_phys)
+                    writer.writerow(headers_log)
                 for row in cur:
-                    writer.writerow([row[h] if row[h] is not None else '' for h in headers])
+                    writer.writerow(['NULL' if row[h] is None else str(row[h]) for h in headers_phys])
                     row_cnt += 1
             try:
-                os.replace(tmp_path, csv_path)
+                _safe_replace(tmp_path, csv_path)
                 counts[name] = row_cnt
             except PermissionError:
                 try:
@@ -2303,6 +2455,8 @@ def main():
     parser.add_argument('--pages-csv', default=DEFAULT_PAGES_CSV, help='R7_Pages.csv パス')
     parser.add_argument('--r7-list', default=DEFAULT_R7_LIST_CSV, help='2025_download_list.csv パス')
     parser.add_argument('--import-r7-list', action='store_true', help='2025_download_list.csv の全国R7対象団体も非公開DBへ取込む')
+    parser.add_argument('--sync-from-base-db', default=None, help='基本DB (base.db) から統合マスターDB (非公開/公開二層) へ ETL 同期する')
+    parser.add_argument('--allow-incomplete-parts', action='store_true', help='分冊未揃い/未完了頁が残る報告書も基本DB ETL に含める')
     parser.add_argument('--export-only', action='store_true', help='既存非公開DBから公開DBと seijishikin_donors.js のみ再生成する')
     parser.add_argument('--full-public-db', action='store_true', help='公開DBに未解析レコードも含める')
     parser.add_argument('--export-csv', nargs='?', const=DEFAULT_CSV_DIR, default=None, help='公開DBの全テーブル・ビューをCSVへ出力する')
@@ -2327,6 +2481,23 @@ def main():
             'small_amount_count': rep['small_amount_count'],
             'katakana_noise_count': rep['katakana_noise_count'],
         }, ensure_ascii=False))
+        return
+
+    if args.sync_from_base_db:
+        from pipeline.master_etl import sync_base_db_to_master_db
+        etl_stats = sync_base_db_to_master_db(
+            base_db_path=args.sync_from_base_db,
+            private_db_path=args.private_db,
+            public_db_path=args.public_db,
+            data_js_path=args.data_js,
+            pages_csv_path=args.pages_csv,
+            donors_js_path=args.donors_js,
+            export_csv_dir=args.export_csv,
+            export_private_csv_dir=args.export_private_csv,
+            require_complete_parts=not args.allow_incomplete_parts,
+            linked_or_parsed_only=not args.full_public_db,
+        )
+        print(f"[基本DB->統合マスターDB ETL完了] {json.dumps(etl_stats, ensure_ascii=False)}")
         return
 
     if args.export_csv is not None:
