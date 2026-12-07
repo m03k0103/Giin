@@ -681,7 +681,7 @@ def main() -> None:
             c_chk.close()
         master_priv = str(prod_priv)
         master_pub = str(prod_pub)
-        donors_js = pfdb.DEFAULT_DONORS_JS
+        donors_js = pfdb.DEFAULT_DONORS_JS_PATH
 
     # Stage 1: Inventory & Pass 1 Core selection
     print("[STAGE 1] Loading full 55k+ PDF inventory & selecting Pass 1 Core...", flush=True)
