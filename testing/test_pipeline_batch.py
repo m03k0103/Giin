@@ -38,6 +38,8 @@ from pipeline.extractor import (
     _clean_parseq_tail_loops,
     _looks_like_usable_text,
     _parse_grid_rows,
+    _split_horizontal_text_bands,
+    compute_band_strikethrough_score,
     detect_red_stamp,
     detect_table_cells,
     is_garbled_scanner_text,
@@ -46,6 +48,7 @@ from pipeline.extractor import (
 from pipeline.validator import (
     extract_amount_candidates,
     normalize_text,
+    split_unstruck_and_struck,
     validate_page_rows,
 )
 from run_batch import run_batch
@@ -752,6 +755,46 @@ class PipelineBatchTest(unittest.TestCase):
                     c.close()
 
             self.assertEqual(_fetch_rows(db_cpu), _fetch_rows(db_npu))
+
+    def test_strikethrough_band_detection_and_single_band_non_interference(self):
+        """Drop 59 (CR-OQ-11): 2-band strikethrough tagging without altering clean 1-band cells."""
+        font = ImageFont.truetype(r"C:\Windows\Fonts\msgothic.ttc", 22)
+
+        # 1. Clean 1-band cell must have low middle density and zero ⟦STRIKE:...⟧ tags
+        clean_pil = Image.new("RGB", (260, 44), "white")
+        ImageDraw.Draw(clean_pil).text((18, 10), "8 2 8", fill="black", font=font)
+        clean_bgr = cv2.cvtColor(np.array(clean_pil), cv2.COLOR_RGB2BGR)
+        self.assertLess(compute_band_strikethrough_score(clean_bgr), 0.60)
+        bands_clean = _split_horizontal_text_bands(clean_bgr)
+        self.assertEqual(len(bands_clean), 1)
+
+        # 2. Stacked 2-band cell: upper unstruck "8 2 8", lower "8 6 8" crossed by horizontal line
+        st_pil = Image.new("RGB", (260, 82), "white")
+        st_draw = ImageDraw.Draw(st_pil)
+        st_draw.text((20, 6), "8 2 8", fill="black", font=font)
+        st_draw.text((20, 46), "8 6 8", fill="black", font=font)
+        st_draw.line([(8, 57), (252, 57)], fill="black", width=3)
+        st_bgr = cv2.cvtColor(np.array(st_pil), cv2.COLOR_RGB2BGR)
+
+        eng = NdlOcrEngine(device="cpu")
+        txt, _ = eng.recognize_cell(st_bgr)
+        self.assertIn("⟦STRIKE:", txt)
+        unstruck, struck = split_unstruck_and_struck(txt)
+        self.assertTrue(unstruck.strip())
+        self.assertTrue(struck.strip())
+        self.assertEqual(normalize_text("R7/6/23\n⟦STRIKE:R7/6/30⟧"), "R7/6/23")
+
+        # 3. Fused 2-line image where bottom stroke connects vertically to lower line's strikethrough
+        fused_pil = Image.new("RGB", (260, 76), "white")
+        fd = ImageDraw.Draw(fused_pil)
+        fd.text((20, 8), "8 2 8", fill="black", font=font)
+        fd.text((20, 40), "8 6 8", fill="black", font=font)
+        fd.line([(8, 51), (252, 51)], fill="black", width=3)
+        # Single thin accidental bridge pixel column connecting top & bottom band
+        fd.line([(120, 26), (120, 42)], fill="black", width=1)
+        fused_bgr = cv2.cvtColor(np.array(fused_pil), cv2.COLOR_RGB2BGR)
+        fused_bands = _split_horizontal_text_bands(fused_bgr)
+        self.assertEqual(len(fused_bands), 2)
 
 
 if __name__ == "__main__":

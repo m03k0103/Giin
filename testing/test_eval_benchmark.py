@@ -14,6 +14,7 @@ if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
 from scripts.eval_base_db_benchmark import (  # noqa: E402
+    apply_gt_overrides,
     compare_benchmark_results,
     evaluate_base_db,
     load_ground_truth_pool,
@@ -341,6 +342,15 @@ class EvalBenchmarkTest(unittest.TestCase):
 
             rc = main(["--reuse-base-db", base_db, "--out-dir", out_dir, "--compare", baseline_path, "--fail-on-regression"])
             self.assertEqual(rc, 1)
+
+            # GT overrides helper check
+            ov_path = os.path.join(tmp, "overrides.json")
+            with open(ov_path, "w", encoding="utf-8") as fh:
+                json.dump({"102": {"total_income": 999, "carry_over_next": 888}}, fh)
+            updated_items = apply_gt_overrides(items, ov_path)
+            self.assertEqual(updated_items[1]["total_income"], 999)
+            self.assertEqual(updated_items[1]["carry_over_next"], 888)
+            self.assertTrue(updated_items[1].get("gt_override_applied"))
 
 
 if __name__ == "__main__":

@@ -9,7 +9,7 @@ import unicodedata
 
 import numpy as np
 
-from .validator import extract_amount_candidates, normalize_text
+from .validator import extract_amount_candidates, normalize_text, split_unstruck_and_struck, strip_strikethrough_tags
 
 
 _DEFAULT_FORM_SPECS: Dict[int, Dict[str, Any]] = {
@@ -241,7 +241,7 @@ _CELL_HEADER_NOISE_RE = re.compile(r"(?:行番号|号番号|金額|年月日|単
 
 
 def _extract_digits_from_cell(raw: str, strip_units: bool = True) -> Optional[str]:
-    raw_str = unicodedata.normalize("NFKC", raw or "").strip()
+    raw_str = unicodedata.normalize("NFKC", strip_strikethrough_tags(raw)).strip()
     if not raw_str:
         return None
     cell_digits_parts: List[str] = []
@@ -261,7 +261,7 @@ def _extract_digits_from_cell(raw: str, strip_units: bool = True) -> Optional[st
         if strip_units:
             norm = _CELL_HEADER_NOISE_RE.sub(" ", norm)
             norm = re.sub(r"(?:千億|十億|十例|百万|万百|日力|日\)|[百千万干チ円])", "", norm)
-            norm = re.sub(r"^[HTf]\s+(?=\d)", "", norm.strip())
+            norm = re.sub(r"^(?:[HTf日白])\s+(?=\d)", "", norm.strip())
         # Only map box-line OCR I/l -> 1 when real digits exist on the same line
         cleaned = norm.replace("I", "1").replace("l", "1") if re.search(r"\d", norm) else norm
         cleaned = re.sub(r"[\s\.,\-ー―_¥￥円/|｜\[\]\(\)\{\}'’\"`]+", "", cleaned)
@@ -273,6 +273,13 @@ def _extract_digits_from_cell(raw: str, strip_units: bool = True) -> Optional[st
             digits_only = re.sub(r"[^\d]", "", cleaned)
             if digits_only and len(digits_only) >= len(cleaned) * 0.7:
                 cell_digits_parts.append(digits_only)
+    if (
+        len(cell_digits_parts) >= 2
+        and "," not in raw_str
+        and len(cell_digits_parts[0]) == 3
+        and sum(len(p) for p in cell_digits_parts) > 3
+    ):
+        return cell_digits_parts[0]
     return "".join(cell_digits_parts) if cell_digits_parts else None
 
 
@@ -281,10 +288,10 @@ def join_split_amount_cells(cells: List[str], allow_zero: bool = False) -> Optio
     joined_digits: List[str] = []
     seen_yen_box = False
     raw_cells_kept: List[str] = []
-    for raw in cells:
+    clean_cells = [unicodedata.normalize("NFKC", strip_strikethrough_tags(r)).strip() for r in cells]
+    for idx_c, raw_str in enumerate(clean_cells):
         if seen_yen_box:
             break
-        raw_str = unicodedata.normalize("NFKC", raw or "").strip()
         if not raw_str:
             continue
         # Stop before right-margin remark amounts like '600,000円' when left split boxes already parsed an amount
@@ -325,7 +332,18 @@ def join_split_amount_cells(cells: List[str], allow_zero: bool = False) -> Optio
             # 1) Standalone '0' is never followed by right-margin footnote digits ('0 | 1 2' -> 0)
             if joined_digits == ["0"]:
                 break
-            # 2) Allow split low-order zeros ('5 | 0 0 0 | 0 0 | 0' -> '00'+'0'='000'), else stop at <3-digit note noise
+            # 2) Allow split low-order 3-digit box (e.g. '00'+'0'='000', or split '9 5' | '8' = '958'), else stop at <3-digit note noise
+            if (
+                len(joined_digits) >= 2
+                and any(len(x) == 3 and set(x) != {"1"} for x in joined_digits[:-1])
+                and len(joined_digits[-1]) in (1, 2)
+                and len(d_str) == 3 - len(joined_digits[-1])
+                and "," not in raw_str
+            ):
+                joined_digits[-1] = joined_digits[-1] + d_str
+                raw_cells_kept[-1] = f"{raw_cells_kept[-1]} {raw_str}"
+                seen_yen_box = True
+                continue
             if (
                 len(joined_digits) >= 2
                 and any(len(x) == 3 for x in joined_digits)
@@ -338,10 +356,14 @@ def join_split_amount_cells(cells: List[str], allow_zero: bool = False) -> Optio
                     joined_digits.append(d_str)
                     raw_cells_kept.append(raw_str)
                     continue
-                if set(d_str) == {"0"} and len(d_str) == 1 and joined_digits[-1] == "00":
-                    joined_digits[-1] = "000"
-                    raw_cells_kept[-1] = f"{raw_cells_kept[-1]} {raw_str}"
-                    continue
+                if seen_yen_box is False and len(d_str) in (1, 2):
+                    nxt_raw = next((c for c in clean_cells[idx_c + 1 :] if c), None)
+                    if nxt_raw and re.fullmatch(r"[\d\s\|Iｌ円]+", nxt_raw) and not _EMPTY_MILLION_HDR_RE.match(re.sub(r"\s+", "", nxt_raw)):
+                        nxt_d = _extract_digits_from_cell(nxt_raw, strip_units=True)
+                        if nxt_d and len(d_str) + len(nxt_d) == 3:
+                            joined_digits.append(d_str)
+                            raw_cells_kept.append(raw_str)
+                            continue
                 break
             joined_digits.append(d_str)
             raw_cells_kept.append(raw_str)
@@ -446,7 +468,8 @@ def extract_row_amount_candidates(
         if val not in cands:
             cands.append(val)
 
-    cell_list = list(cells)
+    raw_cell_list = list(cells)
+    cell_list = [strip_strikethrough_tags(c) for c in raw_cell_list]
     _add(join_split_amount_cells(cell_list, allow_zero=allow_zero))
 
     # Collect formatted amounts within each cell (handles double-strikethrough multi-value and clipped/typo comma cells)
@@ -530,15 +553,39 @@ def extract_row_amount_candidates(
             if mc in (2, 3) and re.fullmatch(r"[\s○〇|｜]+", rs):
                 d = "0" * mc
         if d:
+            if (
+                len(boxes) >= 2
+                and len(boxes[-1]) in (1, 2)
+                and len(d) == 3 - len(boxes[-1])
+                and "," not in rs
+            ):
+                boxes[-1] = boxes[-1] + d
+                box_raws[-1] = f"{box_raws[-1]} {rs}"
+                seen_yen = True
+                continue
             if len(boxes) >= 2 and any(len(x) == 3 for x in boxes) and len(boxes[-1]) == 3 and len(d) < 3 and "," not in rs and "円" not in rs:
                 if set(d) == {"0"} and len(d) == 2:
                     boxes.append(d)
                     box_raws.append(rs)
                     continue
-                if set(d) == {"0"} and len(d) == 1 and boxes[-1] == "00":
-                    boxes[-1] = "000"
-                    box_raws[-1] = f"{box_raws[-1]} {rs}"
-                    continue
+                boxes_nxt = None
+                cur_pos = clean_cell_list.index(raw) if raw in clean_cell_list else -1
+                if cur_pos >= 0:
+                    for c_after in clean_cell_list[cur_pos + 1 :]:
+                        cn = unicodedata.normalize("NFKC", c_after or "").strip()
+                        if cn:
+                            boxes_nxt = cn
+                            break
+                if (
+                    boxes_nxt
+                    and re.fullmatch(r"[\d\s\|Iｌ円]+", boxes_nxt)
+                    and not _EMPTY_MILLION_HDR_RE.match(re.sub(r"\s+", "", boxes_nxt))
+                ):
+                    nxt_d2 = _extract_digits_from_cell(boxes_nxt, strip_units=True)
+                    if nxt_d2 and len(d) + len(nxt_d2) == 3:
+                        boxes.append(d)
+                        box_raws.append(rs)
+                        continue
                 break
             boxes.append(d)
             box_raws.append(rs)
@@ -584,11 +631,30 @@ def extract_row_amount_candidates(
         rem4 = (boxes[0][1:] + "".join(boxes[1:])).lstrip("0")
         if rem4:
             _add(int(rem4))
+    if (
+        include_summary_trims
+        and len(boxes) >= 2
+        and len(boxes[-1]) == 4
+        and "1" in boxes[-1]
+        and all(len(b) <= 3 for b in boxes[:-1])
+    ):
+        for k_1, ch_1 in enumerate(boxes[-1]):
+            if ch_1 == "1":
+                alt3 = boxes[-1][:k_1] + boxes[-1][k_1 + 1 :]
+                rem_mid1 = ("".join(boxes[:-1]) + alt3).lstrip("0")
+                if rem_mid1:
+                    _add(int(rem_mid1))
 
     if include_summary_trims:
         for base_v in list(cands):
             if base_v >= 100:
                 _add(base_v // 10)
+        if any("⟦STRIKE:" in str(rc or "") for rc in raw_cell_list):
+            alt_struck_cells: List[str] = []
+            for rc in raw_cell_list:
+                unst, st = split_unstruck_and_struck(str(rc or ""))
+                alt_struck_cells.append(st if st.strip() else unst)
+            _add(join_split_amount_cells(alt_struck_cells, allow_zero=allow_zero))
     return cands
 
 
@@ -782,6 +848,7 @@ def _extract_summary_half_row(
             if (
                 re.search(r"\d{2,}|\d,\s*\d", tc)
                 or re.fullmatch(r"[0-9゜\u309a°〇○|｜]+", tc)
+                or bool(re.match(r"^\d+(?:\s|$)", unicodedata.normalize("NFKC", tj).strip()))
                 or "円" in tc
                 or _EMPTY_MILLION_HDR_RE.match(tc)
                 or tc in ("十億", "千", "千億", "千円")
@@ -795,8 +862,16 @@ def _extract_summary_half_row(
         break
 
     amt: Optional[int] = None
+    cands_out: List[int] = []
     if label_idx + 1 < len(texts):
         amt = join_split_amount_cells(texts[label_idx + 1 :], allow_zero=True)
+        if amt is not None:
+            cands_out.append(amt)
+        raw_tail_cells = [str(c[0] or "") for c in cells[label_idx + 1 :]]
+        if any("⟦STRIKE:" in rc for rc in raw_tail_cells):
+            for cv in extract_row_amount_candidates(raw_tail_cells, allow_zero=True, include_summary_trims=True):
+                if cv not in cands_out:
+                    cands_out.append(cv)
     if amt is None:
         for t in reversed(non_empty):
             t_norm = re.sub(r"(\d)\)\s*(\d{3})", r"\1,\2", unicodedata.normalize("NFKC", t))
@@ -819,7 +894,7 @@ def _extract_summary_half_row(
     return {
         "section_type": section,
         "item_name": label,
-        "amount_candidates": [amt] if amt is not None else [],
+        "amount_candidates": cands_out if cands_out else ([amt] if amt is not None else []),
         "date_str": None,
         "payer_or_payee": None,
         "address": None,
@@ -1189,7 +1264,7 @@ def _expand_merged_detail_rows(
         date_cidx: Optional[int] = None
         date_matches: List[str] = []
         for idx, (txt, _cf) in enumerate(row):
-            nt = unicodedata.normalize("NFKC", txt or "")
+            nt = unicodedata.normalize("NFKC", strip_strikethrough_tags(txt))
             ms = _DATE_CELL_RE.findall(nt)
             if len(ms) >= 2:
                 date_cidx = idx
@@ -1203,7 +1278,7 @@ def _expand_merged_detail_rows(
         amt_cidx: Optional[int] = None
         amt_tokens: List[str] = []
         for idx in range(date_cidx - 1, -1, -1):
-            nt = unicodedata.normalize("NFKC", row[idx][0] or "")
+            nt = unicodedata.normalize("NFKC", strip_strikethrough_tags(row[idx][0]))
             nt = re.sub(r"(\d{1,3},\s*)0{4}(?!\d)", r"\g<1>000", nt)
             nums = re.findall(r"\d{1,3}(?:,\s*\d{3})+", nt)
             if len(nums) == len(date_matches):
@@ -2355,7 +2430,7 @@ def parse_son2_summary_structured(
                     if flag not in multi_zero_flags:
                         multi_zero_flags.append(flag)
                 else:
-                    rc = extract_row_amount_candidates(row_texts[1:], allow_zero=True)
+                    rc = extract_row_amount_candidates([str(c[0] or "") for c in grid_row[1:]], allow_zero=True)
                     if rc:
                         _add_col_cands(sub_col, rc)
                         if out[sub_col] is None:
@@ -2376,7 +2451,7 @@ def parse_son2_summary_structured(
                     if flag not in multi_zero_flags:
                         multi_zero_flags.append(flag)
                 else:
-                    row_cands = extract_row_amount_candidates(row_texts[1:], allow_zero=True)
+                    row_cands = extract_row_amount_candidates([str(c[0] or "") for c in grid_row[1:]], allow_zero=True)
                     if row_cands:
                         _add_col_cands(col, row_cands)
                         if out[col] is None:
@@ -2472,7 +2547,16 @@ def parse_son2_summary_structured(
             or (out.get("income_current_year") is not None and calc_sub <= int(out["income_current_year"]))
         ):
             out["donation_subtotal"] = calc_sub
-        elif cur_sub is not None and calc_sub > 0 and str(calc_sub).startswith(str(cur_sub)) and calc_sub > int(cur_sub) and (out.get("income_current_year") is None or calc_sub <= int(out["income_current_year"])):
+        elif (
+            cur_sub is not None
+            and calc_sub > 0
+            and calc_sub > int(cur_sub)
+            and (
+                str(calc_sub).startswith(str(cur_sub))
+                or (calc_sub in (cands_by_col.get("donation_subtotal") or []) and str(calc_sub).endswith(str(cur_sub)))
+            )
+            and (out.get("income_current_year") is None or calc_sub <= int(out["income_current_year"]))
+        ):
             out["donation_subtotal"] = calc_sub
         cur_sub2 = out.get("donation_subtotal")
         if cur_sub2 is not None and d_anon in (None, 0) and not has_don_mz:
@@ -2482,6 +2566,7 @@ def parse_son2_summary_structured(
                 and int(cur_sub2) > int(cur_tot)
                 and (
                     str(cur_sub2).startswith(str(cur_tot))
+                    or (int(cur_sub2) in (cands_by_col.get("donation_total") or []) and str(cur_sub2).endswith(str(cur_tot)))
                     or (int(cur_tot) * 10 <= int(cur_sub2) < int(cur_tot) * 10 + 10)
                     or (int(cur_tot) == int(cur_sub2) // 10)
                     or (int(cur_tot) % 10 == 0 and int(cur_tot) // 10 == int(cur_sub2) // 10)
@@ -2489,7 +2574,14 @@ def parse_son2_summary_structured(
             )
             if cur_tot is None or is_tail_clipped_tot:
                 out["donation_total"] = int(cur_sub2)
-            elif cur_tot is not None and calc_sub > 0 and cur_tot > 0 and str(calc_sub).startswith(str(cur_tot)) and calc_sub > int(cur_tot) and calc_sub == int(cur_sub2):
+            elif (
+                cur_tot is not None
+                and calc_sub > 0
+                and cur_tot > 0
+                and calc_sub > int(cur_tot)
+                and calc_sub == int(cur_sub2)
+                and (str(calc_sub).startswith(str(cur_tot)) or str(calc_sub).endswith(str(cur_tot)))
+            ):
                 out["donation_total"] = calc_sub
     elif out.get("donation_subtotal") is not None and d_anon in (None, 0):
         cur_sub2 = int(out["donation_subtotal"])

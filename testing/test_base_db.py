@@ -772,6 +772,81 @@ class BaseDbTest(unittest.TestCase):
             self.assertEqual((f2_don[0], f2_don[1]), (0, 0))
             self.assertEqual((f13_r[0], f13_r[1], f13_r[2]), (3111402, 3740196, 6851598))
 
+    def test_drop59_cr_oq_11_strikethrough_forms_and_detail_rows(self):
+        """Drop 59 (CR-OQ-11): その2/その13 2-band strikethrough cells, split yen box, and その15 non-expansion."""
+        # 1. Split 3-digit box strikethrough on その2 (primary=unstruck 5,828,689, fallback=5,868,891)
+        grid_s2 = [
+            [("収入総額", 0.99), ("5\n⟦STRIKE:十⟧", 0.99), ("8 2 8\n⟦STRIKE:8 6 8⟧", 0.99), ("6 8 9\n⟦STRIKE:8 9 1⟧", 0.99)],
+            [("前年からの繰越額", 0.99), ("1", 0.99), ("2 1 8", 0.99), ("6 8 5", 0.99)],
+            [("本年の収入額", 0.99), ("4", 0.99), ("6 1 0", 0.99), ("0 0 4\n⟦STRIKE:2 0 6⟧", 0.99)],
+            [("支出総額", 0.99), ("5", 0.99), ("1 1 6", 0.99), ("5 0 0", 0.99)],
+            [("翌年への繰越額", 0.99), ("7 1 2\n⟦STRIKE:7 5 2⟧", 0.99), ("1 8 9\n⟦STRIKE:3 9 1⟧", 0.99)],
+            [("個人からの寄附", 0.99), ("4\n⟦STRIKE:+⟧", 0.99), ("1 0 1\n⟦STRIKE:1 4 2⟧", 0.99), ("9 5\n⟦STRIKE:1 - 6⟧", 0.99), ("8\n⟦STRIKE:-9⟧", 0.99)],
+            [("政治団体からの寄附", 0.99), ("5 0 0", 0.99), ("0 0 0", 0.99)],
+            [("小計(ア)+(イ)+(ウ)", 0.99), ("4\n全", 0.99), ("6 0 1\n⟦STRIKE:6 4 2⟧", 0.99), ("9 5\n⟦STRIKE:1 6-6-⟧", 0.99), ("8", 0.99)],
+            [("合計(ア+イ)", 0.99), ("4\n十", 0.99), ("6 0 1\n⟦STRIKE:6 4 2⟧", 0.99), ("9 5\n⟦STRIKE:-1-6⟧", 0.99), ("8\n⟦STRIKE:-8⟧", 0.99)],
+        ]
+        s2_res = parse_son2_summary_structured(grid_s2)
+        self.assertEqual(s2_res["total_income"], 5828689)
+        self.assertEqual(s2_res["income_current_year"], 4610004)
+        self.assertEqual(s2_res["carry_over_next"], 712189)
+        self.assertEqual(s2_res["donation_individual"], 4101958)
+        self.assertEqual(s2_res["donation_subtotal"], 4601958)
+        self.assertEqual(s2_res["donation_total"], 4601958)
+
+        # 2. Full-row その15 strikethrough correction must produce 1 clean unstruck row (not 2 expanded rows)
+        grid_s15 = [
+            [
+                ("2", 0.99),
+                ("会費\n⟦STRIKE:初穂料⟧", 0.99),
+                ("2 0\n⟦STRIKE:44⟧", 0.99),
+                ("0 0 0\n⟦STRIKE:444⟧", 0.99),
+                ("R7/3/17\n⟦STRIKE:R7/1/20⟧", 0.99),
+                ("後援会A\n⟦STRIKE:神社B⟧", 0.99),
+                ("埼玉県川口市\n⟦STRIKE:東京都千代田区⟧", 0.99),
+            ]
+        ]
+        rows15, _ = parse_form_detail_grid(15, grid_s15)
+        self.assertEqual(len(rows15), 1)
+        self.assertEqual(rows15[0]["item_name"], "会費")
+        self.assertEqual(rows15[0]["amount_candidates"], [20000])
+        self.assertEqual(rows15[0]["date_str"], "R7/3/17")
+        self.assertEqual(rows15[0]["payer_or_payee"], "後援会A")
+
+        # 3. Date-only strikethrough keeps adjacent 1-band unstruck unit+amount cell ('日\n2 | 0 0 0 | 0 0 0' -> 2,000,000)
+        grid_s7 = [
+            [
+                ("1", 0.99),
+                ("政党X", 0.99),
+                ("日\n2", 0.99),
+                ("0 0 0", 0.99),
+                ("0 0 0", 0.99),
+                ("R7/6/23\n⟦STRIKE:R7/6/30⟧", 0.99),
+                ("東京都千代田区", 0.99),
+            ]
+        ]
+        rows7, _ = parse_form_detail_grid(7, grid_s7)
+        self.assertEqual(len(rows7), 1)
+        self.assertEqual(rows7[0]["amount_candidates"], [2000000])
+        self.assertEqual(rows7[0]["date_str"], "R7/6/23")
+
+        # 4. Non-regression guards on clean multi-box amounts & noisy carry_over_next (RID=43810, RID=52347, RID=30121)
+        from pipeline.forms import join_split_amount_cells
+
+        self.assertEqual(join_split_amount_cells(["6", "7 2", "8", "0", "0"], allow_zero=True), 672800)
+        self.assertEqual(join_split_amount_cells(["1 1", "一 一", "1 1", "1 1", "0"], allow_zero=True), 0)
+        self.assertEqual(join_split_amount_cells(["5", "1 1 6", "5 0 0\n1"], allow_zero=True), 5116500)
+
+        grid_30121 = [
+            [("収入総額", 0.99), ("4 7 3", 0.99), ("2 3 8", 0.99)],
+            [("前年からの繰越額", 0.99), ("2 3 4", 0.99), ("9 8 7", 0.99)],
+            [("本年の収入額", 0.99), ("2 3 8", 0.99), ("2 5 1", 0.99)],
+            [("支出総額", 0.99), ("2 1 0", 0.99), ("0 0 0", 0.99)],
+            [("翌年への繰越額", 0.99), ("1\n2 6 1 3", 0.99), ("1\n2 3 18", 0.99)],
+        ]
+        s2_30121 = parse_son2_summary_structured(grid_30121)
+        self.assertEqual(s2_30121["carry_over_next"], 263238)
+
 
 if __name__ == "__main__":
     unittest.main()

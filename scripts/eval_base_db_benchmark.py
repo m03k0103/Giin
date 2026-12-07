@@ -1055,6 +1055,27 @@ def render_markdown_report(result_data: Dict[str, Any], comparison: Optional[Dic
     return "\n".join(lines) + "\n"
 
 
+def apply_gt_overrides(items: Sequence[Dict[str, Any]], overrides_path: Optional[str]) -> List[Dict[str, Any]]:
+    """Apply verified post-correction ground-truth overrides for reports with paper strikethroughs."""
+    items_list = [dict(it) for it in items]
+    if not overrides_path or not os.path.exists(overrides_path):
+        return items_list
+    with open(overrides_path, encoding="utf-8") as fh:
+        raw = json.load(fh)
+    if not isinstance(raw, dict):
+        return items_list
+    for it in items_list:
+        rid_key = str(it.get("report_id"))
+        entry = raw.get(rid_key)
+        if not isinstance(entry, dict):
+            continue
+        for f in FORM02_CORE_FIELDS:
+            if f in entry and entry[f] is not None:
+                it[f] = int(entry[f])
+        it["gt_override_applied"] = True
+    return items_list
+
+
 def _build_arg_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="Run Base DB benchmark against verified R7 ground truth.")
     p.add_argument("--preset", choices=("quick20", "standard60", "all"), default="quick20")
@@ -1069,6 +1090,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--reuse-base-db", default=None)
     p.add_argument("--compare", default=None)
     p.add_argument("--fail-on-regression", action="store_true")
+    p.add_argument("--gt-overrides", default=None, help="Optional JSON of post-strikethrough ground-truth overrides.")
     return p
 
 
@@ -1087,6 +1109,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             seed=args.seed,
             max_pages_per_pdf=args.max_pages_per_pdf,
         )
+
+    if args.gt_overrides:
+        selected = apply_gt_overrides(selected, args.gt_overrides)
 
     run_info = stage_and_run_benchmark(
         selected_items=selected,

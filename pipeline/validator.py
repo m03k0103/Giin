@@ -10,6 +10,24 @@ import pandas as pd
 
 _AMOUNT_TOKEN_RE = re.compile(r"[¥￥]?\s*\d[\d,]*(?:\s*円)?")
 _UNREADABLE_TOKENS = {"", "-", "ー", "―", "‐", "none", "null", "nan", "n/a", "?", "？", "□"}
+STRIKE_TAG_RE = re.compile(r"⟦STRIKE:(.*?)⟧", re.DOTALL)
+
+
+def strip_strikethrough_tags(text: Optional[str]) -> str:
+    """Remove structured ⟦STRIKE:...⟧ segments, leaving only unstruck content."""
+    if not text:
+        return ""
+    return STRIKE_TAG_RE.sub(" ", str(text))
+
+
+def split_unstruck_and_struck(text: Optional[str]) -> Tuple[str, str]:
+    """Split a cell string into (unstruck_text, struck_text) around ⟦STRIKE:...⟧ markers."""
+    if not text:
+        return "", ""
+    s = str(text)
+    struck_parts = [m.group(1) for m in STRIKE_TAG_RE.finditer(s) if m.group(1).strip()]
+    unstruck = STRIKE_TAG_RE.sub(" ", s)
+    return unstruck, "\n".join(struck_parts)
 
 
 def normalize_text(text: Optional[str]) -> Optional[str]:
@@ -19,7 +37,7 @@ def normalize_text(text: Optional[str]) -> Optional[str]:
     """
     if text is None:
         return None
-    s = unicodedata.normalize("NFKC", str(text))
+    s = unicodedata.normalize("NFKC", strip_strikethrough_tags(str(text)))
     s = re.sub(r"\s+", " ", s).strip()
     if s.lower() in _UNREADABLE_TOKENS:
         return None
@@ -44,30 +62,34 @@ def extract_amount_candidates(
     """
     if raw_text is None:
         return []
-    normalized = unicodedata.normalize("NFKC", str(raw_text))
-    # Replace line breaks with separators so multiple corrected amounts stay distinct
-    normalized = normalized.replace("\r", "\n")
-
+    unstruck_raw, struck_raw = split_unstruck_and_struck(str(raw_text))
     candidates: List[int] = []
     seen = set()
 
-    for line in normalized.splitlines():
-        line_clean = line.strip()
-        if not line_clean:
+    for segment in (unstruck_raw, struck_raw):
+        if not segment.strip():
             continue
-        # Remove spaces around commas (e.g. "123 , 450") without merging distinct space-separated numbers
-        line_compact = re.sub(r"(?<=\d)\s+(?=,)|(?<=,)\s+(?=\d)", "", line_clean)
-        for m in _AMOUNT_TOKEN_RE.finditer(line_compact):
-            token = m.group(0)
-            digits = re.sub(r"[^\d]", "", token)
-            if not digits or len(digits) > 12:
+        normalized = unicodedata.normalize("NFKC", segment)
+        # Replace line breaks with separators so multiple corrected amounts stay distinct
+        normalized = normalized.replace("\r", "\n")
+
+        for line in normalized.splitlines():
+            line_clean = line.strip()
+            if not line_clean:
                 continue
-            val = int(digits)
-            if require_currency_or_hundreds and val < 100 and not any(ch in token for ch in ("円", "¥", "￥", ",")):
-                continue
-            if 0 < val <= 999_999_999_999 and val not in seen:
-                seen.add(val)
-                candidates.append(val)
+            # Remove spaces around commas (e.g. "123 , 450") without merging distinct space-separated numbers
+            line_compact = re.sub(r"(?<=\d)\s+(?=,)|(?<=,)\s+(?=\d)", "", line_clean)
+            for m in _AMOUNT_TOKEN_RE.finditer(line_compact):
+                token = m.group(0)
+                digits = re.sub(r"[^\d]", "", token)
+                if not digits or len(digits) > 12:
+                    continue
+                val = int(digits)
+                if require_currency_or_hundreds and val < 100 and not any(ch in token for ch in ("円", "¥", "￥", ",")):
+                    continue
+                if 0 < val <= 999_999_999_999 and val not in seen:
+                    seen.add(val)
+                    candidates.append(val)
 
     return candidates
 

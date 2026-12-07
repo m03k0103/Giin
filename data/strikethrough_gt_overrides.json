@@ -1,0 +1,24 @@
+{
+  "_meta": {
+    "description": "Published PDF originals with paper strikethrough corrections verified against accounting identities (carry_over_prev + income_current_year == total_income, total_income - total_expense == carry_over_next) where political_funds_public.db still holds pre-correction struck values.",
+    "fields": ["carry_over_prev", "income_current_year", "total_income", "total_expense", "carry_over_next"]
+  },
+  "2922": {
+    "org_name": "青く健やかな明日をつくる会",
+    "carry_over_prev": 2048998,
+    "income_current_year": 4000000,
+    "total_income": 6048998,
+    "total_expense": 2375163,
+    "carry_over_next": 3673835,
+    "verification_note": "2048998 + 4000000 == 6048998; 6048998 - 2375163 == 3673835; matches その7=4000000 and その13=231000+2144163==2375163 on published PDF."
+  },
+  "3007": {
+    "org_name": "河西宏一事務所",
+    "carry_over_prev": 1218685,
+    "income_current_year": 4610004,
+    "total_income": 5828689,
+    "total_expense": 5116500,
+    "carry_over_next": 712189,
+    "verification_note": "1218685 + 4610004 == 5828689; 5828689 - 5116500 == 712189; unstruck upper digits on その2 supersede struck lower 4650206/5868891/752391."
+  }
+}
