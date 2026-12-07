@@ -176,3 +176,41 @@ class CleansingModuleTest(unittest.TestCase):
         self.assertIn("OCC_REPEAT_AT_BOUNDARY", results[2].confidence_flags)
         self.assertEqual(results[4].occupation.cleaned_text, "")
         self.assertIn("OCC_REPEAT_AT_BOUNDARY", results[4].confidence_flags)
+
+    def test_drop62_nationwide_municipality_prefecture_and_corp_detection(self):
+        # Nationwide non-designated municipalities & county+towns + homonym hint disambiguation
+        for raw_addr, expected_pref in (
+            ("山口市中央二丁目6-15", "山口県"),
+            ("甲府市中央2丁目11-23", "山梨県"),
+            ("徳島市北田宮1丁目8-65", "徳島県"),
+            ("球磨郡あさぎり町上北427-1", "熊本県"),
+            ("南九州市川辺町清水5045", "鹿児島県"),
+            ("名取市手倉田字諏訪609-1", "宮城県"),
+        ):
+            r = clean_address(raw_addr)
+            self.assertEqual(r.extra["prefecture"], expected_pref, raw_addr)
+
+        self.assertEqual(clean_address("府中市宮町1-1").extra["prefecture"], "")
+        self.assertEqual(clean_address("府中市宮町1-1", hint_prefecture="東京都").extra["prefecture"], "東京都")
+        self.assertEqual(clean_address("伊達市保原町1-1", hint_prefecture="福島県").extra["prefecture"], "福島県")
+
+        # Corporate/political org OCR repair & detection vs personal names
+        for org_raw in (
+            "NTTファイナンス",
+            "ホテル日航金沢",
+            "日本航空(樹",
+            "日本航空(梱",
+            "昧JR東日本りDスステーション",
+            "the b水道橋",
+            "Bellecote",
+            "本田太郎政策研究所",
+            "南大阪政任懇和会",
+            "JP労組東北地方本部",
+        ):
+            c = clean_name(org_raw)
+            self.assertTrue(c.extra["is_organization"], org_raw)
+        self.assertEqual(clean_name("日本航空(樹").cleaned_text, "日本航空株式会社")
+
+        for person_raw in ("小野寺 健", "寺田 稔", "佐藤 花子"):
+            c = clean_name(person_raw)
+            self.assertFalse(c.extra["is_organization"], person_raw)
