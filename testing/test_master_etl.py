@@ -1,0 +1,400 @@
+# -*- coding: utf-8 -*-
+"""Unit & integration tests for Drop 60 (CR-BD-03): Base DB -> Master DB (2-tier) ETL."""
+
+import csv
+import json
+import os
+import sqlite3
+import sys
+import tempfile
+import unittest
+
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, PROJECT_ROOT)
+
+from pipeline.base_db import connect_base_db, init_base_db_schema
+from pipeline.master_etl import sync_base_db_to_master_db
+import political_funds_db as pfdb
+
+
+def _write_test_data_js(path: str) -> None:
+    payload = {
+        "members": [
+            {
+                "id": "001",
+                "name": "逢沢 一郎",
+                "furigana": "あいさわ いちろう",
+                "house": "衆議院",
+                "party": "自民",
+                "birthplace": "岡山県",
+                "elections": 12,
+                "gender": "男性",
+                "profile_url": "https://example.com/001",
+            }
+        ]
+    }
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("window.DIET_DATA = " + json.dumps(payload, ensure_ascii=False) + ";\n")
+
+
+class MasterEtlTest(unittest.TestCase):
+    def test_base_to_master_etl_end_to_end_gates_entities_privacy_and_views(self):
+        with tempfile.TemporaryDirectory() as tmpd:
+            base_db = os.path.join(tmpd, "base.db")
+            priv_db = os.path.join(tmpd, "private.db")
+            pub_db = os.path.join(tmpd, "public.db")
+            donors_js = os.path.join(tmpd, "donors.js")
+            csv_dir = os.path.join(tmpd, "csv")
+            data_js = os.path.join(tmpd, "data.js")
+            pages_csv = os.path.join(tmpd, "pages.csv")
+            _write_test_data_js(data_js)
+            with open(pages_csv, "w", encoding="utf-8-sig", newline="") as f:
+                w = csv.writer(f)
+                w.writerow(["都道府県", "年度", "区分", "遷移ルール", "URL", "備考"])
+
+            # 1. Pre-seed private.db with existing R6 report and stale portal org_category
+            p0 = pfdb.init_db(priv_db, is_private=True)
+            with p0:
+                pfdb.seed_prefectures(p0)
+                pfdb.sync_politicians_from_data_js(p0, data_js)
+                p0.execute(
+                    "INSERT INTO organizations (org_name, org_category, pref_code) VALUES ('テスト後援会', '全4区分入口（サブページへ分岐）', '13')"
+                )
+                oid0 = p0.execute("SELECT org_id FROM organizations WHERE org_name='テスト後援会'").fetchone()[0]
+                p0.execute(
+                    "INSERT INTO reports (org_id, fiscal_year, carry_over_prev, income_current_year, total_income, total_expense, carry_over_next, pdf_url, parse_status) VALUES (?, 'R6', 0, 100000, 100000, 0, 100000, 'https://example.com/r6.pdf', 'parsed')",
+                    (oid0,),
+                )
+            p0.close()
+
+            # 2. Populate Base DB with active/inactive revisions, multi-part, incomplete part, and entity alias promotion
+            b = connect_base_db(base_db)
+            init_base_db_schema(b)
+            now = "2026-12-07T00:00:00Z"
+            with b:
+                b.executemany(
+                    "INSERT INTO entities(entity_id, entity_type, canonical_name, entity_key, prefecture, pref_code, occupation, corporate_number, private_address_key, status, merged_into_id, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    [
+                        ("U000000000001", "unidentified_corp", "テスト商事(株)", "テスト商事株式会社", "東京都", "13", "", "", "", "merged", "1234567890123", now, now),
+                        ("1234567890123", "corporation", "テスト商事株式会社", "テスト商事株式会社", "東京都", "13", "", "1234567890123", "", "active", "", now, now),
+                        ("P000000000001", "individual", "佐藤 花子", "佐藤花子", "東京都", "13", "会社役員", "", "東京都渋谷区桜丘1-2-3", "active", "", now, now),
+                        ("D000000000001", "political_org", "自由民主党テスト支部", "自由民主党テスト支部", "東京都", "13", "", "", "", "active", "", now, now),
+                        ("D000000000002", "political_org", "サンプル政策研究会", "サンプル政策研究会", "東京都", "00", "", "", "", "active", "", now, now),
+                    ],
+                )
+                b.execute(
+                    "INSERT INTO entity_id_aliases(old_entity_id, new_entity_id, reason, merged_at) VALUES ('U000000000001', '1234567890123', 'corporate_number_resolved', ?)",
+                    (now,),
+                )
+
+                # uid=1: inactive superseded R7 revision
+                b.execute("INSERT INTO base_reports(report_uid, fiscal_year, pref_code, jurisdiction_type, report_group_key, org_name_listed, filing_type, revision_no, is_active, created_at, updated_at) VALUES (1, '令和7年', '13', 'prefecture', 'R7|13|テスト後援会|regular|0', 'テスト後援会', 'regular', 0, 0, ?, ?)", (now, now))
+                b.execute("INSERT INTO pdf_files(file_id, report_uid, part_no, total_parts, file_path, file_hash, total_pages, registered_at) VALUES (1, 1, 1, 1, '/tmp/old.pdf', 'h1', 1, ?)", (now,))
+                b.execute("INSERT INTO page_jobs(job_id, file_id, page_no, form_no, status, needs_review, updated_at) VALUES (1, 1, 1, 2, 'done', 0, ?)", (now,))
+                b.execute("INSERT INTO form_02_summary(report_uid, file_id, job_id, page_no, row_index, extracted_at, carry_over_prev, income_current_year, total_income, total_expense, carry_over_next) VALUES (1, 1, 1, 1, 0, ?, 0, 100, 100, 0, 100)", (now,))
+
+                # uid=2: active 2-part R7 amendment report for テスト後援会
+                b.execute("INSERT INTO base_reports(report_uid, fiscal_year, pref_code, jurisdiction_type, report_group_key, org_name_listed, org_entity_id, filing_type, revision_no, is_active, created_at, updated_at) VALUES (2, '令和7年', '13', 'prefecture', 'R7|13|テスト後援会|amendment|1', 'テスト後援会', 'D000000000009', 'amendment', 1, 1, ?, ?)", (now, now))
+                b.execute("INSERT INTO pdf_files(file_id, report_uid, part_no, total_parts, file_path, file_hash, total_pages, registered_at) VALUES (2, 2, 1, 2, '/tmp/2025_東京都_テスト後援会（1／2）.pdf', 'h2', 2, ?)", (now,))
+                b.execute("INSERT INTO pdf_files(file_id, report_uid, part_no, total_parts, file_path, file_hash, total_pages, registered_at) VALUES (3, 2, 2, 2, '/tmp/2025_東京都_テスト後援会（2／2）.pdf', 'h3', 2, ?)", (now,))
+                b.execute("INSERT INTO page_jobs(job_id, file_id, page_no, form_no, status, needs_review, updated_at) VALUES (2, 2, 1, 1, 'done', 0, ?)", (now,))
+                b.execute("INSERT INTO page_jobs(job_id, file_id, page_no, form_no, status, needs_review, updated_at) VALUES (3, 2, 2, 2, 'done', 0, ?)", (now,))
+                b.execute("INSERT INTO page_jobs(job_id, file_id, page_no, form_no, status, needs_review, updated_at) VALUES (4, 3, 1, 7, 'done', 0, ?)", (now,))
+                b.execute("INSERT INTO page_jobs(job_id, file_id, page_no, form_no, status, needs_review, updated_at) VALUES (5, 3, 2, 15, 'done', 0, ?)", (now,))
+
+                b.execute(
+                    "INSERT INTO form_01_cover(report_uid, file_id, job_id, page_no, row_index, extracted_at, org_name_raw, representative_name_raw, treasurer_name_raw, is_diet_clause_1, diet_candidate_name, diet_public_office, org_entity_id) VALUES (2, 2, 2, 1, 0, ?, 'テスト後援会', '逢沢 一郎', '会計 次郎', 1, '逢沢 一郎', '衆議院議員', 'D000000000009')",
+                    (now,),
+                )
+                b.execute(
+                    "INSERT INTO form_02_summary(report_uid, file_id, job_id, page_no, row_index, extracted_at, layout_variant, carry_over_prev, income_current_year, total_income, total_expense, carry_over_next, ordinary_expense_total, exp_personnel, exp_office, political_expense_total, exp_org_activity, exp_grants) VALUES (2, 2, 3, 2, 0, ?, 'prefecture', 100000, 1500000, 1600000, 800000, 800000, 300000, 200000, 100000, 500000, 200000, 300000)",
+                    (now,),
+                )
+                # Donations + page_subtotal (page_subtotal MUST be excluded) + form_05 + form_11
+                b.execute(
+                    "INSERT INTO form_07_donations(report_uid, file_id, job_id, page_no, row_index, extracted_at, row_kind, donor_category, donor_name_raw, amount, date_str, address_raw, occupation_raw, cleaned_name, cleaned_address, prefecture, cleaned_occupation, entity_id) VALUES (2, 3, 4, 1, 0, ?, 'detail', '法人その他の団体', '株式会社テスト商事', 1000000, 'R7/2/10', '東京都千代田区大手町1-1-1', '', '株式会社テスト商事', '東京都千代田区大手町1-1-1', '東京都', '', 'U000000000001')",
+                    (now,),
+                )
+                b.execute(
+                    "INSERT INTO form_07_donations(report_uid, file_id, job_id, page_no, row_index, extracted_at, row_kind, donor_category, donor_name_raw, amount, date_str, address_raw, occupation_raw, cleaned_name, cleaned_address, prefecture, cleaned_occupation, entity_id) VALUES (2, 3, 4, 1, 1, ?, 'detail', '個人', '佐藤 花子', 300000, 'R7/3/15', '東京都渋谷区桜丘1-2-3マンション101', '会社役員', '佐藤 花子', '東京都渋谷区桜丘1-2-3マンション101', '東京都', '会社役員', 'P000000000001')",
+                    (now,),
+                )
+                b.execute(
+                    "INSERT INTO form_07_donations(report_uid, file_id, job_id, page_no, row_index, extracted_at, row_kind, donor_category, donor_name_raw, amount) VALUES (2, 3, 4, 1, 2, ?, 'page_subtotal', NULL, 'この頁の小計', 1300000)",
+                    (now,),
+                )
+                b.execute(
+                    "INSERT INTO form_05_grant_income(report_uid, file_id, job_id, page_no, row_index, extracted_at, row_kind, grantor_name_raw, amount, date_str, office_address_raw, cleaned_name, cleaned_address, prefecture, entity_id) VALUES (2, 3, 4, 1, 3, ?, 'detail', '自由民主党テスト支部', 100000, 'R7/4/1', '東京都千代田区永田町1-1-1', '自由民主党テスト支部', '東京都千代田区永田町1-1-1', '東京都', 'D000000000001')",
+                    (now,),
+                )
+                b.execute(
+                    "INSERT INTO form_11_party_payments(report_uid, file_id, job_id, page_no, row_index, extracted_at, row_kind, payer_category, payer_name_raw, amount, date_str, address_raw, cleaned_name, cleaned_address, prefecture, entity_id) VALUES (2, 3, 4, 1, 4, ?, 'detail', '法人その他の団体', '株式会社テスト商事', 100000, 'R7/5/1', '東京都千代田区大手町1-1-1', '株式会社テスト商事', '東京都千代田区大手町1-1-1', '東京都', 'U000000000001')",
+                    (now,),
+                )
+                # Expenses in part 2 (form_14 + form_15) leaving residual amounts to be complemented by ETL
+                b.execute(
+                    "INSERT INTO form_14_ordinary_expenses(report_uid, file_id, job_id, page_no, row_index, extracted_at, row_kind, item_category, purpose_raw, amount, date_str, payee_name_raw, address_raw, cleaned_name, cleaned_address, prefecture, entity_id) VALUES (2, 3, 5, 2, 0, ?, 'detail', '事務所費', '家賃', 60000, 'R7/4/20', '田中 次郎', '東京都新宿区9-9-9', '田中 次郎', '東京都新宿区9-9-9', '東京都', '')",
+                    (now,),
+                )
+                b.execute(
+                    "INSERT INTO form_14_ordinary_expenses(report_uid, file_id, job_id, page_no, row_index, extracted_at, row_kind, item_category, purpose_raw, amount) VALUES (2, 3, 5, 2, 1, ?, 'total', '事務所費', '合計', 100000)",
+                    (now,),
+                )
+                b.execute(
+                    "INSERT INTO form_15_political_expenses(report_uid, file_id, job_id, page_no, row_index, extracted_at, row_kind, item_category, sub_category, purpose_raw, amount, date_str, payee_name_raw, address_raw, cleaned_name, cleaned_address, prefecture, entity_id) VALUES (2, 3, 5, 2, 2, ?, 'detail', '組織活動費', '組織活動費', '会場借上料', 120000, 'R7/6/1', '株式会社テスト商事', '東京都千代田区大手町1-1-1', '株式会社テスト商事', '東京都千代田区大手町1-1-1', '東京都', 'U000000000001')",
+                    (now,),
+                )
+                b.execute(
+                    "INSERT INTO form_15_political_expenses(report_uid, file_id, job_id, page_no, row_index, extracted_at, row_kind, item_category, sub_category, purpose_raw, amount) VALUES (2, 3, 5, 2, 3, ?, 'other_aggregate', '組織活動費', '組織活動費', 'その他の支出', 80000)",
+                    (now,),
+                )
+                b.execute(
+                    "INSERT INTO form_15_political_expenses(report_uid, file_id, job_id, page_no, row_index, extracted_at, row_kind, item_category, sub_category, purpose_raw, amount, date_str, payee_name_raw, address_raw, cleaned_name, cleaned_address, prefecture, entity_id) VALUES (2, 3, 5, 2, 4, ?, 'detail', '寄附・交付金', '寄附・交付金', '寄附金', 250000, 'R7/7/1', 'サンプル政策研究会', '東京都港区1-1-1', 'サンプル政策研究会', '東京都港区1-1-1', '東京都', 'D000000000002')",
+                    (now,),
+                )
+
+                # uid=3: active complete report for サンプル政策研究会 (target org for recipient_org_id)
+                b.execute("INSERT INTO base_reports(report_uid, fiscal_year, pref_code, jurisdiction_type, report_group_key, org_name_listed, org_entity_id, filing_type, revision_no, is_active, created_at, updated_at) VALUES (3, '令和7年', '00', 'national', 'R7|00|サンプル政策研究会|regular|0', 'サンプル政策研究会', 'D000000000002', 'regular', 0, 1, ?, ?)", (now, now))
+                b.execute("INSERT INTO pdf_files(file_id, report_uid, part_no, total_parts, file_path, file_hash, total_pages, registered_at) VALUES (4, 3, 1, 1, '/tmp/2025_総務省_サンプル政策研究会.pdf', 'h4', 1, ?)", (now,))
+                b.execute("INSERT INTO page_jobs(job_id, file_id, page_no, form_no, status, needs_review, updated_at) VALUES (6, 4, 1, 1, 'done', 0, ?)", (now,))
+                b.execute(
+                    "INSERT INTO form_01_cover(report_uid, file_id, job_id, page_no, row_index, extracted_at, org_name_raw, is_fund_mgmt_org, org_entity_id) VALUES (3, 4, 6, 1, 0, ?, 'サンプル政策研究会', 1, 'D000000000002')",
+                    (now,),
+                )
+                b.execute(
+                    "INSERT INTO form_02_summary(report_uid, file_id, job_id, page_no, row_index, extracted_at, carry_over_prev, income_current_year, total_income, total_expense, carry_over_next) VALUES (3, 4, 6, 1, 0, ?, 0, 250000, 250000, 0, 250000)",
+                    (now,),
+                )
+
+                # uid=4: active BUT incomplete multi-part report (1/3 parts -> MUST be skipped when require_complete_parts=True)
+                b.execute("INSERT INTO base_reports(report_uid, fiscal_year, pref_code, jurisdiction_type, report_group_key, org_name_listed, filing_type, revision_no, is_active, created_at, updated_at) VALUES (4, '令和7年', '00', 'national', 'R7|00|未完遂団体|regular|0', '未完遂団体', 'regular', 0, 1, ?, ?)", (now, now))
+                b.execute("INSERT INTO pdf_files(file_id, report_uid, part_no, total_parts, file_path, file_hash, total_pages, registered_at) VALUES (5, 4, 1, 3, '/tmp/incomplete.pdf', 'h5', 1, ?)", (now,))
+                b.execute("INSERT INTO page_jobs(job_id, file_id, page_no, form_no, status, needs_review, updated_at) VALUES (7, 5, 1, 1, 'done', 0, ?)", (now,))
+            b.close()
+
+            stats = sync_base_db_to_master_db(
+                base_db_path=base_db,
+                private_db_path=priv_db,
+                public_db_path=pub_db,
+                data_js_path=data_js,
+                pages_csv_path=pages_csv,
+                donors_js_path=donors_js,
+                export_csv_dir=csv_dir,
+                require_complete_parts=True,
+            )
+            self.assertEqual(stats["reports_synced"], 2)
+            self.assertEqual(stats["skipped_inactive"], 1)
+            self.assertEqual(stats["skipped_incomplete"], 1)
+
+            c_priv = sqlite3.connect(priv_db)
+            c_priv.row_factory = sqlite3.Row
+            try:
+                # Both R6 and R7 coexist for テスト後援会, and stale portal label is replaced by canonical 7-cat
+                org_row = c_priv.execute("SELECT org_id, org_category, law_clause FROM organizations WHERE org_name='テスト後援会'").fetchone()
+                self.assertEqual(org_row["org_category"], "国会議員関係政治団体")
+                self.assertEqual(org_row["law_clause"], "1号")
+                fys = [r[0] for r in c_priv.execute("SELECT fiscal_year FROM reports WHERE org_id=? ORDER BY fiscal_year", (org_row["org_id"],)).fetchall()]
+                self.assertEqual(fys, ["R6", "R7"])
+
+                # Politician M... 13-digit ID assigned
+                pol_eid = c_priv.execute("SELECT entity_id FROM politicians WHERE diet_member_id='001'").fetchone()[0]
+                self.assertRegex(pol_eid, r"^M\d{12}$")
+
+                # Income details exclude page_subtotal, total 1,500,000, and U... resolved transitively to 1234567890123
+                r7_id = c_priv.execute("SELECT report_id FROM reports WHERE org_id=? AND fiscal_year='R7'", (org_row["org_id"],)).fetchone()[0]
+                inc_sum = c_priv.execute("SELECT SUM(amount) FROM income_details WHERE report_id=?", (r7_id,)).fetchone()[0]
+                self.assertEqual(inc_sum, 1500000)
+                corp_eids = [r[0] for r in c_priv.execute("SELECT DISTINCT donor_entity_id FROM income_details WHERE payer_name LIKE '%テスト商事%'").fetchall()]
+                self.assertEqual(corp_eids, ["1234567890123"])
+
+                # Private DB preserves individual full_address
+                sato_priv = c_priv.execute("SELECT full_address, office_address FROM donors WHERE donor_name='佐藤 花子'").fetchone()
+                self.assertEqual(sato_priv["full_address"], "東京都渋谷区桜丘1-2-3マンション101")
+                self.assertEqual(sato_priv["office_address"], "")
+
+                # Expense details complement missing 人件費(200,000) + 事務所費(40,000) + 寄附交付金(50,000) to match 800,000
+                exp_sum = c_priv.execute("SELECT SUM(amount) FROM expense_details WHERE report_id=?", (r7_id,)).fetchone()[0]
+                self.assertEqual(exp_sum, 800000)
+                v_grant = c_priv.execute("SELECT grant_diff, grant_reconcile_status FROM v_grant_reconciliation WHERE report_id=?", (r7_id,)).fetchone()
+                self.assertEqual(tuple(v_grant), (0, "exact"))
+                sample_oid = c_priv.execute("SELECT org_id FROM organizations WHERE org_name='サンプル政策研究会'").fetchone()[0]
+                rec_oid = c_priv.execute("SELECT recipient_org_id, payee_entity_id FROM expense_details WHERE report_id=? AND payee_name='サンプル政策研究会'", (r7_id,)).fetchone()
+                self.assertEqual((rec_oid["recipient_org_id"], rec_oid["payee_entity_id"]), (sample_oid, "D000000000002"))
+            finally:
+                c_priv.close()
+
+            # Public DB checks: 4 private columns physically absent, 0 individual office_address, all 7 views queryable
+            c_pub = sqlite3.connect(pub_db)
+            try:
+                for tbl, col in (
+                    ("donors", "full_address"),
+                    ("income_details", "payer_address"),
+                    ("expense_details", "payee_address"),
+                    ("entities", "private_address_key"),
+                ):
+                    cols = [r[1] for r in c_pub.execute(f"PRAGMA table_info({tbl})").fetchall()]
+                    self.assertNotIn(col, cols)
+                self.assertEqual(c_pub.execute("SELECT COUNT(*) FROM donors WHERE donor_type='個人' AND COALESCE(office_address, '') != ''").fetchone()[0], 0)
+                self.assertEqual(c_pub.execute("SELECT COUNT(*) FROM expense_details WHERE recipient_type IN ('個人', 'その他集約', '不明') AND COALESCE(office_address, '') != ''").fetchone()[0], 0)
+                self.assertEqual(c_pub.execute("SELECT COUNT(*) FROM organizations WHERE org_name='未完遂団体'").fetchone()[0], 0)
+                for vw in (
+                    "v_politician_yearly_summary",
+                    "v_organization_report_overview",
+                    "v_donor_politician_totals",
+                    "v_politician_donor_stats",
+                    "v_grant_reconciliation",
+                    "v_org_fund_flows",
+                    "v_organization_party_politician_links",
+                ):
+                    c_pub.execute(f"SELECT COUNT(*) FROM {vw}").fetchone()
+            finally:
+                c_pub.close()
+
+            # 2-row CSV check (Row 1 physical, Row 2 Japanese logical, Row 3+ explicit NULL vs 0)
+            with open(os.path.join(csv_dir, "reports.csv"), "r", encoding="utf-8-sig") as f:
+                rows_csv = list(csv.reader(f))
+            self.assertGreaterEqual(len(rows_csv), 4)
+            self.assertIn("report_id", rows_csv[0])
+            self.assertIn("収支報告書ID", rows_csv[1])
+            page_used_idx = rows_csv[0].index("page_used")
+            self.assertEqual(rows_csv[2][page_used_idx], "NULL")
+            self.assertTrue(os.path.exists(donors_js))
+
+    def test_uncategorized_detail_rows_do_not_double_count_category_complement(self):
+        with tempfile.TemporaryDirectory() as tmpd:
+            base_db = os.path.join(tmpd, "base.db")
+            priv_db = os.path.join(tmpd, "private.db")
+            pub_db = os.path.join(tmpd, "public.db")
+            data_js = os.path.join(tmpd, "data.js")
+            pages_csv = os.path.join(tmpd, "pages.csv")
+            _write_test_data_js(data_js)
+            with open(pages_csv, "w", encoding="utf-8-sig", newline="") as f:
+                csv.writer(f).writerow(["都道府県", "年度", "区分", "遷移ルール", "URL", "備考"])
+
+            b = connect_base_db(base_db)
+            init_base_db_schema(b)
+            now = "2026-12-07T00:00:00Z"
+            with b:
+                b.execute(
+                    "INSERT INTO base_reports(report_uid, fiscal_year, pref_code, jurisdiction_type, report_group_key, org_name_listed, filing_type, revision_no, is_active, created_at, updated_at) VALUES (1, '令和7年', '13', 'prefecture', 'R7|13|未分類テスト会|regular|0', '未分類テスト会', 'regular', 0, 1, ?, ?)",
+                    (now, now),
+                )
+                b.execute(
+                    "INSERT INTO pdf_files(file_id, report_uid, part_no, total_parts, file_path, file_hash, total_pages, registered_at) VALUES (1, 1, 1, 1, '/tmp/uncat.pdf', 'hu1', 2, ?)",
+                    (now,),
+                )
+                b.execute(
+                    "INSERT INTO page_jobs(job_id, file_id, page_no, form_no, status, needs_review, updated_at) VALUES (1, 1, 1, 1, 'done', 0, ?)",
+                    (now,),
+                )
+                b.execute(
+                    "INSERT INTO page_jobs(job_id, file_id, page_no, form_no, status, needs_review, updated_at) VALUES (2, 1, 2, 15, 'done', 0, ?)",
+                    (now,),
+                )
+                b.execute(
+                    "INSERT INTO form_01_cover(report_uid, file_id, job_id, page_no, row_index, extracted_at, org_name_raw, is_cat_other) VALUES (1, 1, 1, 1, 0, ?, '未分類テスト会', 1)",
+                    (now,),
+                )
+                b.execute(
+                    "INSERT INTO form_02_summary(report_uid, file_id, job_id, page_no, row_index, extracted_at, carry_over_prev, income_current_year, total_income, total_expense, carry_over_next, ordinary_expense_total, political_expense_total, exp_org_activity, exp_other) VALUES (1, 1, 1, 1, 0, ?, 0, 600000, 600000, 500000, 100000, 0, 500000, 200000, 300000)",
+                    (now,),
+                )
+                # Both detail rows already equal political_expense_total=500000, but item_category is NULL
+                b.execute(
+                    "INSERT INTO form_15_political_expenses(report_uid, file_id, job_id, page_no, row_index, extracted_at, row_kind, item_category, purpose_raw, amount, date_str, payee_name_raw, cleaned_name) VALUES (1, 1, 2, 2, 0, ?, 'detail', NULL, '会場費', 200000, 'R7/5/1', '東京ホール', '東京ホール')",
+                    (now,),
+                )
+                b.execute(
+                    "INSERT INTO form_15_political_expenses(report_uid, file_id, job_id, page_no, row_index, extracted_at, row_kind, item_category, purpose_raw, amount, date_str, payee_name_raw, cleaned_name) VALUES (1, 1, 2, 2, 1, ?, 'detail', NULL, '雑費', 300000, 'R7/6/1', '株式会社サンプル', '株式会社サンプル')",
+                    (now,),
+                )
+            b.close()
+
+            sync_base_db_to_master_db(
+                base_db_path=base_db,
+                private_db_path=priv_db,
+                public_db_path=pub_db,
+                data_js_path=data_js,
+                pages_csv_path=pages_csv,
+            )
+
+            c_pub = sqlite3.connect(pub_db)
+            try:
+                exp_sum = c_pub.execute("SELECT SUM(amount) FROM expense_details").fetchone()[0]
+                self.assertEqual(exp_sum, 500000)
+                rec_status = c_pub.execute("SELECT expense_reconcile_status FROM reports").fetchone()[0]
+                self.assertEqual(rec_status, "exact")
+            finally:
+                c_pub.close()
+
+    def test_run_batch_master_db_integration(self):
+        from reportlab.lib.pagesizes import A4
+        from reportlab.pdfbase import pdfmetrics
+        from reportlab.pdfbase.cidfonts import UnicodeCIDFont
+        from reportlab.pdfgen import canvas
+        from run_batch import run_batch
+
+        pdfmetrics.registerFont(UnicodeCIDFont("HeiseiKakuGo-W5"))
+        with tempfile.TemporaryDirectory() as tmpd:
+            pdf_dir = os.path.join(tmpd, "pdfs")
+            os.makedirs(pdf_dir, exist_ok=True)
+            pdf_path = os.path.join(pdf_dir, "2025_総務省_バッチ連携テスト会.pdf")
+
+            c = canvas.Canvas(pdf_path, pagesize=A4)
+            pw, ph = A4
+            c.setFont("HeiseiKakuGo-W5", 11)
+            c.drawString(60, ph - 60, "収支報告書 (その1)")
+            c.drawString(60, ph - 90, "政治団体の名称 バッチ連携テスト会")
+            c.drawString(60, ph - 120, "代表者の氏名 テスト 太郎")
+            c.showPage()
+
+            c.setFont("HeiseiKakuGo-W5", 11)
+            c.drawString(60, ph - 50, "その7 寄附の内訳 (個人からの寄附)")
+            col_xs = [50, 200, 310, 440, 550]
+            row_ys = [ph - 90, ph - 135, ph - 180, ph - 225]
+            for y in row_ys:
+                c.line(col_xs[0], y, col_xs[-1], y)
+            for x in col_xs:
+                c.line(x, row_ys[0], x, row_ys[-1])
+            for r_idx, row in enumerate([
+                ["寄附者の氏名", "金額", "年月日", "職業"],
+                ["佐藤 花子", "100,000円", "令和7年5月1日", "会社員"],
+                ["合計", "100,000円", "", ""],
+            ]):
+                for c_idx, txt in enumerate(row):
+                    c.drawString(col_xs[c_idx] + 8, row_ys[r_idx] - 28, txt)
+            c.showPage()
+            c.save()
+
+            batch_db = os.path.join(tmpd, "batch.db")
+            base_db = os.path.join(tmpd, "base.db")
+            priv_db = os.path.join(tmpd, "master_priv.db")
+            pub_db = os.path.join(tmpd, "master_pub.db")
+
+            res = run_batch(
+                pdf_dir=pdf_dir,
+                db_path=batch_db,
+                abr_mode="off",
+                nta_index_db=None,
+                install_signal_handlers=False,
+                base_db_path=base_db,
+                master_private_db_path=priv_db,
+                master_public_db_path=pub_db,
+            )
+            self.assertEqual(res.get("done"), 2)
+            self.assertEqual(res.get("master_reports_synced"), 1)
+            self.assertTrue(os.path.exists(base_db))
+            self.assertTrue(os.path.exists(priv_db))
+            self.assertTrue(os.path.exists(pub_db))
+
+            c_pub = sqlite3.connect(pub_db)
+            try:
+                self.assertEqual(c_pub.execute("SELECT COUNT(*) FROM reports").fetchone()[0], 1)
+                self.assertGreaterEqual(c_pub.execute("SELECT COUNT(*) FROM income_details").fetchone()[0], 1)
+            finally:
+                c_pub.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

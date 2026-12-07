@@ -380,8 +380,13 @@ class TestPoliticalFundsDb(unittest.TestCase):
             self.assertEqual(csv_counts['expense_details'], 2)
             self.assertTrue(os.path.exists(os.path.join(csv_dir, 'v_grant_reconciliation.csv')))
             with open(os.path.join(csv_dir, 'expense_details.csv'), 'r', encoding='utf-8-sig') as f:
-                header_line = f.readline()
-                self.assertNotIn('payee_address', header_line)
+                rows_csv = list(csv.reader(f))
+                self.assertGreaterEqual(len(rows_csv), 4)
+                self.assertNotIn('payee_address', rows_csv[0])
+                self.assertIn('支出明細ID', rows_csv[1])
+                rec_org_idx = rows_csv[0].index('recipient_org_id')
+                other_agg_row = [r for r in rows_csv[2:] if 'その他の寄附' in ','.join(r)][0]
+                self.assertEqual(other_agg_row[rec_org_idx], 'NULL')
 
     def test_public_db_numeric_and_date_integrity(self):
         if not os.path.exists(pfdb.DEFAULT_PUBLIC_DB_PATH):

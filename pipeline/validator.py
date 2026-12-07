@@ -263,6 +263,8 @@ def validate_page_rows(
         }
         if raw_rows[idx].get("row_kind"):
             row_out["row_kind"] = raw_rows[idx]["row_kind"]
+        if raw_rows[idx].get("page_category"):
+            row_out["page_category"] = normalize_text(str(raw_rows[idx]["page_category"]))
         final_rows.append(row_out)
 
     total_mismatch = page_total is not None and not total_matched

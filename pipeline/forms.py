@@ -1327,6 +1327,79 @@ def _is_pure_noise_detail_label(val: Optional[str]) -> bool:
     return False
 
 
+def classify_detail_page_category(form_no: int, text: str) -> Optional[str]:
+    """Infer page-level category label from header/title text for detail forms (その7/8/11/12/14/15)."""
+    if not text:
+        return None
+    norm = unicodedata.normalize("NFKC", strip_strikethrough_tags(str(text)))
+    # Remove parenthetical column notes like '(団体にあっては、その名称)' before matching
+    cleaned = re.sub(r"[（(][^）)]{0,32}にあって[^）)]*[）)]", "", norm)
+    comp = re.sub(r"[\s\|｜・･,，\.。()（）\[\]]+", "", cleaned)
+    if not comp:
+        return None
+
+    if form_no in (7, 8, 11, 12):
+        # Extract section near 区分 if present, else scan cleaned header text
+        target = comp
+        for anchor in ("寄附者の区分", "あっせんをした者の区分", "支払をした者の区分", "区分"):
+            if anchor in comp:
+                idx_a = comp.find(anchor)
+                target = comp[idx_a : idx_a + 40]
+                break
+        if "政治団体" in target or "政党" in target:
+            return "政治団体"
+        if "法人" in target or "その他の団体" in target:
+            return "法人その他の団体"
+        if "個人" in target and "個人の住所" not in target:
+            return "個人"
+        # Fallback to full cleaned top text when OCR dropped the word '区分'
+        if "政治団体" in comp:
+            return "政治団体"
+        if "法人" in comp or "その他の団体" in comp:
+            return "法人その他の団体"
+        if "個人からの" in comp or re.search(r"(?:^|[^\u3040-\u9fff])個人(?:$|[^\u3040-\u9fff])", cleaned):
+            return "個人"
+        return None
+
+    if form_no == 14:
+        if "事務所費" in comp:
+            return "事務所費"
+        if "備品" in comp or "消耗品" in comp:
+            return "備品・消耗品費"
+        if "光熱水費" in comp or ("光熱" in comp and "水費" in comp):
+            return "光熱水費"
+        return None
+
+    if form_no == 15:
+        target15 = comp
+        if "項目別区分" in comp:
+            target15 = comp.split("項目別区分", 1)[1][:48]
+        elif "項目別" in comp:
+            target15 = comp.split("項目別", 1)[1][:48]
+        if "組織活動" in target15 or ("組織" in target15 and "活動費" in target15):
+            return "組織活動費"
+        if "選挙関係" in target15 or ("選挙" in target15 and "関係費" in target15):
+            return "選挙関係費"
+        if "調査研究" in target15 or ("調査" in target15 and "研究費" in target15):
+            return "調査研究費"
+        if "寄附" in target15 or "交付金" in target15:
+            return "寄附・交付金"
+        if "その他の経費" in target15 or "その他経費" in target15 or "の他の経費" in target15:
+            return "その他の経費"
+        if any(k in target15 for k in ("宣伝", "パーティ", "機関紙", "紙誌", "その他の事業", "事業費")):
+            sub = "機関紙誌の発行事業費"
+            if "宣伝" in target15:
+                sub = "宣伝事業費"
+            elif "パーティ" in target15 or "パーテイ" in target15:
+                sub = "政治資金パーティー開催事業費"
+            elif "その他の事業" in target15 or "その他事業" in target15:
+                sub = "その他の事業費"
+            return f"機関紙誌の発行その他の事業費|{sub}"
+        return None
+
+    return None
+
+
 def parse_form_detail_grid(
     form_no: int,
     recognized_grid: List[List[Tuple[str, float]]],
@@ -1751,6 +1824,15 @@ def parse_form_detail_grid(
         oc = raw_rows[idx_o].get("amount_candidates") or []
         if len(oc) > 1:
             raw_rows[idx_o]["amount_candidates"] = [oc[0]]
+
+    header_preview = " ".join(
+        str(c[0] or "") for r in recognized_grid[:6] for c in r if c and c[0]
+    )
+    page_cat = classify_detail_page_category(form_no, header_preview)
+    if page_cat:
+        for r in raw_rows:
+            if not r.get("page_category"):
+                r["page_category"] = page_cat
 
     return raw_rows, page_total
 
