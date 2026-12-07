@@ -11,6 +11,7 @@ docs/base_db_table_definitions.md 第5章・第6章に準拠し、
 from datetime import datetime, timezone
 import json
 import os
+from pathlib import Path
 import re
 import sqlite3
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -32,6 +33,52 @@ _PART_SUFFIX_RE = re.compile(
 )
 _STAGING_ID_SUFFIX_RE = re.compile(r"__\d+$")
 _PREF_PREFIX_SPLIT_RE = re.compile(r"^\d{4}_(?:北海道|青森県|岩手県|宮城県|秋田県|山形県|福島県|茨城県|栃木県|群馬県|埼玉県|千葉県|東京都|神奈川県|新潟県|富山県|石川県|福井県|山梨県|長野県|岐阜県|静岡県|愛知県|三重県|滋賀県|京都府|大阪府|兵庫県|奈良県|和歌山県|鳥取県|島根県|岡山県|広島県|山口県|徳島県|香川県|愛媛県|高知県|福岡県|佐賀県|長崎県|熊本県|大分県|宮崎県|鹿児島県|沖縄県|総務省)_")
+
+
+def _load_seijishikin_overrides_map(overrides_dir: Optional[str] = None) -> Dict[Tuple[str, str], Dict[str, int]]:
+    """Load manually verified 5-item summary overrides keyed by (fiscal_year_tag, pdf_filename)."""
+    target_dir = (
+        Path(overrides_dir)
+        if overrides_dir
+        else Path(__file__).resolve().parent.parent / "seijishikin_overrides"
+    )
+    out: Dict[Tuple[str, str], Dict[str, int]] = {}
+    if not target_dir.exists():
+        return out
+    for jpath in sorted(target_dir.glob("*.json")):
+        try:
+            stem_u = jpath.stem.upper()
+            fy_tag = "R6" if "SS2025" in stem_u else ("R7" if "SS2026" in stem_u else "")
+            obj = json.loads(jpath.read_text(encoding="utf-8"))
+            if not isinstance(obj, dict):
+                continue
+            for pdf_key, entry in obj.items():
+                if not isinstance(entry, dict):
+                    continue
+                if any(
+                    entry.get(k) is None
+                    for k in ("carried_over_prev", "income_current_year", "income_total", "expenditure_total", "carried_over_next")
+                ):
+                    continue
+                norm_key = Path(str(pdf_key)).name
+                out[(fy_tag, norm_key)] = {
+                    "carry_over_prev": int(entry["carried_over_prev"]),
+                    "income_current_year": int(entry["income_current_year"]),
+                    "total_income": int(entry["income_total"]),
+                    "total_expense": int(entry["expenditure_total"]),
+                    "carry_over_next": int(entry["carried_over_next"]),
+                }
+        except Exception:
+            continue
+    return out
+
+
+def _strip_benchmark_suffix_filename(pdf_name: Optional[str]) -> str:
+    s = Path(str(pdf_name or "")).name
+    if not s:
+        return ""
+    stem = re.sub(r"__\d+$", "", Path(s).stem)
+    return f"{stem}{Path(s).suffix}"
 
 
 def _utc_now() -> str:
@@ -582,6 +629,8 @@ def sync_base_db_to_master_db(
     require_complete_parts: bool = True,
     linked_or_parsed_only: bool = True,
     address_resolver: Optional[Any] = None,
+    replace_fiscal_years: Optional[Sequence[str]] = None,
+    overrides_dir: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     基本DB (`base.db`) から統合マスターDB（非公開 `private.db` / 公開 `public.db`）を生成・同期する。
@@ -616,6 +665,9 @@ def sync_base_db_to_master_db(
     stats: Dict[str, Any] = {
         "reports_synced": 0,
         "reports_deleted_inactive": 0,
+        "reports_purged_replaced_fy": 0,
+        "overrides_applied": 0,
+        "donor_overrides_applied": 0,
         "skipped_inactive": 0,
         "skipped_incomplete": 0,
         "organizations_upserted": 0,
@@ -628,6 +680,18 @@ def sync_base_db_to_master_db(
         "politicians_with_entity_id": 0,
     }
 
+    seijishikin_overrides_map = _load_seijishikin_overrides_map(overrides_dir)
+    donor_override_resolver = dnn.DonorDictionaryResolver(
+        org_dict={},
+        alias_dict=dnn.load_donor_aliases(),
+        overrides=dnn.load_donor_overrides(),
+    )
+    norm_replace_fys = [
+        pfdb._normalize_fiscal_year(y, default="R7")
+        for y in (replace_fiscal_years or ())
+        if str(y or "").strip()
+    ]
+
     try:
         with p_conn:
             pfdb.seed_prefectures(p_conn)
@@ -636,6 +700,18 @@ def sync_base_db_to_master_db(
             pfdb.seed_parties(p_conn)
             if pages_csv_path is not None:
                 pfdb.sync_source_urls_from_csv(p_conn, pages_csv_path)
+
+            if norm_replace_fys:
+                ph = ",".join("?" for _ in norm_replace_fys)
+                rep_sub = f"SELECT report_id FROM reports WHERE fiscal_year IN ({ph})"
+                p_conn.execute(f"DELETE FROM income_details WHERE report_id IN ({rep_sub})", norm_replace_fys)
+                p_conn.execute(f"DELETE FROM expense_details WHERE report_id IN ({rep_sub})", norm_replace_fys)
+                del_rep = p_conn.execute(f"DELETE FROM reports WHERE fiscal_year IN ({ph})", norm_replace_fys)
+                stats["reports_purged_replaced_fy"] += int(del_rep.rowcount or 0)
+                p_conn.execute(
+                    f"DELETE FROM organization_politician_links WHERE fiscal_year IN ({ph})",
+                    norm_replace_fys,
+                )
 
             ent_res = _copy_entities_to_master(b_conn, p_conn)
             stats["entities_copied"] = ent_res["entities"]
@@ -784,6 +860,20 @@ def sync_base_db_to_master_db(
                     stats["politician_links"] += 1
 
                 verified_status = _compute_report_verified_status(sr)
+                fn_a = _strip_benchmark_suffix_filename(src_pdf)
+                fn_b = _strip_benchmark_suffix_filename(org_src_pdf)
+                ov_match = (
+                    seijishikin_overrides_map.get((norm_fy, fn_a))
+                    or seijishikin_overrides_map.get((norm_fy, fn_b))
+                    or seijishikin_overrides_map.get(("", fn_a))
+                    or seijishikin_overrides_map.get(("", fn_b))
+                )
+                if ov_match is not None:
+                    sr = dict(sr)
+                    sr.update(ov_match)
+                    verified_status = "manual_verified"
+                    stats["overrides_applied"] += 1
+
                 p_conn.execute(
                     """INSERT INTO reports
                            (org_id, fiscal_year, carry_over_prev, income_current_year, total_income,
@@ -917,9 +1007,22 @@ def sync_base_db_to_master_db(
                 )
                 for inc in income_sources:
                     donor_name = dnn.normalize_org_or_corp_name(inc["base_name"], donor_type=inc["donor_type"]) or inc["base_name"]
+                    dtype_eff = inc["donor_type"]
+                    ov_donor = donor_override_resolver.resolve_with_meta(
+                        inc["raw_name"] or inc["base_name"],
+                        donor_type=dtype_eff,
+                        recipient_org_name=_org_name,
+                        recipient_pref_code=_pref_code,
+                        source_pdf_name=_strip_benchmark_suffix_filename(src_pdf) or src_pdf,
+                    )
+                    if ov_donor.get("resolution_method") == "override" and ov_donor.get("donor_name"):
+                        donor_name = str(ov_donor["donor_name"]).strip()
+                        if ov_donor.get("donor_type"):
+                            dtype_eff = str(ov_donor["donor_type"]).strip()
+                        stats["donor_overrides_applied"] += 1
                     if not donor_name:
                         continue
-                    dtype = _infer_donor_type(inc["donor_type"], inc["entity_id"], donor_name)
+                    dtype = _infer_donor_type(dtype_eff, inc["entity_id"], donor_name)
                     pref = inc["pref"] or pfdb.normalize_prefecture_from_address(
                         inc["raw_addr"],
                         hint_prefecture=report_pref_name,
@@ -1298,6 +1401,20 @@ def sync_base_db_to_master_db(
                     (g_tgt, grant_itemized_sum, grant_other_sum, g_status, e_status, master_report_id),
                 )
                 stats["reports_synced"] += 1
+        if norm_replace_fys:
+            with p_conn:
+                p_conn.execute(
+                    "DELETE FROM organization_party_links WHERE org_id NOT IN (SELECT DISTINCT org_id FROM reports)"
+                )
+                p_conn.execute(
+                    "DELETE FROM organization_politician_links WHERE org_id NOT IN (SELECT DISTINCT org_id FROM reports)"
+                )
+                p_conn.execute(
+                    "DELETE FROM organizations WHERE org_id NOT IN (SELECT DISTINCT org_id FROM reports)"
+                )
+                p_conn.execute(
+                    "DELETE FROM donors WHERE donor_id NOT IN (SELECT DISTINCT donor_id FROM income_details WHERE donor_id IS NOT NULL)"
+                )
     finally:
         b_conn.close()
         p_conn.close()

@@ -481,6 +481,134 @@ class MasterEtlTest(unittest.TestCase):
         )
         self.assertEqual(m_ambig, [])
 
+    def test_drop65_soumu_index_meta_overrides_and_replace_fiscal_years(self):
+        """Drop 65: SS20261127 filename metadata, seijishikin_overrides priority, and replace_fiscal_years=['R7'] keeping R6."""
+        from pipeline.base_db import _parse_pdf_metadata
+
+        # SS20261127 hashed filenames must resolve org_name & part_no=1 cleanly
+        m_zero = _parse_pdf_metadata("100030_0007.pdf")
+        self.assertEqual(m_zero["pref_code"], "00")
+        self.assertEqual(m_zero["part_no"], 1)
+        self.assertEqual(m_zero["total_parts"], 1)
+
+        with tempfile.TemporaryDirectory() as tmpd:
+            base_db = os.path.join(tmpd, "base.db")
+            priv_db = os.path.join(tmpd, "private.db")
+            pub_db = os.path.join(tmpd, "public.db")
+            data_js = os.path.join(tmpd, "data.js")
+            pages_csv = os.path.join(tmpd, "pages.csv")
+            ov_dir = os.path.join(tmpd, "ov")
+            os.makedirs(ov_dir, exist_ok=True)
+            _write_test_data_js(data_js)
+            with open(pages_csv, "w", encoding="utf-8-sig", newline="") as f:
+                csv.writer(f).writerow(["都道府県", "年度", "区分", "遷移ルール", "URL", "備考"])
+
+            # Manual override file overriding Son-2 numbers on report
+            with open(os.path.join(ov_dir, "SS20261127_test.json"), "w", encoding="utf-8") as f:
+                json.dump(
+                    {
+                        "005560_0034.pdf": {
+                            "carried_over_prev": 1000,
+                            "income_current_year": 2000,
+                            "income_total": 3000,
+                            "expenditure_total": 500,
+                            "carried_over_next": 2500,
+                        }
+                    },
+                    f,
+                    ensure_ascii=False,
+                )
+
+            # Seed private.db with preserved R6 report AND stale R7 portal-label org/report
+            p0 = pfdb.init_db(priv_db, is_private=True)
+            try:
+                with p0:
+                    pfdb.seed_prefectures(p0)
+                    p0.execute(
+                        "INSERT INTO organizations (org_name, org_category, pref_code) VALUES ('R6維持団体', '国会議員関係政治団体', '00')"
+                    )
+                    oid_r6 = p0.execute("SELECT org_id FROM organizations WHERE org_name='R6維持団体'").fetchone()[0]
+                    p0.execute(
+                        "INSERT INTO reports (org_id, fiscal_year, total_income, total_expense, pdf_url, parse_status) VALUES (?, 'R6', 777000, 100000, 'https://example.com/r6.pdf', 'parsed')",
+                        (oid_r6,),
+                    )
+                    p0.execute(
+                        "INSERT INTO organizations (org_name, org_category, pref_code) VALUES ('旧ゴミ入口団体', '全4区分入口（サブページへ分岐）', '13')"
+                    )
+                    oid_stale = p0.execute("SELECT org_id FROM organizations WHERE org_name='旧ゴミ入口団体'").fetchone()[0]
+                    p0.execute(
+                        "INSERT INTO reports (org_id, fiscal_year, total_income, total_expense, pdf_url, parse_status) VALUES (?, 'R7', 999, 0, 'https://example.com/stale_r7.pdf', 'pending')",
+                        (oid_stale,),
+                    )
+            finally:
+                p0.close()
+
+            b = connect_base_db(base_db)
+            try:
+                init_base_db_schema(b)
+                now = "2026-12-07T00:00:00Z"
+                with b:
+                    b.execute(
+                        "INSERT INTO entities(entity_id, entity_type, canonical_name, entity_key, pref_code, status, created_at, updated_at) VALUES ('D000000000001', 'political_org', '上書きテスト団体', '上書きテスト団体', '00', 'active', ?, ?)",
+                        (now, now),
+                    )
+                    b.execute(
+                        "INSERT INTO base_reports(report_uid, fiscal_year, pref_code, jurisdiction_type, report_group_key, org_name_listed, org_entity_id, filing_type, revision_no, is_active, created_at, updated_at) VALUES (1, '令和7年', '00', 'national', 'R7|00|上書きテスト団体|regular|0', '上書きテスト団体', 'D000000000001', 'regular', 0, 1, ?, ?)",
+                        (now, now),
+                    )
+                    b.execute(
+                        "INSERT INTO pdf_files(file_id, report_uid, part_no, total_parts, file_path, file_hash, total_pages, registered_at) VALUES (1, 1, 1, 1, '/tmp/005560_0034.pdf', 'hx', 2, ?)",
+                        (now,),
+                    )
+                    b.execute(
+                        "INSERT INTO page_jobs(job_id, file_id, page_no, form_no, status, needs_review, updated_at) VALUES (1, 1, 1, 1, 'done', 0, ?)",
+                        (now,),
+                    )
+                    b.execute(
+                        "INSERT INTO page_jobs(job_id, file_id, page_no, form_no, status, needs_review, updated_at) VALUES (2, 1, 2, 2, 'done', 0, ?)",
+                        (now,),
+                    )
+                    b.execute(
+                        "INSERT INTO form_01_cover(report_uid, file_id, job_id, page_no, row_index, extracted_at, org_name_raw, is_cat_party_branch, org_entity_id) VALUES (1, 1, 1, 1, 0, ?, '上書きテスト団体', 1, 'D000000000001')",
+                        (now,),
+                    )
+                    # Deliberately wrong OCR summary values that MUST be overridden
+                    b.execute(
+                        "INSERT INTO form_02_summary(report_uid, file_id, job_id, page_no, row_index, extracted_at, carry_over_prev, income_current_year, total_income, total_expense, carry_over_next) VALUES (1, 1, 2, 2, 0, ?, 99, 99, 99, 99, 99)",
+                        (now,),
+                    )
+            finally:
+                b.close()
+
+            stats = sync_base_db_to_master_db(
+                base_db_path=base_db,
+                private_db_path=priv_db,
+                public_db_path=pub_db,
+                data_js_path=data_js,
+                pages_csv_path=pages_csv,
+                replace_fiscal_years=["R7"],
+                overrides_dir=ov_dir,
+            )
+            self.assertEqual(stats["overrides_applied"], 1)
+            self.assertEqual(stats["reports_purged_replaced_fy"], 1)
+
+            pub = sqlite3.connect(pub_db)
+            try:
+                fys = dict(pub.execute("SELECT fiscal_year, COUNT(*) FROM reports GROUP BY fiscal_year").fetchall())
+                self.assertEqual(fys, {"R6": 1, "R7": 1})
+                # Stale R7 portal-label org must have been purged cleanly
+                stale_cnt = pub.execute("SELECT COUNT(*) FROM organizations WHERE org_name='旧ゴミ入口団体'").fetchone()[0]
+                self.assertEqual(stale_cnt, 0)
+                r6_cnt = pub.execute("SELECT COUNT(*) FROM organizations WHERE org_name='R6維持団体'").fetchone()[0]
+                self.assertEqual(r6_cnt, 1)
+                # Manual override values applied + verified_status='manual_verified'
+                rep_r7 = pub.execute(
+                    "SELECT carry_over_prev, income_current_year, total_income, total_expense, carry_over_next, verified_status FROM reports WHERE fiscal_year='R7'"
+                ).fetchone()
+                self.assertEqual(rep_r7, (1000, 2000, 3000, 500, 2500, "manual_verified"))
+            finally:
+                pub.close()
+
 
 if __name__ == "__main__":
     unittest.main()

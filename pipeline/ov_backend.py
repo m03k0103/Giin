@@ -16,6 +16,7 @@ from deim import DEIM
 from parseq import PARSEQ
 
 DEFAULT_OV_CACHE_DIR = Path(__file__).resolve().parent.parent / ".ov_cache" / "ndlocr_npu"
+DEFAULT_OV_GPU_CACHE_DIR = Path(__file__).resolve().parent.parent / ".ov_cache" / "ndlocr_gpu"
 
 
 def is_openvino_npu_available() -> bool:
@@ -25,6 +26,17 @@ def is_openvino_npu_available() -> bool:
 
         core = ov.Core()
         return "NPU" in core.available_devices
+    except Exception:
+        return False
+
+
+def is_openvino_gpu_available() -> bool:
+    """Return True when OpenVINO is importable and an Intel GPU (iGPU) device is available."""
+    try:
+        import openvino as ov
+
+        core = ov.Core()
+        return "GPU.0" in core.available_devices or "GPU" in core.available_devices
     except Exception:
         return False
 
@@ -169,4 +181,39 @@ def build_hybrid_npu_models(
     rec30 = OpenVinoParseqRecognizer(ov_core=core, model_path=ns.rec_weights30, charlist=charlist, ov_device="NPU")
     rec50 = OpenVinoParseqRecognizer(ov_core=core, model_path=ns.rec_weights50, charlist=charlist, ov_device="NPU")
     rec100 = OpenVinoParseqRecognizer(ov_core=core, model_path=ns.rec_weights, charlist=charlist, ov_device="NPU")
+    return detector, rec30, rec50, rec100
+
+
+def build_hybrid_gpu_models(
+    ns: argparse.Namespace,
+    cache_dir: Optional[str] = None,
+) -> Tuple[OpenVinoDeimDetector, OpenVinoParseqRecognizer, OpenVinoParseqRecognizer, OpenVinoParseqRecognizer]:
+    """Build OpenVINO hybrid ndlocr-lite models (DEIM=CPU, PARSEQ=GPU.0 iGPU) with model caching."""
+    if not is_openvino_gpu_available():
+        raise RuntimeError(
+            "OpenVINO GPU device is not available. Run with '--device cpu' or '--device auto'."
+        )
+
+    import openvino as ov
+
+    cache_path = Path(cache_dir) if cache_dir else DEFAULT_OV_GPU_CACHE_DIR
+    cache_path.mkdir(parents=True, exist_ok=True)
+    core = ov.Core()
+    core.set_property({"CACHE_DIR": str(cache_path)})
+    gpu_dev = "GPU.0" if "GPU.0" in core.available_devices else "GPU"
+
+    charlist = _load_charlist(ns.rec_classes)
+    detector = OpenVinoDeimDetector(
+        ov_core=core,
+        model_path=ns.det_weights,
+        class_mapping_path=ns.det_classes,
+        score_threshold=ns.det_score_threshold,
+        conf_threshold=ns.det_conf_threshold,
+        iou_threshold=ns.det_iou_threshold,
+        overlap_threshold=getattr(ns, "det_overlap_threshold", 0.9),
+        ov_device="CPU",
+    )
+    rec30 = OpenVinoParseqRecognizer(ov_core=core, model_path=ns.rec_weights30, charlist=charlist, ov_device=gpu_dev)
+    rec50 = OpenVinoParseqRecognizer(ov_core=core, model_path=ns.rec_weights50, charlist=charlist, ov_device=gpu_dev)
+    rec100 = OpenVinoParseqRecognizer(ov_core=core, model_path=ns.rec_weights, charlist=charlist, ov_device=gpu_dev)
     return detector, rec30, rec50, rec100
