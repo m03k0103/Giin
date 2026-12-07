@@ -847,6 +847,88 @@ class BaseDbTest(unittest.TestCase):
         s2_30121 = parse_son2_summary_structured(grid_30121)
         self.assertEqual(s2_30121["carry_over_next"], 263238)
 
+    def test_drop62_fundmesh_lineage_improvements(self):
+        """Drop 62 (CR-OQ-12): 表紙2行分割・明細カテゴリ3択ガード・日付ノイズ非ズレ・2766総括表。"""
+        from pipeline.forms import (
+            classify_detail_page_category,
+            extract_detail_header_text,
+            parse_son1_cover_structured,
+        )
+
+        # 1. Cover 2-line split diet candidate, fund_mgmt_notifier_name, '■ 支 部', '回'/'図', label guard
+        cover_grid = [
+            [("□ 政 党\n■ 支 部", 0.99), ("□ 政治資金規正法第18条の2第1項", 0.99)],
+            [("回 有\n□ 無\n公 職 類 衆議院議員", 0.99), ("図 政治資金規正法第19条の7第1項\n第2号に係る国会議員関係政治団体", 0.99)],
+            [("資金管理団体の届", 0.99), ("公職の候補者", 0.99)],
+            [("出をした者の氏名 寺田 稔", 0.99), ("の氏名等(1人目) 阿部俊子\n公職の種類等 参議院議員(現職)", 0.99)],
+        ]
+        cov1 = parse_son1_cover_structured(cover_grid)
+        self.assertEqual(cov1["is_cat_party_branch"], 1)
+        self.assertEqual(cov1["is_fund_mgmt_org"], 1)
+        self.assertEqual(cov1["is_diet_clause_2"], 1)
+        self.assertEqual(cov1["fund_mgmt_notifier_name"], "寺田 稔")
+        self.assertEqual(cov1["diet_candidate_name"], "阿部俊子")
+
+        cover_guard_grid = [
+            [("3 代表者の氏名 松村 祥史 回", 0.99), ("□ 政 党", 0.99)],
+            [("□ 有", 0.99), ("公職の種類 資金管理団体", 0.99)],
+            [("資金管理団体の届出をした者の氏名", 0.99), ("公職の候補者(2人目)", 0.99)],
+        ]
+        cov2 = parse_son1_cover_structured(cover_guard_grid)
+        self.assertEqual(cov2["representative_name_raw"], "松村 祥史")
+        self.assertIsNone(cov2["fund_mgmt_public_office"])
+        self.assertIsNone(cov2["fund_mgmt_notifier_name"])
+        self.assertIsNone(cov2["diet_candidate_name"])
+
+        # 2. Detail category multi-choice template guard vs single-choice OCR variant
+        self.assertIsNone(classify_detail_page_category(7, "1.個人 2.法人・その他の団体 3.政治団体"))
+        self.assertIsNone(classify_detail_page_category(14, "1.光熱水費 2.備品・消耗品費 3.事務所費"))
+        self.assertEqual(classify_detail_page_category(7, "1. 個 ノ"), "個人")
+        self.assertEqual(classify_detail_page_category(7, "3. 政治巳体"), "政治団体")
+        self.assertEqual(classify_detail_page_category(14, "3. 備品消耗品費"), "備品・消耗品費")
+        self.assertEqual(classify_detail_page_category(15, "4. 宣伝事業費"), "機関紙誌の発行その他の事業費|宣伝事業費")
+
+        hdr_grid = [
+            [("3. 備品消耗品費", 0.99), ("", 1.0)],
+            [("支出の目的", 0.99), ("金額", 0.99), ("年月日", 0.99), ("支出を受けた者の氏名", 0.99), ("住所", 0.99)],
+            [("事務所家賃", 0.99), ("50,000", 0.99), ("R7/5/1", 0.99), ("株式会社不動産", 0.99), ("東京都", 0.99)],
+        ]
+        self.assertEqual(classify_detail_page_category(14, extract_detail_header_text(hdr_grid)), "備品・消耗品費")
+
+        # 3. Date-suffix '1' border noise must NOT shift payee_name & address
+        detail_rows, _ = parse_form_detail_grid(
+            15,
+            [
+                [("4", 0.99), ("レタックス代", 0.99), ("66,440", 0.99), ("R6/2/15 1", 0.99), ("日本郵便株式会社/", 0.99), ("東京都千代田区大手町2-3-1", 0.99)],
+                [("3", 0.99), ("会場使用料", 0.99), ("329,000", 0.99), ("R7/3/5", 0.99), ("1", 0.99), ("熊本市中央区桜町3-40", 0.99)],
+            ],
+        )
+        self.assertEqual(len(detail_rows), 2)
+        self.assertEqual(detail_rows[0]["payer_or_payee"], "日本郵便株式会社")
+        self.assertEqual(detail_rows[0]["address"], "東京都千代田区大手町2-3-1")
+        self.assertIsNone(detail_rows[1]["payer_or_payee"])
+        self.assertEqual(detail_rows[1]["address"], "熊本市中央区桜町3-40")
+
+        # Additional guard: fragment 'を し 名' must not populate fund_mgmt_notifier_name
+        cov_frag = parse_son1_cover_structured([
+            [("資金管理団体の届出", 0.99), ("", 1.0)],
+            [("を し 名", 0.99), ("", 1.0)],
+        ])
+        self.assertIsNone(cov_frag["fund_mgmt_notifier_name"])
+        self.assertIsNone(cov_frag["is_fund_mgmt_org"])
+
+        # 4. その2 '1 1' (11M) + '317 3 1' (373) identity solver
+        grid_2766 = [
+            [("収入総額", 0.99), ("1 1", 0.99), ("4 7 6", 0.99), ("3 6 8", 0.99)],
+            [("前年からの繰越額", 0.99), ("5", 0.99), ("1 3 1", 0.99), ("9 9 5", 0.99)],
+            [("本年の収入額", 0.99), ("6", 0.99), ("3 4 4", 0.99), ("317 3 1", 0.99)],
+            [("支出総額", 0.99), ("8", 0.99), ("3 7 2", 0.99), ("2 4 7", 0.99)],
+            [("翌年への繰越額", 0.99), ("3", 0.99), ("1 0 4", 0.99), ("1 2 1", 0.99)],
+        ]
+        s2_2766 = parse_son2_summary_structured(grid_2766)
+        self.assertEqual(s2_2766["total_income"], 11476368)
+        self.assertEqual(s2_2766["income_current_year"], 6344373)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -14,6 +14,20 @@ _KANA_RE = r"\u30a1-\u30f6\u30fc"
 _HONORIFIC_TAIL_RE = re.compile(r"(?:\s*[\(（]?\s*(?:様|殿)\s*[\)）]?)+$")
 _NAME_INVALID_SYMBOL_RE = re.compile(r"[$%#@!*+=?<>\\/|{}\[\]~;:,\^`\"']")
 _ASCII_WORDS_RE = re.compile(r"\b[A-Za-z]{2,}\b")
+_CORP_BRAND_PREFIX_RE = re.compile(
+    r"(?:^|[^A-Za-z])"
+    r"(?:NTT|JR|ANA|JAL|NHK|JTB|TKC|KDDI|NEC|ENEOS|SONY|CANON|RICOH|FUJITSU|HITACHI|"
+    r"TOSHIBA|PANASONIC|SHARP|YAMAHA|HONDA|TOYOTA|NISSAN|SUZUKI|LEXUS|BMW|MAZDA|DAIHATSU|SUBARU|"
+    r"AEON|LAWSON|FAMILYMART|SOFTBANK|RAKUTEN|YAHOO|GOOGLE|AMAZON|APPLE|META|LINE|MICROSOFT)"
+    r"(?:[^a-z]|$)"
+)
+_CORP_MIXED_SHOP_RE = re.compile(
+    r"(?:ビル(?:ディング)?$|ガス(?:会社|株式会社|事業|供給|料金|代)|"
+    r"^(?:東京|大阪|東邦|西部|北海道|京葉|広島|仙台|静岡|日本|中部)ガス|"
+    r"(?:TAXI|HOTEL|CAFE|RESORT|STORE|SHOP|STUDIO|OFFICE|GROUP|CORP|INC|LTD|LLC)\b|"
+    r"^(?:the\s+[a-z]|(?:[A-Za-z]{4,}|[A-Za-z]+\s+[A-Za-z]+)(?:[\u4e00-\u9fff]{1,6}(?:橋|口|駅|店|堂|亭|屋|館))?)$)",
+    re.IGNORECASE,
+)
 
 
 def _fix_kanji_adjacent_kana(text: str, kana_map: Dict[str, str]) -> str:
@@ -85,7 +99,11 @@ def clean_name(raw_text: Optional[str]) -> CleansedField:
     # 4. Detect corporate/organization entity
     compact = re.sub(r"[\s　]+", "", cleaned_text)
     corp_keywords: Tuple[str, ...] = tuple(misreads.get("corp_keywords", ()))
-    is_org = any(kw in compact for kw in corp_keywords)
+    is_org = (
+        any(kw in compact for kw in corp_keywords)
+        or bool(_CORP_BRAND_PREFIX_RE.search(cleaned_text))
+        or bool(_CORP_MIXED_SHOP_RE.search(cleaned_text))
+    )
 
     # 5. Build unified entity_key (space-free + variant kanji unified)
     entity_key = compact.translate(str.maketrans(variants)) if variants else compact

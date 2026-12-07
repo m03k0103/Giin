@@ -33,6 +33,19 @@ _POLITICAL_ORG_KEYWORDS = (
     "連盟",
     "政党",
     "研究会",
+    "研究所",
+    "懇話会",
+    "懇和会",
+    "同友会",
+    "部会",
+    "みんなの会",
+    "育てる会",
+    "つくる会",
+    "創る会",
+    "守る会",
+    "励ます会",
+    "支える会",
+    "フォーラム",
     "囲む会",
     "政治資金団体",
     "選挙事務所",
@@ -50,12 +63,14 @@ def enrich_file_rows(
     flag_review_on_high_severity: bool = True,
 ) -> Dict[str, int]:
     """Run FundMesh cleansing + 13-digit unified Entity ID assignment on all rows of file_id non-destructively."""
+    er_cols = {r[1] for r in conn.execute("PRAGMA table_info(extracted_rows)").fetchall()}
+    sel_page_cat = ", COALESCE(page_category, '') AS page_category" if "page_category" in er_cols else ", '' AS page_category"
     raw_rows = [
         dict(r)
         for r in conn.execute(
-            """
+            f"""
             SELECT row_id, file_id, page_no, section_type, item_name, amount,
-                   date_str, payer_or_payee, address, occupation
+                   date_str, payer_or_payee, address, occupation{sel_page_cat}
               FROM extracted_rows
              WHERE file_id = ?
              ORDER BY page_no ASC, row_id ASC
@@ -114,13 +129,31 @@ def enrich_file_rows(
                 or (orig.get("date_str") is None and not addr_field.entity_key and not name_field.extra.get("is_organization"))
             )
             if not skip_entity:
-                is_org = bool(name_field.extra.get("is_organization"))
-                if is_org and any(kw in name_field.entity_key for kw in _POLITICAL_ORG_KEYWORDS):
+                page_cat = str(orig.get("page_category") or "").strip()
+                item_cat = str(orig.get("item_name") or "").strip()
+                is_income_org_section = (
+                    ("その5" in section_type)
+                    or ("その16" in section_type)
+                    or ("法人" in page_cat)
+                    or ("政治団体" in page_cat)
+                    or ("法人" in item_cat)
+                    or ("政治団体" in item_cat)
+                )
+                is_org = bool(name_field.extra.get("is_organization")) or is_income_org_section
+                if is_org and (
+                    "政治団体" in page_cat
+                    or "その5" in section_type
+                    or any(kw in name_field.entity_key for kw in _POLITICAL_ORG_KEYWORDS)
+                ):
                     ent_type = "political_org"
                 elif is_org:
                     ent_type = "corporation"
                 else:
                     ent_type = "individual"
+
+                # Do NOT treat representative names (column H5 on corp/org donation pages) as personal occupation
+                occ_key_for_entity = "" if is_org else occ_field.entity_key
+                occ_clean_out = "" if is_org else occ_field.cleaned_text
 
                 prefecture = str(addr_field.extra.get("prefecture") or "")
                 pref_code = PREF_TO_JIS_CODE.get(prefecture, "00")
@@ -132,7 +165,7 @@ def enrich_file_rows(
                     prefecture=prefecture,
                     address=addr_field.cleaned_text,
                     address_key=addr_field.entity_key,
-                    occupation=occ_field.entity_key,
+                    occupation=occ_key_for_entity,
                     pref_code=pref_code,
                     resolver=corp_resolver,
                     is_private=is_private,
@@ -140,6 +173,8 @@ def enrich_file_rows(
                 stats["assigned_entity_ids"] += 1
                 resolved_cls = classify_entity_id(entity_id)
                 stats[resolved_cls] = stats.get(resolved_cls, 0) + 1
+            else:
+                occ_clean_out = occ_field.cleaned_text
 
             flags_json = json.dumps(cleansed.confidence_flags, ensure_ascii=False)
             postal = str(addr_field.extra.get("postal_code") or "")
@@ -150,7 +185,7 @@ def enrich_file_rows(
                     addr_field.cleaned_text,
                     addr_field.entity_key,
                     postal,
-                    occ_field.cleaned_text,
+                    occ_clean_out,
                     entity_id,
                     flags_json,
                     int(orig["row_id"]),

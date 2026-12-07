@@ -1567,32 +1567,41 @@ def _extract_cover_left_lines_and_checkbox_hints(
     # 2. Pixel inspection on right-side cover checkbox cells
     hint_rules = (
         ("is_area_multi_pref", r"2以上の都道府県"),
-        ("is_area_single_pref", r"(?:同一の|一の)?都道府県の区域内"),
+        ("is_area_single_pref", r"(?:同一の|一の|司一の)?都道府県の区域内"),
         ("fund_yes", r"^有$"),
         ("fund_no", r"^無$"),
         ("is_diet_clause_1", r"第1号に係る国会議員関係"),
         ("is_diet_clause_2", r"第2号に係る国会議員関係"),
         ("is_diet_clause_3", r"第3号に係る国会議員関係"),
-        ("is_diet_deemed", r"みなし国会議員関係"),
-        ("is_cat_party_branch", r"政党の支部"),
+        ("is_diet_deemed", r"みなし国会議員関係|第19条の7第2項|第19条の16の3"),
+        ("is_cat_other_branch", r"その他の政治団体の支部"),
+        ("is_cat_party_branch", r"(?:政党の)?支部$"),
         ("is_cat_party", r"^政党$"),
         ("is_cat_fund_org", r"政治資金団体"),
         ("is_cat_law18_2", r"第18条の2"),
-        ("is_cat_other_branch", r"その他の政治団体の支部"),
         ("is_cat_other", r"その他の政治団体(?!の支部)"),
     )
     for row_boxes, row_texts in zip(cells_grid or [], recognized_grid or []):
-        for (x1, y1, x2, y2), (txt, _cf) in zip(row_boxes, row_texts):
-            comp = re.sub(r"[\s□■☑☐●◆区レL\.]+", "", unicodedata.normalize("NFKC", txt or ""))
+        for c_idx, ((x1, y1, x2, y2), (txt, _cf)) in enumerate(zip(row_boxes, row_texts)):
+            comp = re.sub(r"[\s□■☑☐●◆◇図回四区レL\.]+", "", unicodedata.normalize("NFKC", txt or ""))
             if not comp:
                 continue
+            matched_keys = [key for key, pat in hint_rules if re.search(pat, comp)]
+            if not matched_keys:
+                continue
             state = _inspect_checkbox_fill(img_bgr[y1:y2, x1:x2])
+            if state is None and c_idx > 0:
+                px1, py1, px2, py2 = row_boxes[c_idx - 1]
+                if (px2 - px1) <= 85:
+                    state = _inspect_checkbox_fill(img_bgr[py1:py2, px1:px2])
+            if state is None and len(matched_keys) == 1 and x1 > 0:
+                wx1 = max(0, x1 - 45)
+                wx2 = min(w, x1 + 45)
+                if wx2 > wx1:
+                    state = _inspect_checkbox_fill(img_bgr[y1:y2, wx1:wx2])
             if state is None:
                 continue
-            for key, pat in hint_rules:
-                if re.search(pat, comp):
-                    checkbox_hints[key] = state
-                    break
+            checkbox_hints[matched_keys[0]] = state
 
     return left_lines, checkbox_hints
 

@@ -69,13 +69,20 @@ class AddressResolverProtocol(Protocol):
 
 
 class DefaultAdminAddressResolver:
-    """Built-in prefecture, designated-city, Tokyo-23-ward, and town/banchi splitter."""
+    """Built-in prefecture, designated-city, Tokyo-23-ward, nationwide municipality, and town/banchi splitter."""
 
     def __init__(self) -> None:
         areas = load_dictionary("admin_areas.json")
         self.prefectures = tuple(areas["prefectures"])
         self.designated_cities = dict(areas["designated_cities"])
         self.tokyo_23_wards = tuple(areas["tokyo_23_wards"])
+        self.municipalities = dict(areas.get("municipalities") or {})
+        self.ambiguous_municipalities = dict(areas.get("ambiguous_municipalities") or {})
+        self.towns_unique = dict(areas.get("towns_unique") or {})
+
+        self._muni_lengths = sorted({len(k) for k in self.municipalities}, reverse=True)
+        self._ambig_lengths = sorted({len(k) for k in self.ambiguous_municipalities}, reverse=True)
+        self._town_lengths = sorted({len(k) for k in self.towns_unique}, reverse=True)
 
         pref_alt = "|".join(re.escape(p) for p in self.prefectures)
         self._pref_re = re.compile(f"^({pref_alt})")
@@ -106,8 +113,20 @@ class DefaultAdminAddressResolver:
             r")"
         )
 
-    def resolve(self, compact_addr: str) -> ParsedAddressParts:
-        s = compact_addr
+    @staticmethod
+    def _lookup_prefix(s: str, table: dict, lengths: list) -> Tuple[str, Optional[object]]:
+        slen = len(s)
+        for ln in lengths:
+            if ln <= slen:
+                cand = s[:ln]
+                if cand in table:
+                    return cand, table[cand]
+        return "", None
+
+    def resolve(self, compact_addr: str, hint_prefecture: str = "") -> ParsedAddressParts:
+        s = re.sub(r"^東京部(?=.{2,})", "東京都", compact_addr)
+        s = re.sub(r"^(?:大阪行|大坂府)(?=.{2,})", "大阪府", s)
+        s = re.sub(r"^京都行(?=.{2,})", "京都府", s)
         prefecture = ""
         m_pref = self._pref_re.match(s)
         if m_pref:
@@ -121,11 +140,35 @@ class DefaultAdminAddressResolver:
                 m_ward = self._ward_re.match(s)
                 if m_ward:
                     prefecture = "東京都"
+                else:
+                    _km, pref_hit = self._lookup_prefix(s, self.municipalities, self._muni_lengths)
+                    if isinstance(pref_hit, str) and pref_hit:
+                        prefecture = pref_hit
+                    else:
+                        _ka, prefs_hit = self._lookup_prefix(s, self.ambiguous_municipalities, self._ambig_lengths)
+                        if isinstance(prefs_hit, list) and hint_prefecture and hint_prefecture in prefs_hit:
+                            prefecture = hint_prefecture
+                        elif not _ka:
+                            _kt, town_pref = self._lookup_prefix(s, self.towns_unique, self._town_lengths)
+                            if isinstance(town_pref, str) and town_pref:
+                                prefecture = town_pref
 
         municipality = ""
         m_muni = self._muni_re.match(s)
-        if m_muni:
-            municipality = m_muni.group(0)
+        muni_regex = m_muni.group(0) if m_muni else ""
+        muni_dict, _ = self._lookup_prefix(s, self.municipalities, self._muni_lengths)
+        if not muni_dict:
+            muni_dict, _ = self._lookup_prefix(s, self.ambiguous_municipalities, self._ambig_lengths)
+        if muni_dict and len(muni_dict) > len(muni_regex):
+            municipality = muni_dict
+        elif muni_regex:
+            municipality = muni_regex
+        elif not muni_dict:
+            muni_town, _ = self._lookup_prefix(s, self.towns_unique, self._town_lengths)
+            if muni_town:
+                municipality = muni_town
+
+        if municipality:
             s = s[len(municipality) :]
 
         # Split town vs banchi ONLY when municipality (or prefecture) was parsed; fallback otherwise
@@ -171,6 +214,7 @@ def _normalize_banchi(banchi: str, for_key: bool = False) -> str:
 def clean_address(
     raw_text: Optional[str],
     resolver: Optional[AddressResolverProtocol] = None,
+    hint_prefecture: str = "",
 ) -> CleansedField:
     """Cleanse an address OCR string, split postal code & banchi, and flag anomalies."""
     raw = "" if raw_text is None else str(raw_text)
@@ -199,7 +243,10 @@ def clean_address(
     compact_body = re.sub(r"\s+", "", body)
 
     active_resolver = resolver or _get_default_resolver()
-    parts = active_resolver.resolve(compact_body)
+    if hint_prefecture and isinstance(active_resolver, DefaultAdminAddressResolver):
+        parts = active_resolver.resolve(compact_body, hint_prefecture=hint_prefecture)
+    else:
+        parts = active_resolver.resolve(compact_body)
 
     banchi_clean = _normalize_banchi(parts.banchi, for_key=False)
     banchi_key = _normalize_banchi(parts.banchi, for_key=True)

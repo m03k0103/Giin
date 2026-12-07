@@ -395,6 +395,93 @@ class MasterEtlTest(unittest.TestCase):
             finally:
                 c_pub.close()
 
+    def test_drop62_category_precedence_fuzzy_politician_and_corp_occ_guard(self):
+        from pipeline.master_etl import (
+            _match_member_candidates_from_cover,
+            infer_org_category_and_clause,
+        )
+
+        # 1. Category precedence: 政党の支部 & 資金管理団体 take precedence over 国会議員関係政治団体
+        self.assertEqual(
+            infer_org_category_and_clause({"is_cat_party_branch": 1, "is_diet_clause_1": 1}, "自由民主党岡山県支部", True),
+            ("政党の支部", "1号"),
+        )
+        self.assertEqual(
+            infer_org_category_and_clause({"is_fund_mgmt_org": 1, "is_diet_clause_1": 1}, "駒込会", True),
+            ("資金管理団体", "1号"),
+        )
+        self.assertEqual(
+            infer_org_category_and_clause({"is_diet_clause_1": 1}, "自由民主党岡山県衆議院比例区第一支部", True),
+            ("政党の支部", "1号"),
+        )
+
+        # 2. Unique 1-edit-distance & alias resolution for cover OCR variants + ambiguity safety
+        member_db = {
+            "lookup_index": {
+                "阿部俊子": {"id": "018", "house": "衆議院", "match_type": "alias"},
+                "釜萢敏": {"id": "537", "house": "参議院", "match_type": "alias"},
+                "河西宏一": {"id": "123", "house": "衆議院", "match_type": "official_name"},
+                "山田太郎": {"id": "901", "house": "衆議院", "match_type": "official_name"},
+                "山田次郎": {"id": "902", "house": "参議院", "match_type": "official_name"},
+            }
+        }
+        by_dmid = {"018": 18, "537": 537, "123": 123, "901": 901, "902": 902}
+        by_compact = {
+            "あべ俊子": (18, "あべ 俊子"),
+            "かまやち敏": (537, "かまやち 敏"),
+            "河西宏一": (123, "河西 宏一"),
+            "山田太郎": (901, "山田 太郎"),
+            "山田次郎": (902, "山田 次郎"),
+        }
+        kanji_keys = [
+            ("阿部俊子", 18, "衆議院"),
+            ("釜萢敏", 537, "参議院"),
+            ("河西宏一", 123, "衆議院"),
+            ("山田太郎", 901, "衆議院"),
+            ("山田次郎", 902, "参議院"),
+        ]
+
+        m_kama = _match_member_candidates_from_cover(
+            {"diet_candidate_name": "釜蒲敏", "diet_public_office": "参議院議員"},
+            "駒込会",
+            member_db,
+            by_dmid,
+            by_compact,
+            kanji_keys=kanji_keys,
+        )
+        self.assertEqual([m[0] for m in m_kama], [537])
+
+        m_abe = _match_member_candidates_from_cover(
+            {"representative_name_raw": "阿部 子俊子", "is_diet_clause_1": 1},
+            "支部",
+            member_db,
+            by_dmid,
+            by_compact,
+            kanji_keys=kanji_keys,
+        )
+        self.assertEqual([m[0] for m in m_abe], [18])
+
+        m_kawa = _match_member_candidates_from_cover(
+            {"representative_name_raw": "西河 一宏", "is_fund_mgmt_org": 1},
+            "河西宏一事務所",
+            member_db,
+            by_dmid,
+            by_compact,
+            kanji_keys=kanji_keys,
+        )
+        self.assertEqual([m[0] for m in m_kawa], [123])
+
+        # Ambiguous 1-edit-distance candidate ('山田三郎' hits both 太郎 and 次郎) must NOT match
+        m_ambig = _match_member_candidates_from_cover(
+            {"diet_candidate_name": "山田三郎"},
+            "テスト会",
+            member_db,
+            by_dmid,
+            by_compact,
+            kanji_keys=kanji_keys,
+        )
+        self.assertEqual(m_ambig, [])
+
 
 if __name__ == "__main__":
     unittest.main()

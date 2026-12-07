@@ -80,6 +80,10 @@ def infer_org_category_and_clause(
             return "政治資金団体", law_clause
         if cover_row.get("is_cat_law18_2") == 1:
             return "政治資金規正法第18条の2第1項の規定による政治団体", law_clause
+        if cover_row.get("is_cat_other_branch") != 1 and cover_row.get("is_cat_other") != 1:
+            comp_cov = re.sub(r"\s+", "", unicodedata.normalize("NFKC", org_name or ""))
+            if comp_cov.endswith(("支部", "総支部")) and any(kw in comp_cov for _, kws in pfdb.PARTY_MATCH_RULES for kw in kws):
+                return "政党の支部", law_clause
         if cover_row.get("is_fund_mgmt_org") == 1:
             return "資金管理団体", law_clause
         if (
@@ -219,10 +223,27 @@ def _assign_politician_entity_ids(conn: sqlite3.Connection) -> int:
     return assigned
 
 
+def _levenshtein_dist(a: str, b: str) -> int:
+    if a == b:
+        return 0
+    if not a:
+        return len(b)
+    if not b:
+        return len(a)
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, start=1):
+        cur = [i]
+        for j, cb in enumerate(b, start=1):
+            cost = 0 if ca == cb else 1
+            cur.append(min(cur[-1] + 1, prev[j] + 1, prev[j - 1] + cost))
+        prev = cur
+    return prev[-1]
+
+
 def _build_politician_lookup(
     conn: sqlite3.Connection,
     member_db_path: Optional[str] = None,
-) -> Tuple[Optional[Dict[str, Any]], Dict[str, int], Dict[str, Tuple[int, str]]]:
+) -> Tuple[Optional[Dict[str, Any]], Dict[str, int], Dict[str, Tuple[int, str]], List[Tuple[str, int, str]]]:
     db_obj: Optional[Dict[str, Any]] = None
     mpath = member_db_path or mndb.DEFAULT_DB_PATH
     if mpath and os.path.exists(mpath):
@@ -233,14 +254,38 @@ def _build_politician_lookup(
 
     by_dmid: Dict[str, int] = {}
     by_compact_name: Dict[str, Tuple[int, str]] = {}
-    for r in conn.execute("SELECT politician_id, diet_member_id, name FROM politicians").fetchall():
+    kanji_keys: List[Tuple[str, int, str]] = []
+    seen_key_pid = set()
+
+    for r in conn.execute("SELECT politician_id, diet_member_id, name, COALESCE(house, '') AS house FROM politicians").fetchall():
         pid = int(r["politician_id"])
+        house = str(r["house"] or "")
         if r["diet_member_id"]:
             by_dmid[str(r["diet_member_id"]).strip()] = pid
         cname = re.sub(r"[\s\u3000]+", "", unicodedata.normalize("NFKC", str(r["name"] or "")))
         if cname:
             by_compact_name[cname] = (pid, str(r["name"] or ""))
-    return db_obj, by_dmid, by_compact_name
+            if re.search(r"[\u4e00-\u9fff]", cname) and (cname, pid) not in seen_key_pid:
+                kanji_keys.append((cname, pid, house))
+                seen_key_pid.add((cname, pid))
+
+    if db_obj:
+        for key, entry in (db_obj.get("lookup_index") or {}).items():
+            if "|" in key or entry.get("ambiguous"):
+                continue
+            mtype = str(entry.get("match_type") or "")
+            if mtype == "furigana":
+                continue
+            dmid = str(entry.get("id") or "")
+            pid = by_dmid.get(dmid)
+            if pid is None:
+                continue
+            comp_k = re.sub(r"[\s\u3000]+", "", unicodedata.normalize("NFKC", key))
+            if comp_k and re.search(r"[\u4e00-\u9fff]", comp_k) and (comp_k, pid) not in seen_key_pid:
+                kanji_keys.append((comp_k, pid, str(entry.get("house") or "")))
+                seen_key_pid.add((comp_k, pid))
+
+    return db_obj, by_dmid, by_compact_name, kanji_keys
 
 
 def _match_member_candidates_from_cover(
@@ -249,6 +294,7 @@ def _match_member_candidates_from_cover(
     member_db: Optional[Dict[str, Any]],
     by_dmid: Dict[str, int],
     by_compact_name: Dict[str, Tuple[int, str]],
+    kanji_keys: Optional[List[Tuple[str, int, str]]] = None,
 ) -> List[Tuple[int, str, str]]:
     """
     form_01_cover 及び団体名から関連国会議員候補 [(politician_id, match_status, candidate_name), ...] を抽出する。
@@ -256,7 +302,13 @@ def _match_member_candidates_from_cover(
     matches: List[Tuple[int, str, str]] = []
     seen_pids = set()
 
-    def _resolve_name(cand: str, house_hint: Optional[str] = None) -> Optional[int]:
+    def _resolve_name(
+        cand: str,
+        house_hint: Optional[str] = None,
+        *,
+        allow_fuzzy: bool = True,
+        allow_anagram: bool = False,
+    ) -> Optional[int]:
         nm = re.sub(r"\s+", " ", unicodedata.normalize("NFKC", cand or "")).strip()
         if not nm or len(re.sub(r"\s+", "", nm)) < 2:
             return None
@@ -267,6 +319,28 @@ def _match_member_candidates_from_cover(
         comp = re.sub(r"\s+", "", nm)
         if comp in by_compact_name:
             return by_compact_name[comp][0]
+        if allow_fuzzy and kanji_keys and 3 <= len(comp) <= 6 and re.search(r"[\u4e00-\u9fff]", comp):
+            dist1_pids = set()
+            for kname, kpid, khouse in kanji_keys:
+                if abs(len(comp) - len(kname)) > 1:
+                    continue
+                if _levenshtein_dist(comp, kname) == 1:
+                    if house_hint and khouse and house_hint != khouse:
+                        continue
+                    dist1_pids.add(kpid)
+            if len(dist1_pids) == 1:
+                return next(iter(dist1_pids))
+            if allow_anagram and len(comp) >= 4:
+                sorted_c = sorted(comp)
+                ana_pids = {
+                    kpid
+                    for kname, kpid, khouse in kanji_keys
+                    if len(kname) == len(comp)
+                    and sorted(kname) == sorted_c
+                    and (not house_hint or not khouse or house_hint == khouse)
+                }
+                if len(ana_pids) == 1:
+                    return next(iter(ana_pids))
         return None
 
     def _house_from_office(off: Optional[str]) -> Optional[str]:
@@ -286,7 +360,7 @@ def _match_member_candidates_from_cover(
                     for item in parsed:
                         if isinstance(item, dict) and item.get("name"):
                             cname = str(item["name"])
-                            pid = _resolve_name(cname, _house_from_office(item.get("office")))
+                            pid = _resolve_name(cname, _house_from_office(item.get("office")), allow_fuzzy=True, allow_anagram=True)
                             if pid is not None and pid not in seen_pids:
                                 seen_pids.add(pid)
                                 matches.append((pid, "cover_diet_candidates_json", cname))
@@ -295,26 +369,21 @@ def _match_member_candidates_from_cover(
 
         if cover_row.get("diet_candidate_name"):
             cname = str(cover_row["diet_candidate_name"])
-            pid = _resolve_name(cname, _house_from_office(cover_row.get("diet_public_office")))
+            pid = _resolve_name(cname, _house_from_office(cover_row.get("diet_public_office")), allow_fuzzy=True, allow_anagram=True)
             if pid is not None and pid not in seen_pids:
                 seen_pids.add(pid)
                 matches.append((pid, "cover_diet_candidate", cname))
 
         if cover_row.get("fund_mgmt_notifier_name"):
             cname = str(cover_row["fund_mgmt_notifier_name"])
-            pid = _resolve_name(cname, _house_from_office(cover_row.get("fund_mgmt_public_office")))
+            pid = _resolve_name(cname, _house_from_office(cover_row.get("fund_mgmt_public_office")), allow_fuzzy=True, allow_anagram=True)
             if pid is not None and pid not in seen_pids:
                 seen_pids.add(pid)
                 matches.append((pid, "cover_fund_mgmt_notifier", cname))
 
-        is_diet_1_or_fund = (
-            cover_row.get("is_diet_clause_1") == 1
-            or cover_row.get("is_diet_deemed") == 1
-            or cover_row.get("is_fund_mgmt_org") == 1
-        )
-        if is_diet_1_or_fund and cover_row.get("representative_name_raw"):
+        if cover_row.get("representative_name_raw"):
             cname = str(cover_row["representative_name_raw"])
-            pid = _resolve_name(cname)
+            pid = _resolve_name(cname, allow_fuzzy=True, allow_anagram=True)
             if pid is not None and pid not in seen_pids:
                 seen_pids.add(pid)
                 matches.append((pid, "cover_representative", cname))
@@ -322,9 +391,16 @@ def _match_member_candidates_from_cover(
     if not matches and org_name:
         org_comp = re.sub(r"\s+", "", unicodedata.normalize("NFKC", org_name))
         name_hits: List[Tuple[int, int, str]] = []
+        seen_hit_pids = set()
         for comp_name, (pid, orig_name) in by_compact_name.items():
-            if len(comp_name) >= 3 and comp_name in org_comp:
+            if len(comp_name) >= 3 and comp_name in org_comp and pid not in seen_hit_pids:
                 name_hits.append((len(comp_name), pid, orig_name))
+                seen_hit_pids.add(pid)
+        if not name_hits and kanji_keys:
+            for kname, kpid, _khouse in kanji_keys:
+                if len(kname) >= 3 and kname in org_comp and kpid not in seen_hit_pids:
+                    name_hits.append((len(kname), kpid, kname))
+                    seen_hit_pids.add(kpid)
         if len(name_hits) == 1:
             _, pid, orig_name = name_hits[0]
             if pid not in seen_pids:
@@ -360,9 +436,13 @@ def _infer_donor_type(raw_cat: Optional[str], entity_id: str, name: str) -> str:
     # Guard against corporate/org suffix leaking into 個人 (matches test_public_db_numeric_and_date_integrity #4)
     nm_comp = re.sub(r"\s+", "", unicodedata.normalize("NFKC", name or ""))
     if base_t == "個人":
-        if any(k in nm_comp for k in ("株式会社", "有限会社", "合同会社", "(株)", "㈱")):
+        if pfdb._CORP_RECIPIENT_RE.search(nm_comp) or clean_name(nm_comp).extra.get("is_organization"):
+            if pfdb._POLITICAL_RECIPIENT_RE.search(nm_comp) or any(
+                k in nm_comp for k in ("後援会", "支部", "政党", "政治団体", "連盟", "研究会", "研究所", "懇話会", "懇和会", "同友会", "部会", "みんなの会")
+            ):
+                return "政治団体"
             return "法人その他の団体"
-        if nm_comp.endswith(("連盟", "支部", "後援会")):
+        if pfdb._POLITICAL_RECIPIENT_RE.search(nm_comp):
             return "政治団体"
     return base_t
 
@@ -542,7 +622,7 @@ def sync_base_db_to_master_db(
             stats["entities_copied"] = ent_res["entities"]
             stats["politicians_with_entity_id"] = _assign_politician_entity_ids(p_conn)
 
-        member_db, by_dmid, by_compact_name = _build_politician_lookup(p_conn, member_db_path=member_db_path)
+        member_db, by_dmid, by_compact_name, kanji_keys = _build_politician_lookup(p_conn, member_db_path=member_db_path)
 
         base_summaries = [
             dict(r)
@@ -615,7 +695,7 @@ def sync_base_db_to_master_db(
                     stats["skipped_incomplete"] += 1
                     continue
 
-                pol_matches = _match_member_candidates_from_cover(cov, org_name, member_db, by_dmid, by_compact_name)
+                pol_matches = _match_member_candidates_from_cover(cov, org_name, member_db, by_dmid, by_compact_name, kanji_keys=kanji_keys)
                 org_cat, law_clause = infer_org_category_and_clause(cov, org_name=org_name, has_politician_link=bool(pol_matches))
                 rep_name = str(sr.get("representative_name_raw") or (cov.get("representative_name_raw") if cov else "") or "").strip() or None
                 trs_name = str(sr.get("treasurer_name_raw") or (cov.get("treasurer_name_raw") if cov else "") or "").strip() or None
@@ -812,24 +892,29 @@ def sync_base_db_to_master_db(
                         "entity_id": res_eid,
                     })
 
+                report_pref_name = next(
+                    (pname for code, pname, _ in pfdb.PREFECTURES if code == pref_code and code != "00"),
+                    "",
+                )
                 for inc in income_sources:
                     donor_name = dnn.normalize_org_or_corp_name(inc["base_name"], donor_type=inc["donor_type"]) or inc["base_name"]
                     if not donor_name:
                         continue
                     dtype = _infer_donor_type(inc["donor_type"], inc["entity_id"], donor_name)
-                    pref = inc["pref"] or pfdb.normalize_prefecture_from_address(inc["raw_addr"])
-                    occ_cat = pfdb.normalize_occupation(inc["occ_raw"], dtype)
+                    pref = inc["pref"] or pfdb.normalize_prefecture_from_address(inc["raw_addr"], hint_prefecture=report_pref_name)
+                    occ_raw_clean = inc["occ_raw"] if dtype == "個人" else ""
+                    occ_cat = pfdb.normalize_occupation(occ_raw_clean, dtype)
                     donor_id = _resolve_donor_id(
                         p_conn,
                         donor_type=dtype,
                         donor_name=donor_name,
                         raw_addr=inc["raw_addr"],
                         pref=pref,
-                        occ_raw=inc["occ_raw"],
+                        occ_raw=occ_raw_clean,
                         occ_cat=occ_cat,
                         raw_donor_type=inc["donor_type"],
                         raw_donor_name=inc["raw_name"] or donor_name,
-                        org_occ_raw=inc["org_occ_raw"],
+                        org_occ_raw=inc["org_occ_raw"] if dtype == "個人" else "",
                         src_pdf=src_pdf,
                         org_src_pdf=org_src_pdf,
                         entity_id=inc["entity_id"],
@@ -846,7 +931,7 @@ def sync_base_db_to_master_db(
                                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                             (
                                 master_report_id, donor_id, dtype, inc["category"], donor_name, inc["raw_addr"], off_addr,
-                                pref, inc["occ_raw"], occ_cat, inc["amount"], tx_date,
+                                pref, occ_raw_clean, occ_cat, inc["amount"], tx_date,
                                 inc["donor_type"], inc["raw_name"] or donor_name, inc["org_occ_raw"], inc["date_str"],
                                 src_pdf, org_src_pdf, inc["entity_id"],
                             ),
@@ -861,7 +946,7 @@ def sync_base_db_to_master_db(
                                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                             (
                                 master_report_id, donor_id, dtype, inc["category"], donor_name, off_addr,
-                                pref, inc["occ_raw"], occ_cat, inc["amount"], tx_date,
+                                pref, occ_raw_clean, occ_cat, inc["amount"], tx_date,
                                 inc["donor_type"], inc["raw_name"] or donor_name, inc["org_occ_raw"], inc["date_str"],
                                 src_pdf, org_src_pdf, inc["entity_id"],
                             ),
@@ -919,7 +1004,7 @@ def sync_base_db_to_master_db(
                     else:
                         payee_name = b_payee
 
-                    pref_val = "" if is_other else (pref_in or pfdb.normalize_prefecture_from_address(raw_addr) or "不明")
+                    pref_val = "" if is_other else (pref_in or pfdb.normalize_prefecture_from_address(raw_addr, hint_prefecture=report_pref_name) or "不明")
                     off_addr = raw_addr if (not is_other and rec_type in ("法人その他の団体", "政治団体")) else ""
                     tx_date = "" if is_other else pfdb.normalize_and_validate_date(date_in)
 

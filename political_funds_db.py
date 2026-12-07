@@ -181,7 +181,7 @@ OCCUPATION_CATEGORIES = (
 )
 
 
-def normalize_prefecture_from_address(address: str) -> str:
+def normalize_prefecture_from_address(address: str, hint_prefecture: str = '') -> str:
     """住所文字列から都道府県名（47都道府県・日本国外・不明）を抽出・正規化する。"""
     s = re.sub(r'\s+', '', unicodedata.normalize('NFKC', address or ''))
     if not s or s in ('-', '―', '不明', 'なし'):
@@ -189,6 +189,13 @@ def normalize_prefecture_from_address(address: str) -> str:
     for pref in PARSER_PREFECTURES:
         if pref in s:
             return pref
+    try:
+        from pipeline.cleansing.address import clean_address as _clean_addr_pref
+        res_pref = str(_clean_addr_pref(address, hint_prefecture=hint_prefecture).extra.get('prefecture') or '')
+        if res_pref:
+            return res_pref
+    except Exception:
+        pass
     for ward in _TOKYO_WARDS:
         if s.startswith(ward):
             return '東京都'
@@ -1470,18 +1477,19 @@ def build_org_name_lookup(conn: sqlite3.Connection) -> Dict[str, int]:
 _CORP_RECIPIENT_RE = re.compile(
     r'(?:株式会社|有限会社|合同会社|合資会社|合名会社|一般社団法人|公益社団法人|'
     r'一般財団法人|公益財団法人|医療法人|学校法人|社会福祉法人|宗教法人|'
-    r'特定非営利活動法人|NPO法人|協同組合|監査法人|税理士法人|弁護士法人|'
-    r'司法書士法人|行政書士法人|㈱|㈲|\(株\)|\(有\)|'
-    r'ホテル|航空|エアライン|旅客鉄道|鉄道|JR|郵便局|日本郵便|NTT|'
-    r'電力|ガス|水道|印刷|新聞|通信社|放送|テレビ|銀行|信用金庫|信用組合|'
-    r'証券|保険|リース|運輸|運送|急便|宅配|交通|タクシー|観光|トラベル|'
-    r'会館|ホール|ビルディング|不動産|商事|物産|企画|制作|コンサル|'
-    r'システム|ソフトウェア|法律事務所|会計事務所|税理士事務所|司法書士事務所|行政書士事務所|'
-    r'ストア|ショップ|マート|Amazon|アマゾン|Google|Microsoft|Apple|Meta|Yahoo|LINE)'
+    r'特定非営利活動法人|NPO法人|協同組合|農協|農業協同組合|漁協|労組|労働組合|地方本部|中央本部|監査法人|税理士法人|弁護士法人|'
+    r'司法書士法人|行政書士法人|社会保険労務士法人|㈱|㈲|\(株\)|\(有\)|'
+    r'ホテル|会館|ファイナンス|航空|エアライン|旅客鉄道|鉄道|JR|郵便局|郵便|日本郵便|NTT|KDDI|ANA|JAL|NHK|JTB|TKC|ENEOS|'
+    r'電力|ガス|水道|印刷|新聞|通信社|通信|放送|テレビ|銀行|信用金庫|信用組合|商工会議所|商工会|青年会議所|'
+    r'証券|保険|リース|レンタリース|レンタカー|運輸|運送|急便|宅配|交通|タクシー|観光|トラベル|リゾート|'
+    r'会館|ホール|ビル(?:ディング)?|不動産|商事|物産|企画|制作|コンサル|メディア|エージェンシー|'
+    r'システム|ソフトウェア|ステーション|センター|サービス|事務所|商店|食堂|割烹|別邸|茶屋|フローリスト|'
+    r'神社|寺院|学園|大学|病院|クリニック|薬局|デンキ|電機|電器|自動車|石油|百貨店|'
+    r'ストア|ショップ|マート|Amazon|アマゾン|Google|Microsoft|Apple|Meta|Yahoo|LINE|the\s+b|TAXI|Bellecote)'
 )
 
 _POLITICAL_RECIPIENT_RE = re.compile(
-    r'(?:支部|総支部|後援会|政治連盟|連盟|政経|研究会|協議会|委員会|政策会|の会|を育てる会|を支援する会|を守る会|党)$'
+    r'(?:支部|総支部|後援会|政治連盟|連盟|政経|研究会|研究所|懇話会|懇和会|同友会|部会|協議会|委員会|政策会|フォーラム|ネットワーク|の会|みんなの会|を育てる会|育てる会|つくる会|創る会|を支援する会|を守る会|守る会|励ます会|支える会|党)$'
 )
 
 

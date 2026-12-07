@@ -9,10 +9,11 @@ from pathlib import Path
 import re
 import sqlite3
 import time
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 import unicodedata
 
 from download_seijishikin import strip_pdf_noise
+from .cleansing.address import clean_address
 from .cleansing.name import clean_name
 from .entity_id.registry import init_entity_schema, register_or_get_entity
 from .extractor import OcrEngineProtocol, _is_non_form_attachment, _looks_like_usable_text, extract_structured_form_page
@@ -43,6 +44,7 @@ PREF_NAME_TO_CODE: Dict[str, str] = {
     "佐賀県": "41", "長崎県": "42", "熊本県": "43", "大分県": "44", "宮崎県": "45",
     "鹿児島県": "46", "沖縄県": "47",
 }
+PREF_CODE_TO_NAME: Dict[str, str] = {code: name for name, code in PREF_NAME_TO_CODE.items() if code != "00"}
 
 
 BASE_FORM_TABLES: Tuple[str, ...] = (
@@ -1432,6 +1434,7 @@ def _insert_detail_row(
     r: Dict[str, Any],
     now: str,
     page_category: Optional[str] = None,
+    hint_prefecture: str = "",
 ) -> None:
     conf = _clean_val(r.get("confidence"))
     cflags = _clean_val(r.get("confidence_flags"))
@@ -1463,6 +1466,12 @@ def _insert_detail_row(
     akey = _clean_val(r.get("address_entity_key"))
     pcode = _clean_val(r.get("postal_code"))
     pref = _clean_val(r.get("prefecture"))
+    if not pref and (caddr or addr):
+        resolved_pref = str(
+            clean_address(caddr or addr, hint_prefecture=hint_prefecture).extra.get("prefecture") or ""
+        ).strip()
+        if resolved_pref:
+            pref = resolved_pref
     if not pref and caddr:
         for pname in PREF_NAME_TO_CODE:
             if pname != "総務省" and caddr.startswith(pname):
@@ -2041,93 +2050,215 @@ def _reconcile_report_cross_forms(t_conn: sqlite3.Connection, report_uid: int) -
                 t_conn.execute(f"UPDATE {target_tbl} SET confidence_flags = ? WHERE report_uid = ?", (upd, report_uid))
                 t_conn.execute("UPDATE page_jobs SET needs_review = 1 WHERE job_id = ?", (cur_r["job_id"],))
 
-    # --- C. Infer missing detail categories (donor_category / item_category) from summary totals ---
-    if f2_cur is not None:
-        don_opts = [
-            (lbl, int(f2_cur[col]))
-            for col, lbl in (
-                ("donation_individual", "個人"),
-                ("donation_corp", "法人その他の団体"),
-                ("donation_political_org", "政治団体"),
-            )
-            if f2_cur[col] is not None and int(f2_cur[col]) > 0
-        ]
-        if len(don_opts) == 1:
-            t_conn.execute(
-                "UPDATE form_07_donations SET donor_category = ? WHERE report_uid = ? AND COALESCE(donor_category, '') = ''",
-                (don_opts[0][0], report_uid),
-            )
-        else:
-            don_by_amt = {amt: lbl for lbl, amt in don_opts if sum(1 for _, a in don_opts if a == amt) == 1}
-            for jrow in t_conn.execute(
-                "SELECT job_id, SUM(COALESCE(amount, 0)) AS s FROM form_07_donations WHERE report_uid = ? AND row_kind IN ('detail', 'other_aggregate') AND COALESCE(donor_category, '') = '' GROUP BY job_id",
-                (report_uid,),
-            ).fetchall():
-                lbl = don_by_amt.get(int(jrow["s"] or 0))
-                if lbl:
+    # --- C. Infer missing detail categories (donor_category / item_category) from continuation & summary totals ---
+    def _reconcile_missing_table_categories(
+        table_name: str,
+        cat_col: str,
+        cat_targets: List[Tuple[str, Optional[int]]],
+        also_fill_subcat: bool = False,
+    ) -> None:
+        all_rows = t_conn.execute(
+            f"SELECT id, page_no, job_id, row_kind, {cat_col} AS cat_val, COALESCE(amount, 0) AS amount "
+            f"FROM {table_name} WHERE report_uid = ? ORDER BY page_no, row_index, id",
+            (report_uid,),
+        ).fetchall()
+        active_rows = [r for r in all_rows if r["row_kind"] in ("detail", "other_aggregate")]
+        if not active_rows:
+            return
+
+        # Group rows by page_no in order
+        pages_map: Dict[int, List[sqlite3.Row]] = {}
+        page_has_end: Dict[int, bool] = {}
+        for r in all_rows:
+            pno = int(r["page_no"])
+            pages_map.setdefault(pno, []).append(r)
+            if r["row_kind"] in ("other_aggregate", "total"):
+                page_has_end[pno] = True
+            else:
+                page_has_end.setdefault(pno, False)
+
+        sorted_pages = sorted(pages_map.keys())
+        page_cat: Dict[int, Optional[str]] = {}
+        for pno in sorted_pages:
+            cats_in_p = [str(r["cat_val"]).strip() for r in pages_map[pno] if r["row_kind"] in ("detail", "other_aggregate") and str(r["cat_val"] or "").strip()]
+            page_cat[pno] = cats_in_p[0] if cats_in_p else None
+
+        # Pass 1: propagate page_cat forward to continuation pages that lack section terminator on previous page
+        for i_p in range(1, len(sorted_pages)):
+            prev_p = sorted_pages[i_p - 1]
+            cur_p = sorted_pages[i_p]
+            if page_cat[cur_p] is None and page_cat[prev_p] is not None and not page_has_end.get(prev_p, False):
+                page_cat[cur_p] = page_cat[prev_p]
+
+        def _apply_page_cat(pno_list: Sequence[int], label: str) -> None:
+            for pno_t in pno_list:
+                page_cat[pno_t] = label
+                if also_fill_subcat:
                     t_conn.execute(
-                        "UPDATE form_07_donations SET donor_category = ? WHERE report_uid = ? AND job_id = ? AND COALESCE(donor_category, '') = ''",
-                        (lbl, report_uid, int(jrow["job_id"])),
+                        f"UPDATE {table_name} SET {cat_col} = ?, sub_category = COALESCE(NULLIF(sub_category, ''), ?) "
+                        f"WHERE report_uid = ? AND page_no = ? AND COALESCE({cat_col}, '') = ''",
+                        (label, label, report_uid, pno_t),
                     )
+                else:
+                    t_conn.execute(
+                        f"UPDATE {table_name} SET {cat_col} = ? "
+                        f"WHERE report_uid = ? AND page_no = ? AND COALESCE({cat_col}, '') = ''",
+                        (label, report_uid, pno_t),
+                    )
+
+        # Fill any missing rows within already-resolved pages
+        for pno in sorted_pages:
+            if page_cat[pno]:
+                _apply_page_cat([pno], page_cat[pno])  # type: ignore[arg-type]
+
+        # Compute remaining category targets after subtracting already-categorized active sums
+        known_sum_by_cat: Dict[str, int] = {}
+        for pno in sorted_pages:
+            c_lbl = page_cat[pno]
+            if c_lbl:
+                p_amt = sum(int(r["amount"] or 0) for r in pages_map[pno] if r["row_kind"] in ("detail", "other_aggregate"))
+                known_sum_by_cat[c_lbl] = known_sum_by_cat.get(c_lbl, 0) + p_amt
+
+        rem_targets: List[Tuple[str, int]] = []
+        for lbl, tgt in cat_targets:
+            if tgt is not None and int(tgt) > 0:
+                rem_v = int(tgt) - known_sum_by_cat.get(lbl, 0)
+                if rem_v > 0:
+                    rem_targets.append((lbl, rem_v))
+        if not rem_targets:
+            return
+
+        unknown_pages = [
+            pno for pno in sorted_pages
+            if page_cat[pno] is None
+            and any(r["row_kind"] in ("detail", "other_aggregate") for r in pages_map[pno])
+        ]
+        if not unknown_pages:
+            return
+
+        if len(rem_targets) == 1:
+            _apply_page_cat(unknown_pages, rem_targets[0][0])
+            return
+
+        # Build contiguous unknown sections (broken when page_has_end is True or page numbers are non-adjacent)
+        sections: List[Tuple[List[int], int]] = []
+        cur_p_group: List[int] = []
+        cur_sum = 0
+        for pno in sorted_pages:
+            if page_cat[pno] is not None:
+                if cur_p_group:
+                    sections.append((cur_p_group, cur_sum))
+                    cur_p_group = []
+                    cur_sum = 0
+                continue
+            p_act = [r for r in pages_map[pno] if r["row_kind"] in ("detail", "other_aggregate")]
+            if not p_act:
+                continue
+            p_sum = sum(int(r["amount"] or 0) for r in p_act)
+            if cur_p_group and (pno != cur_p_group[-1] + 1):
+                sections.append((cur_p_group, cur_sum))
+                cur_p_group = [pno]
+                cur_sum = p_sum
+            else:
+                cur_p_group.append(pno)
+                cur_sum += p_sum
+            if page_has_end.get(pno, False):
+                sections.append((cur_p_group, cur_sum))
+                cur_p_group = []
+                cur_sum = 0
+        if cur_p_group:
+            sections.append((cur_p_group, cur_sum))
+
+        total_unk_sum = sum(sv for _, sv in sections)
+        full_match_lbls = [lbl for lbl, rv in rem_targets if rv == total_unk_sum and total_unk_sum > 0]
+        if len(full_match_lbls) == 1:
+            _apply_page_cat(unknown_pages, full_match_lbls[0])
+            return
+
+        # Exact unique amount match between sections and remaining targets
+        rem_amt_counts: Dict[int, List[str]] = {}
+        for lbl, rem_v in rem_targets:
+            rem_amt_counts.setdefault(rem_v, []).append(lbl)
+        matched_sections: Set[int] = set()
+        used_labels: Set[str] = set()
+        for s_idx, (p_list, s_sum) in enumerate(sections):
+            lbls = [l for l in rem_amt_counts.get(s_sum, []) if l not in used_labels]
+            if len(lbls) == 1 and len(rem_amt_counts.get(s_sum, [])) == 1:
+                _apply_page_cat(p_list, lbls[0])
+                matched_sections.add(s_idx)
+                used_labels.add(lbls[0])
+
+        # Exact sum assignment for remaining sections -> remaining targets when small
+        rem_secs = [(s_idx, sections[s_idx]) for s_idx in range(len(sections)) if s_idx not in matched_sections]
+        rem_lbl_targets = [(lbl, rv) for lbl, rv in rem_targets if lbl not in used_labels]
+        if rem_secs and rem_lbl_targets and len(rem_secs) <= 10 and len(rem_lbl_targets) <= 6:
+            total_sec_sum = sum(sv for _, (_, sv) in rem_secs)
+            total_tgt_sum = sum(rv for _, rv in rem_lbl_targets)
+            if total_sec_sum == total_tgt_sum:
+                n_sec = len(rem_secs)
+                n_cat = len(rem_lbl_targets)
+                tgt_vals = [rv for _, rv in rem_lbl_targets]
+                caps = list(tgt_vals)
+                assign: List[int] = [-1] * n_sec
+                solutions: List[List[int]] = []
+
+                def _bt(idx_s: int) -> None:
+                    if len(solutions) >= 2:
+                        return
+                    if idx_s == n_sec:
+                        if all(c == 0 for c in caps):
+                            solutions.append(list(assign))
+                        return
+                    sv = rem_secs[idx_s][1][1]
+                    for c_i in range(n_cat):
+                        if caps[c_i] >= sv:
+                            caps[c_i] -= sv
+                            assign[idx_s] = c_i
+                            _bt(idx_s + 1)
+                            caps[c_i] += sv
+                            assign[idx_s] = -1
+
+                _bt(0)
+                if len(solutions) == 1:
+                    sol = solutions[0]
+                    for idx_s, c_i in enumerate(sol):
+                        _apply_page_cat(rem_secs[idx_s][1][0], rem_lbl_targets[c_i][0])
+
+    if f2_cur is not None:
+        _reconcile_missing_table_categories(
+            "form_07_donations",
+            "donor_category",
+            [
+                ("個人", f2_cur["donation_individual"]),
+                ("法人その他の団体", f2_cur["donation_corp"]),
+                ("政治団体", f2_cur["donation_political_org"]),
+            ],
+        )
 
     exp_src = f13_cur if f13_cur is not None else f2_cur
     if exp_src is not None:
-        ord_opts = [
-            (lbl, int(exp_src[col]))
-            for col, lbl in (
-                ("exp_utility", "光熱水費"),
-                ("exp_supplies", "備品・消耗品費"),
-                ("exp_office", "事務所費"),
-            )
-            if exp_src[col] is not None and int(exp_src[col]) > 0
-        ]
-        if len(ord_opts) == 1:
-            t_conn.execute(
-                "UPDATE form_14_ordinary_expenses SET item_category = ? WHERE report_uid = ? AND COALESCE(item_category, '') = ''",
-                (ord_opts[0][0], report_uid),
-            )
-        else:
-            ord_by_amt = {amt: lbl for lbl, amt in ord_opts if sum(1 for _, a in ord_opts if a == amt) == 1}
-            for jrow in t_conn.execute(
-                "SELECT job_id, SUM(COALESCE(amount, 0)) AS s FROM form_14_ordinary_expenses WHERE report_uid = ? AND row_kind IN ('detail', 'other_aggregate') AND COALESCE(item_category, '') = '' GROUP BY job_id",
-                (report_uid,),
-            ).fetchall():
-                lbl = ord_by_amt.get(int(jrow["s"] or 0))
-                if lbl:
-                    t_conn.execute(
-                        "UPDATE form_14_ordinary_expenses SET item_category = ? WHERE report_uid = ? AND job_id = ? AND COALESCE(item_category, '') = ''",
-                        (lbl, report_uid, int(jrow["job_id"])),
-                    )
-
-        pol_opts = [
-            (lbl, int(exp_src[col]))
-            for col, lbl in (
-                ("exp_org_activity", "組織活動費"),
-                ("exp_election", "選挙関係費"),
-                ("exp_business_total", "機関紙誌の発行その他の事業費"),
-                ("exp_research", "調査研究費"),
-                ("exp_grants", "寄附・交付金"),
-                ("exp_other", "その他の経費"),
-            )
-            if exp_src[col] is not None and int(exp_src[col]) > 0
-        ]
-        if len(pol_opts) == 1:
-            t_conn.execute(
-                "UPDATE form_15_political_expenses SET item_category = ?, sub_category = COALESCE(NULLIF(sub_category, ''), ?) WHERE report_uid = ? AND COALESCE(item_category, '') = ''",
-                (pol_opts[0][0], pol_opts[0][0], report_uid),
-            )
-        else:
-            pol_by_amt = {amt: lbl for lbl, amt in pol_opts if sum(1 for _, a in pol_opts if a == amt) == 1}
-            for jrow in t_conn.execute(
-                "SELECT job_id, SUM(COALESCE(amount, 0)) AS s FROM form_15_political_expenses WHERE report_uid = ? AND row_kind IN ('detail', 'other_aggregate') AND COALESCE(item_category, '') = '' GROUP BY job_id",
-                (report_uid,),
-            ).fetchall():
-                lbl = pol_by_amt.get(int(jrow["s"] or 0))
-                if lbl:
-                    t_conn.execute(
-                        "UPDATE form_15_political_expenses SET item_category = ?, sub_category = COALESCE(NULLIF(sub_category, ''), ?) WHERE report_uid = ? AND job_id = ? AND COALESCE(item_category, '') = ''",
-                        (lbl, lbl, report_uid, int(jrow["job_id"])),
-                    )
+        _reconcile_missing_table_categories(
+            "form_14_ordinary_expenses",
+            "item_category",
+            [
+                ("光熱水費", exp_src["exp_utility"]),
+                ("備品・消耗品費", exp_src["exp_supplies"]),
+                ("事務所費", exp_src["exp_office"]),
+            ],
+        )
+        _reconcile_missing_table_categories(
+            "form_15_political_expenses",
+            "item_category",
+            [
+                ("組織活動費", exp_src["exp_org_activity"]),
+                ("選挙関係費", exp_src["exp_election"]),
+                ("機関紙誌の発行その他の事業費", exp_src["exp_business_total"]),
+                ("調査研究費", exp_src["exp_research"]),
+                ("寄附・交付金", exp_src["exp_grants"]),
+                ("その他の経費", exp_src["exp_other"]),
+            ],
+            also_fill_subcat=True,
+        )
 
 
 def sync_batch_db_to_base_db(
@@ -2563,8 +2694,9 @@ def sync_batch_db_to_base_db(
                                     _pdf_c.close()
                         except Exception:
                             pass
+                    _hint_pref = PREF_CODE_TO_NAME.get(str(meta.get("pref_code") or "").zfill(2), "")
                     for r_idx, pr in enumerate(p_rows):
-                        _insert_detail_row(t_conn, form_no, report_uid, base_file_id, base_job_id, pno, r_idx, pr, now, page_category=page_cat)
+                        _insert_detail_row(t_conn, form_no, report_uid, base_file_id, base_job_id, pno, r_idx, pr, now, page_category=page_cat, hint_prefecture=_hint_pref)
                         stats["detail_rows"] += 1
 
             _reconcile_report_cross_forms(t_conn, report_uid)
