@@ -338,7 +338,10 @@ class CleansingModuleTest(unittest.TestCase):
     def test_abr_resolver_skips_pathological_header_and_long_inputs(self):
         import json
         from unittest.mock import patch
-        from pipeline.cleansing.abr_geocoder import AbrGeocoderResolver
+        from pipeline.cleansing.abr_geocoder import AbrGeocoderResolver, _detect_irregular_address_reason
+
+        # Katakana prolonged sound mark 'ー' in building names must NOT count as hyphen segments
+        self.assertIsNone(_detect_irregular_address_reason("沖縄県浦添市当山2-2-2バークレーズコートB棟"))
 
         def _forbid_http(_url, _timeout):
             raise AssertionError("ABR HTTP must not be called on pathological long/boilerplate/hyphen-loop input")

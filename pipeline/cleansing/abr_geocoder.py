@@ -52,8 +52,8 @@ _FORM_HEADER_BOILERPLATE_MARKERS = (
     "主たる事務所の所在地",
     "団体にあっては",
 )
-_CONSECUTIVE_HYPHENS_RE = re.compile(r"[-ー―−‐－]{2,}")
-_HYPHEN_CHARS = "-ー―−‐－"
+_CONSECUTIVE_HYPHENS_RE = re.compile(r"[-―−‐－]{2,}|ー{2,}")
+_ASCII_HYPHEN_CHARS = "-―−‐－"
 
 
 def append_irregular_record(
@@ -81,7 +81,7 @@ def _detect_irregular_address_reason(addr: str) -> Optional[str]:
         return "exceeds_max_len"
     if _CONSECUTIVE_HYPHENS_RE.search(addr):
         return "consecutive_hyphens"
-    if sum(addr.count(ch) for ch in _HYPHEN_CHARS) >= 5:
+    if sum(addr.count(ch) for ch in _ASCII_HYPHEN_CHARS) >= 5:
         return "excessive_hyphen_segments"
     if sum(1 for pf in _VALID_PREFS if pf in addr) >= 2:
         return "multi_prefecture_concat"
