@@ -118,6 +118,8 @@ def init_schema(conn: sqlite3.Connection) -> None:
         pf_cols = {r[1] for r in conn.execute("PRAGMA table_info(pdf_files)").fetchall()}
         if "is_zero_activity" not in pf_cols:
             conn.execute("ALTER TABLE pdf_files ADD COLUMN is_zero_activity INTEGER NOT NULL DEFAULT 0")
+        if "is_enriched" not in pf_cols:
+            conn.execute("ALTER TABLE pdf_files ADD COLUMN is_enriched INTEGER NOT NULL DEFAULT 0")
 
         job_cols = {r[1] for r in conn.execute("PRAGMA table_info(page_jobs)").fetchall()}
         for col_name, col_def in (
@@ -279,7 +281,7 @@ def register_pdf_files(
                         conn.execute(
                             """
                             UPDATE pdf_files
-                               SET file_hash = ?, total_pages = ?, is_zero_activity = 0, registered_at = ?
+                               SET file_hash = ?, total_pages = ?, is_zero_activity = 0, is_enriched = 0, registered_at = ?
                              WHERE file_id = ?
                             """,
                             (file_hash, total_pages, now, file_id),
@@ -459,6 +461,8 @@ def commit_page_result(
     pj_cols = {r[1] for r in conn.execute("PRAGMA table_info(page_jobs)").fetchall()}
     has_struct = "structured_json" in pj_cols
     has_skipped = "is_skipped" in pj_cols
+    pf_cols = {r[1] for r in conn.execute("PRAGMA table_info(pdf_files)").fetchall()}
+    has_enriched = "is_enriched" in pf_cols
     row_tuples: List[Tuple[Any, ...]] = []
     for r in rows:
         amt = _coerce_int_or_none(r.get("amount"))
@@ -527,6 +531,8 @@ def commit_page_result(
             params.append(1 if is_skipped else 0)
         params.append(job_id)
         conn.execute(f"UPDATE page_jobs SET {', '.join(set_clauses)} WHERE job_id = ?", params)
+        if has_enriched and not is_skipped:
+            conn.execute("UPDATE pdf_files SET is_enriched = 0 WHERE file_id = ?", (file_id,))
     return len(row_tuples)
 
 
@@ -706,3 +712,30 @@ def consolidate_cross_page_groups(conn: sqlite3.Connection, file_id: int) -> int
             [(vals[0], vals[1], vals[2], rid) for rid, vals in pending_updates.items()],
         )
     return len(pending_updates)
+
+
+def mark_file_enriched(conn: sqlite3.Connection, file_id: int) -> None:
+    """Mark a completed PDF file as enriched (postprocessed with ABR/NTA) so resumes skip it."""
+    with conn:
+        conn.execute("UPDATE pdf_files SET is_enriched = 1 WHERE file_id = ?", (file_id,))
+
+
+def get_unenriched_completed_file_ids(conn: sqlite3.Connection) -> List[int]:
+    """Return file_ids where all page_jobs are 'done', not zero-activity, and is_enriched = 0."""
+    pf_cols = {r[1] for r in conn.execute("PRAGMA table_info(pdf_files)").fetchall()}
+    if "is_enriched" not in pf_cols:
+        return []
+    zero_cond = "COALESCE(pf.is_zero_activity, 0) = 0 AND " if "is_zero_activity" in pf_cols else ""
+    rows = conn.execute(
+        f"""
+        SELECT pf.file_id
+          FROM pdf_files pf
+         WHERE {zero_cond} COALESCE(pf.is_enriched, 0) = 0
+           AND EXISTS (SELECT 1 FROM page_jobs j2 WHERE j2.file_id = pf.file_id)
+           AND NOT EXISTS (
+               SELECT 1 FROM page_jobs j WHERE j.file_id = pf.file_id AND j.status != 'done'
+           )
+         ORDER BY pf.file_id ASC
+        """
+    ).fetchall()
+    return [int(r[0]) for r in rows]

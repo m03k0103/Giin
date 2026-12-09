@@ -938,6 +938,84 @@ class PipelineBatchTest(unittest.TestCase):
             self.assertEqual(bstats["reports"], 1)
             self.assertEqual(bstats["detail_rows"], 1)
 
+    def test_resumable_enrich_marks_and_resumes_unenriched_completed_files(self):
+        from pipeline.db import commit_page_result, get_unenriched_completed_file_ids, init_schema, mark_file_enriched, register_pdf_files
+
+        with tempfile.TemporaryDirectory() as tmp:
+            p1 = os.path.join(tmp, "2025_東京都_既エンリッチ.pdf")
+            p2 = os.path.join(tmp, "2025_大阪府_未エンリッチ.pdf")
+            for p in (p1, p2):
+                c = canvas.Canvas(p, pagesize=A4)
+                c.drawString(50, 750, "dummy")
+                c.showPage()
+                c.save()
+
+            db_path = os.path.join(tmp, "batch.db")
+            conn = connect_db(db_path)
+            init_schema(conn)
+            register_pdf_files(conn, pdf_paths=[p1, p2])
+            jobs = conn.execute("SELECT job_id, file_id, page_no FROM page_jobs ORDER BY file_id").fetchall()
+            for jb in jobs:
+                commit_page_result(
+                    conn,
+                    job_id=int(jb["job_id"]),
+                    file_id=int(jb["file_id"]),
+                    page_no=int(jb["page_no"]),
+                    rows=[{"section_type": "その7", "payer_or_payee": "山田 太郎", "amount": 10000, "address": "東京都港区芝公園4-2-8"}],
+                    needs_review=0,
+                    detected_form_no=7,
+                )
+            fids = [int(r[0]) for r in conn.execute("SELECT file_id FROM pdf_files ORDER BY file_id").fetchall()]
+            mark_file_enriched(conn, fids[0])
+            self.assertEqual(get_unenriched_completed_file_ids(conn), [fids[1]])
+            conn.close()
+
+            enriched_calls = []
+
+            def _fake_enrich(c_conn, fid, **kwargs):
+                enriched_calls.append(fid)
+                return {
+                    "enriched_rows": 1,
+                    "assigned_entity_ids": 0,
+                    "corporation": 0,
+                    "unidentified_corp": 0,
+                    "political_org": 0,
+                    "individual": 0,
+                    "flagged_rows": 0,
+                }
+
+            class _DummyAddr:
+                def preflight_check(self):
+                    return None
+
+            class _DummyCorp:
+                def preflight_check(self):
+                    return None
+
+            with patch("run_batch.enrich_file_rows", side_effect=_fake_enrich):
+                run_batch(
+                    pdf_list=[p1, p2],
+                    db_path=db_path,
+                    skip_postprocess=False,
+                    address_resolver=_DummyAddr(),
+                    corp_resolver=_DummyCorp(),
+                )
+            self.assertEqual(enriched_calls, [fids[1]])
+
+            conn = connect_db(db_path)
+            self.assertEqual(get_unenriched_completed_file_ids(conn), [])
+            conn.close()
+
+            # Second resume must not re-run enrich_file_rows
+            with patch("run_batch.enrich_file_rows", side_effect=AssertionError("already enriched")):
+                run_batch(
+                    pdf_list=[p1, p2],
+                    db_path=db_path,
+                    skip_postprocess=False,
+                    address_resolver=_DummyAddr(),
+                    corp_resolver=_DummyCorp(),
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

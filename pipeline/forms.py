@@ -2768,7 +2768,7 @@ def parse_son2_summary_structured(
                 window_rows = recognized_grid[r_idx : min(len(recognized_grid), r_idx + 3)]
                 window_txt = " ".join(normalize_text(c[0]) or "" for r in window_rows for c in r)
                 if out["dues_member_count"] is None:
-                    m_cnt = re.search(r"([0-9,]+)\s*人", unicodedata.normalize("NFKC", window_txt))
+                    m_cnt = re.search(r"(\d[0-9,]*)\s*人", unicodedata.normalize("NFKC", window_txt))
                     if m_cnt:
                         out["dues_member_count"] = int(m_cnt.group(1).replace(",", ""))
             elif in_dues_block and half_idx == 0:

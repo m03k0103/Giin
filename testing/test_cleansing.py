@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 """Comprehensive pytest/unittest suite for FundMesh OCR cleansing, entity keys, anomaly detection, and cross-checks."""
 
+import os
+import tempfile
 import unittest
 
 from pipeline.cleansing import (
@@ -332,3 +334,28 @@ class CleansingModuleTest(unittest.TestCase):
         for person_raw in ("小野寺 健", "寺田 稔", "佐藤 花子"):
             c = clean_name(person_raw)
             self.assertFalse(c.extra["is_organization"], person_raw)
+
+    def test_abr_resolver_skips_pathological_header_and_long_inputs(self):
+        from pipeline.cleansing.abr_geocoder import AbrGeocoderResolver
+
+        def _forbid_http(_url, _timeout):
+            raise AssertionError("ABR HTTP must not be called on pathological long/boilerplate input")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            resolver = AbrGeocoderResolver(
+                mode="rest",
+                cache_db_path=os.path.join(tmp, "abr_cache.db"),
+                http_getter=_forbid_http,
+            )
+            try:
+                long_hdr = "(交際 - 支出を受けた者の住所 (団) 体にあっては、主たる事務 所の所在地) 大阪市中央区難波5丁目1番5号 大阪市北区梅田1-1-1"
+                p1 = resolver.resolve(long_hdr)
+                self.assertEqual((p1.prefecture, p1.municipality, p1.town), ("", "", ""))
+                self.assertIn("大阪市", p1.banchi)
+
+                short_hdr = "東京都港区(支出を受けた者の住所)"
+                p2 = resolver.resolve(short_hdr)
+                self.assertEqual((p2.prefecture, p2.municipality, p2.town), ("", "", ""))
+                self.assertEqual(p2.banchi, short_hdr)
+            finally:
+                resolver.close()

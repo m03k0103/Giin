@@ -26,8 +26,10 @@ from pipeline.db import (
     consolidate_cross_page_groups,
     connect_db,
     get_progress_summary,
+    get_unenriched_completed_file_ids,
     has_active_jobs,
     init_schema,
+    mark_file_enriched,
     mark_file_zero_activity_and_skip_pages,
     mark_job_error,
     recover_zombie_jobs,
@@ -536,7 +538,11 @@ def run_batch(
                     int(r[0]) for r in conn.execute("SELECT file_id FROM pdf_files WHERE is_zero_activity = 1").fetchall()
                 }
 
-            enrich_targets = sorted(touched_file_ids - zero_file_ids)
+            if not skip_postprocess:
+                unenriched_fids = set(get_unenriched_completed_file_ids(conn))
+                enrich_targets = sorted((touched_file_ids | unenriched_fids) - zero_file_ids)
+            else:
+                enrich_targets = sorted(touched_file_ids - zero_file_ids)
             total_enrich = len(enrich_targets)
             enrich_start = time.perf_counter()
             for idx_e, fid in enumerate(enrich_targets, start=1):
@@ -551,6 +557,7 @@ def run_batch(
                         corp_resolver=active_corp_resolver,
                         is_private=True,
                     )
+                    mark_file_enriched(conn, fid)
                     el_e = max(0.01, time.perf_counter() - enrich_start)
                     eta_e = ((total_enrich - idx_e) / (idx_e / el_e)) if idx_e > 0 else 0.0
                     print(

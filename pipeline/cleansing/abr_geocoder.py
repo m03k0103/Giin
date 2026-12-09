@@ -42,6 +42,14 @@ _BANCHI_START_RE = re.compile(
     r")"
 )
 
+_MAX_ABR_ADDRESS_LEN = 80
+_FORM_HEADER_BOILERPLATE_MARKERS = (
+    "支出を受けた者の住所",
+    "寄附をした者の住所",
+    "主たる事務所の所在地",
+    "団体にあっては",
+)
+
 
 class RequiredResourceUnavailableError(RuntimeError):
     """Raised when a required local service or master dataset is unavailable (Fail-Fast)."""
@@ -607,14 +615,19 @@ class AbrGeocoderResolver:
     def resolve(self, compact_addr: str) -> ParsedAddressParts:
         """Implement AddressResolverProtocol strictly via ABR geocoder (no rule-based fallback)."""
         self.last_result = None
-        if not (compact_addr or "").strip():
+        stripped_addr = (compact_addr or "").strip()
+        if not stripped_addr:
             return ParsedAddressParts("", "", "", "")
-        abr_res = self.geocode(compact_addr)
+        if len(stripped_addr) > _MAX_ABR_ADDRESS_LEN or any(
+            marker in stripped_addr for marker in _FORM_HEADER_BOILERPLATE_MARKERS
+        ):
+            return ParsedAddressParts("", "", "", stripped_addr)
+        abr_res = self.geocode(stripped_addr)
         if abr_res is None:
             raise AbrGeocoderUnavailableError(
-                f"[FAIL-FAST] ABR geocoder returned None for non-empty address: {compact_addr!r}"
+                f"[FAIL-FAST] ABR geocoder returned None for non-empty address: {stripped_addr!r}"
             )
         self.last_result = abr_res
-        if not _has_admin_anchor_in_input(compact_addr, abr_res):
-            return ParsedAddressParts("", "", "", compact_addr)
+        if not _has_admin_anchor_in_input(stripped_addr, abr_res):
+            return ParsedAddressParts("", "", "", stripped_addr)
         return abr_res.to_parsed_parts()
