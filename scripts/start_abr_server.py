@@ -192,22 +192,43 @@ def validate_prerequisites(
             )
 
 
-def stop_abr_server(abrg_dir: Path) -> bool:
+def stop_abr_server(abrg_dir: Path, port: int = PRIMARY_PORT) -> bool:
     port_file = abrg_dir / ".server_port"
     pid_file = abrg_dir / ".server_pid"
     cmd_port_file = abrg_dir / ".server_cmd_port"
     pid = read_int_file(pid_file)
     stopped = False
+    pids_to_kill = set()
     if pid and is_pid_running(pid):
+        pids_to_kill.add(pid)
+    if sys.platform == "win32":
+        try:
+            ns = subprocess.run(
+                ["netstat", "-ano", "-p", "TCP"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=5.0,
+                check=False,
+            )
+            for ln in (ns.stdout or "").splitlines():
+                parts = ln.split()
+                if len(parts) >= 5 and parts[3].upper() == "LISTENING" and parts[1].endswith(f":{port}"):
+                    if parts[4].isdigit() and int(parts[4]) > 0:
+                        pids_to_kill.add(int(parts[4]))
+        except Exception:
+            pass
+    for kpid in sorted(pids_to_kill):
         if sys.platform == "win32":
             subprocess.run(
-                ["taskkill", "/F", "/T", "/PID", str(pid)],
+                ["taskkill", "/F", "/T", "/PID", str(kpid)],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )
         else:
             try:
-                os.kill(pid, 15)
+                os.kill(kpid, 15)
             except OSError:
                 pass
         stopped = True

@@ -20,6 +20,7 @@ from pipeline.cleansing import (
     AddressResolverProtocol,
     RequiredResourceUnavailableError,
 )
+from pipeline.cleansing.abr_geocoder import append_irregular_record
 from pipeline.db import (
     claim_next_pending_job,
     commit_page_result,
@@ -211,6 +212,17 @@ def _process_single_job_record(
     except Exception as exc:
         err_msg = f"{type(exc).__name__}: {exc}\n{traceback.format_exc()}"
         mark_job_error(conn, job_id, err_msg)
+        append_irregular_record(
+            {
+                "stage": "ocr_page_error",
+                "job_id": job_id,
+                "file_id": file_id,
+                "file_path": file_path,
+                "page_no": page_no,
+                "reason": type(exc).__name__,
+                "detail": str(exc),
+            }
+        )
         print(
             f"{prefix}[ERR] job={job_id} file_id={file_id} page={page_no}/{total_pages}: {exc}",
             file=sys.stderr,
@@ -550,13 +562,34 @@ def run_batch(
                 if merged_cnt:
                     print(f"[CONSOLIDATE] file_id={fid} unified {merged_cnt} cross-page row(s).", flush=True)
                 if not skip_postprocess:
-                    estats = enrich_file_rows(
-                        conn,
-                        fid,
-                        address_resolver=active_addr_resolver,
-                        corp_resolver=active_corp_resolver,
-                        is_private=True,
-                    )
+                    try:
+                        estats = enrich_file_rows(
+                            conn,
+                            fid,
+                            address_resolver=active_addr_resolver,
+                            corp_resolver=active_corp_resolver,
+                            is_private=True,
+                        )
+                    except (RequiredResourceUnavailableError, KeyboardInterrupt):
+                        raise
+                    except Exception as exc:
+                        pf_r = conn.execute("SELECT file_path FROM pdf_files WHERE file_id = ?", (fid,)).fetchone()
+                        append_irregular_record(
+                            {
+                                "stage": "enrich_file_error",
+                                "file_id": fid,
+                                "file_path": str(pf_r[0]) if pf_r and pf_r[0] else None,
+                                "reason": type(exc).__name__,
+                                "detail": str(exc),
+                            }
+                        )
+                        mark_file_enriched(conn, fid)
+                        print(
+                            f"[WARN] Irregular data in file_id={fid} skipped & logged: {type(exc).__name__}: {exc}",
+                            file=sys.stderr,
+                            flush=True,
+                        )
+                        continue
                     mark_file_enriched(conn, fid)
                     el_e = max(0.01, time.perf_counter() - enrich_start)
                     eta_e = ((total_enrich - idx_e) / (idx_e / el_e)) if idx_e > 0 else 0.0

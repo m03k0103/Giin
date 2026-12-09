@@ -53,8 +53,20 @@ def validate_records(
         raw_occ = rec.get("occupation")
 
         is_summary_section = section_type in _NON_DETAIL_SECTIONS
-        # Summary/cover rows intentionally omit street addresses/occupations; still cleanse fields cleanly
-        addr_field = clean_address(raw_addr, resolver=address_resolver) if raw_addr else clean_address("")
+        if address_resolver is not None and hasattr(address_resolver, "set_context"):
+            address_resolver.set_context(
+                file_id=file_id,
+                file_path=rec.get("file_path"),
+                page_no=page_no,
+                row_id=record_id,
+                section_type=section_type,
+            )
+        try:
+            # Summary/cover rows intentionally omit street addresses/occupations; still cleanse fields cleanly
+            addr_field = clean_address(raw_addr, resolver=address_resolver) if raw_addr else clean_address("")
+        finally:
+            if address_resolver is not None and hasattr(address_resolver, "clear_context"):
+                address_resolver.clear_context()
         name_field = clean_name(raw_name)
         occ_field = clean_occupation(
             raw_occ,

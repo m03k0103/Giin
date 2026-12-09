@@ -318,6 +318,9 @@ def clean_address(
     # 3. Resolve strictly via ABR (or explicitly injected unit-test stub); no rule-based fallback
     active_resolver = resolver if resolver is not None else _get_default_resolver()
     parts = active_resolver.resolve(abr_input)
+    skip_reason = getattr(active_resolver, "last_skip_reason", None)
+    if skip_reason:
+        flags.append(f"ADDR_IRREGULAR_SKIPPED:{skip_reason}")
 
     if parts.prefecture or parts.municipality:
         banchi_clean = _normalize_banchi(parts.banchi, for_key=False)
