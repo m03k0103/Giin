@@ -96,10 +96,17 @@ async function run() {
     assert(botHtml.includes('<meta name="twitter:title" content="逢沢'), 'Expected rewritten twitter:title for Twitterbot');
     assert(botHtml.includes('<meta property="og:url" content="https://example.pages.dev/?member=001">'), 'Expected rewritten og:url');
 
-    // 6. Regular browser pass-through
-    const userRes = await mod.onRequest(makeContext('https://example.pages.dev/?member=001', 'Mozilla/5.0 Chrome/156.0.0.0'));
+    // 6. Regular browser pass-through & pages.dev X-Robots-Tag check
+    const userRes = await mod.onRequest(makeContext('https://giin.sibw.dev/?member=001', 'Mozilla/5.0 Chrome/156.0.0.0'));
     const userHtml = await userRes.text();
     assert(userHtml.includes('<meta property="og:title" content="国会議員 属性データ可視化ダッシュボード | Giin">'), 'Expected static og:title for regular browser');
+    assert.strictEqual(userRes.headers.get('X-Robots-Tag'), null, 'Custom domain must not receive noindex header');
+
+    const pagesDevRes = await mod.onRequest(makeContext('https://giin-52u.pages.dev/', 'Mozilla/5.0 Chrome/156.0.0.0'));
+    assert.strictEqual(pagesDevRes.headers.get('X-Robots-Tag'), 'noindex, nofollow', 'pages.dev must receive X-Robots-Tag: noindex, nofollow');
+
+    const pagesDevBotRes = await mod.onRequest(makeContext('https://giin-52u.pages.dev/?member=001', 'Twitterbot/1.0'));
+    assert.strictEqual(pagesDevBotRes.headers.get('X-Robots-Tag'), 'noindex, nofollow', 'pages.dev bot response must also receive X-Robots-Tag');
 
     console.log('ALL OGP MIDDLEWARE TESTS PASSED!');
 }

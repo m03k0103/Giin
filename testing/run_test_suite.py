@@ -115,10 +115,10 @@ def run_gate1_static_checks():
     else:
         with open(headers_path, 'r', encoding='utf-8') as f:
             headers_txt = f.read()
-        if 'https://*.pages.dev/*' not in headers_txt or 'X-Robots-Tag: noindex, nofollow' not in headers_txt:
-            errors.append("_headers に https://*.pages.dev/* の X-Robots-Tag: noindex, nofollow がありません")
+        if 'https://:project.pages.dev/*' not in headers_txt or 'X-Robots-Tag: noindex, nofollow' not in headers_txt:
+            errors.append("_headers に https://:project.pages.dev/* の X-Robots-Tag: noindex, nofollow がありません")
         else:
-            print("  ✓ _headers (*.pages.dev noindex, nofollow) 存在確認")
+            print("  ✓ _headers (:project.pages.dev noindex, nofollow) 存在確認")
 
     # 1.5. 静的 OGP 画像 (ogp.png) および dist/ ビルド (25 MiB 上限) 検査
     ogp_path = os.path.join(ROOT_DIR, 'ogp.png')

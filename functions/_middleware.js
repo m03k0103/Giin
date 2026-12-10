@@ -130,25 +130,33 @@ export function buildDynamicOgpMeta(urlInput, members = []) {
     };
 }
 
+function withNoIndexIfPagesDev(response, isPagesDev) {
+    if (!isPagesDev) return response;
+    const wrapped = new Response(response.body, response);
+    wrapped.headers.set('X-Robots-Tag', 'noindex, nofollow');
+    return wrapped;
+}
+
 export async function onRequest(context) {
     const request = context.request;
     const url = new URL(request.url);
+    const isPagesDev = url.hostname.endsWith('.pages.dev');
     const hasMeaningfulQuery = Array.from(url.searchParams.keys()).some(k => k !== '_og_preview');
 
     if (!hasMeaningfulQuery) {
-        return context.next();
+        return withNoIndexIfPagesDev(await context.next(), isPagesDev);
     }
 
     const userAgent = request.headers.get('user-agent') || '';
     const isPreview = url.searchParams.has('_og_preview');
     if (!isSocialCrawler(userAgent) && !isPreview) {
-        return context.next();
+        return withNoIndexIfPagesDev(await context.next(), isPagesDev);
     }
 
     const response = await context.next();
     const contentType = response.headers.get('content-type') || '';
     if (!contentType.includes('text/html') || typeof HTMLRewriter === 'undefined') {
-        return response;
+        return withNoIndexIfPagesDev(response, isPagesDev);
     }
 
     let members = [];
@@ -171,7 +179,7 @@ export async function onRequest(context) {
 
     const meta = buildDynamicOgpMeta(url, members);
 
-    return new HTMLRewriter()
+    const transformed = await new HTMLRewriter()
         .on('title', {
             element(el) {
                 el.setInnerContent(meta.title);
@@ -208,4 +216,6 @@ export async function onRequest(context) {
             }
         })
         .transform(response);
+
+    return withNoIndexIfPagesDev(transformed, isPagesDev);
 }
