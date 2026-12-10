@@ -1709,6 +1709,7 @@ select:focus {
     box-shadow: 0 2px 6px rgba(37, 99, 235, 0.25);
 }
 
+.data-tab-btn[hidden],
 .data-tab-panel[hidden] {
     display: none !important;
 }
@@ -1837,12 +1838,14 @@ select:focus {
     gap: 12px 24px;
 }
 
+.footer-meta-group,
+.footer-portal,
 .footer-author,
 .footer-tools {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 8px 14px;
+    gap: 8px 18px;
 }
 
 .footer-label {

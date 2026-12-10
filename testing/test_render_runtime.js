@@ -111,8 +111,8 @@ const globalMock = {
     window: {},
     location: {
         protocol: 'https:',
-        href: 'https://m03k0103.github.io/Giin/',
-        pathname: '/Giin/',
+        href: 'https://giin.sibw.dev/',
+        pathname: '/',
         search: '',
         hash: ''
     },
@@ -121,7 +121,7 @@ const globalMock = {
             lastReplacedUrl = url;
             const qIdx = String(url).indexOf('?');
             globalMock.location.search = qIdx >= 0 ? String(url).slice(qIdx) : '';
-            globalMock.location.href = `https://m03k0103.github.io${url}`;
+            globalMock.location.href = `https://giin.sibw.dev${url}`;
         }
     },
     navigator: {
@@ -495,11 +495,12 @@ if (!getElement('modal-member-body').innerHTML.includes('令和七太郎')) {
 }
 console.log('9. Donor analytics, reverse lookup & modal multi-year donor checks passed!');
 
-// 10. 4-Tab Switching (Summary / Members / Donor Analytics / Donor Lookup)
+// 10. 3-Tab Switching (Summary / Members / Donor Analytics; Donor Lookup remains hidden)
 const summaryPanel = getElement('summary-tab-panel');
 const membersSec = getElement('members-section');
 const analyticsSec = getElement('donor-analytics-section');
 const lookupSec = getElement('donor-lookup-section');
+const lookupBtn = getElement('tab-btn-donor-lookup');
 if (summaryPanel.hidden !== false || membersSec.hidden !== true || analyticsSec.hidden !== true || lookupSec.hidden !== true) {
     throw new Error('Default active tab must be summary-tab-panel with other panels hidden');
 }
@@ -512,14 +513,14 @@ if (membersSec.hidden !== true || analyticsSec.hidden !== false || lookupSec.hid
     throw new Error('switchDataTab(donor-analytics-section) failed to activate analytics tab');
 }
 vm.runInContext("switchDataTab('donor-lookup-section')", context);
-if (membersSec.hidden !== true || analyticsSec.hidden !== true || lookupSec.hidden !== false || getElement('tab-btn-donor-lookup').getAttribute('aria-selected') !== 'true') {
-    throw new Error('switchDataTab(donor-lookup-section) failed to activate lookup tab');
+if (summaryPanel.hidden !== false || lookupSec.hidden !== true || lookupBtn.hidden !== true) {
+    throw new Error('donor-lookup-section must fall back to summary-tab-panel and remain hidden');
 }
 vm.runInContext("switchDataTab('summary-tab-panel')", context);
 if (summaryPanel.hidden !== false || getElement('tab-btn-summary').getAttribute('aria-selected') !== 'true') {
     throw new Error('switchDataTab(summary-tab-panel) failed to restore summary tab');
 }
-console.log('10. 4-tab switching checks passed!');
+console.log('10. 3-tab switching & hidden donor-lookup checks passed!');
 
 // 11. Donor Party Side-by-Side Comparison
 vm.runInContext("handleFiscalYearChange('令和6年')", context);
@@ -643,7 +644,7 @@ if (toastEl.hidden !== false || !toastEl.textContent.includes('コピー')) {
 
 // Initial boot guard check: location.search must not be stripped by setupDataTabs() before fetchData() restores it
 globalMock.location.search = '?member=001';
-globalMock.location.href = 'https://m03k0103.github.io/Giin/?member=001';
+globalMock.location.href = 'https://giin.sibw.dev/?member=001';
 vm.runInContext("hasInitializedUrlSync = false; setupDataTabs(); fetchData();", context);
 if (getElement('member-detail-modal').hidden !== false || !globalMock.location.search.includes('member=001')) {
     throw new Error(`Expected initial load to preserve and restore ?member=001, got search='${globalMock.location.search}'`);

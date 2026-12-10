@@ -32,4 +32,7 @@ data/private/
 # Excel 一時ロックファイル
 ~$*.xlsx
 
+# Cloudflare Pages ビルド出力ディレクトリ
+dist/
+
 
