@@ -80,17 +80,20 @@ def run_gate1_static_checks():
         else:
             print("  ✓ IDソートヘッダー初期表示 'ID ▲' 整合確認")
 
-        # OGP / Twitter Card / 共有ボタン / フッター導線確認 (Drop 52)
+        # OGP / Twitter Card / 共有ボタン / フッター導線確認 (Drop 52 / Drop 65)
         required_snippets = [
+            ('rel="canonical" href="https://giin.sibw.dev/"', 'canonical URL (giin.sibw.dev)'),
             ('property="og:title"', 'OGP og:title'),
             ('property="og:description"', 'OGP og:description'),
-            ('property="og:image"', 'OGP og:image'),
+            ('property="og:url" content="https://giin.sibw.dev/"', 'OGP og:url (giin.sibw.dev)'),
+            ('property="og:image" content="https://giin.sibw.dev/ogp.png"', 'OGP og:image (giin.sibw.dev)'),
             ('name="twitter:card" content="summary_large_image"', 'Twitter Card summary_large_image'),
             ('id="share-url-btn"', 'URL共有コピーボタン'),
             ('id="share-toast"', '共有トースト通知要素'),
             ('id="site-footer"', 'フッター要素'),
+            ('https://sibw.dev', 'ポータル sibw.dev リンク'),
             ('https://github.com/m03k0103', '制作者ポートフォリオリンク'),
-            ('https://m03k0103.github.io/PMHub/', '姉妹ツール PMHub リンク'),
+            ('https://pmhub.sibw.dev/', '姉妹ツール PMHub リンク'),
             ('https://m03k0103.github.io/world-blocs/', '姉妹ツール World Blocs リンク'),
         ]
         for snippet, label in required_snippets:
@@ -99,7 +102,25 @@ def run_gate1_static_checks():
             else:
                 print(f"  ✓ {label} 存在確認")
 
-    # 1.5. 静的 OGP 画像 (ogp.png) 検査
+        # 寄附者別 寄附先参照タブの非表示化確認 (Drop 65)
+        if not re.search(r'<button[^>]*id="tab-btn-donor-lookup"[^>]*\bhidden\b', html):
+            errors.append("index.html の tab-btn-donor-lookup ボタンに hidden 属性がありません")
+        else:
+            print("  ✓ 寄附者別 寄附先参照タブ (tab-btn-donor-lookup) 非表示確認")
+
+    # 1.4. _headers 検査 (pages.dev 検索インデックス防止)
+    headers_path = os.path.join(ROOT_DIR, '_headers')
+    if not os.path.exists(headers_path):
+        errors.append("_headers が存在しません")
+    else:
+        with open(headers_path, 'r', encoding='utf-8') as f:
+            headers_txt = f.read()
+        if 'https://*.pages.dev/*' not in headers_txt or 'X-Robots-Tag: noindex, nofollow' not in headers_txt:
+            errors.append("_headers に https://*.pages.dev/* の X-Robots-Tag: noindex, nofollow がありません")
+        else:
+            print("  ✓ _headers (*.pages.dev noindex, nofollow) 存在確認")
+
+    # 1.5. 静的 OGP 画像 (ogp.png) および dist/ ビルド (25 MiB 上限) 検査
     ogp_path = os.path.join(ROOT_DIR, 'ogp.png')
     if not os.path.exists(ogp_path):
         errors.append("静的OGP画像 ogp.png が存在しません")
@@ -113,6 +134,35 @@ def run_gate1_static_checks():
                     print("  ✓ 静的OGP画像 ogp.png (1200x630) 確認")
         except Exception as e:
             errors.append(f"ogp.png の検証に失敗しました: {e}")
+
+    build_script = os.path.join(ROOT_DIR, 'scripts', 'build_pages_dist.py')
+    if not os.path.exists(build_script):
+        errors.append("scripts/build_pages_dist.py が存在しません")
+    else:
+        build_res = subprocess.run(
+            [sys.executable, build_script],
+            capture_output=True, text=True, encoding='utf-8', errors='replace', cwd=ROOT_DIR
+        )
+        if build_res.returncode != 0:
+            errors.append(f"build_pages_dist.py 実行失敗: {build_res.stderr or build_res.stdout}")
+        else:
+            dist_dir = os.path.join(ROOT_DIR, 'dist')
+            max_limit = 25 * 1024 * 1024
+            oversized = []
+            dist_count = 0
+            for dp, _dn, fns in os.walk(dist_dir):
+                for fn in fns:
+                    dist_count += 1
+                    fp = os.path.join(dp, fn)
+                    sz = os.path.getsize(fp)
+                    if sz >= max_limit:
+                        oversized.append(f"{os.path.relpath(fp, dist_dir)} ({sz} bytes)")
+            if oversized:
+                errors.append(f"dist/ 内に 25 MiB 以上のファイルがあります: {', '.join(oversized)}")
+            elif dist_count == 0:
+                errors.append("dist/ 内に公開ファイルが出力されていません")
+            else:
+                print(f"  ✓ Cloudflare Pages dist/ ビルド検証 ({dist_count} ファイル全件 < 25 MiB) 合格")
 
     # 2. style.css 検査
     css_path = os.path.join(ROOT_DIR, 'style.css')

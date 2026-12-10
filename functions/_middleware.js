@@ -112,22 +112,6 @@ export function buildDynamicOgpMeta(urlInput, members = []) {
         };
     }
 
-    if (tab === 'donor-lookup') {
-        const dq = params.get('dq');
-        if (dq) {
-            return {
-                title: `寄附先検索「${dq}」 | ${DEFAULT_SITE_TITLE}`,
-                description: `寄附者「${dq}」に関する国会議員・政党別の寄附先集計結果。`,
-                url: canonicalUrl
-            };
-        }
-        return {
-            title: `寄附者別 寄附先参照 | ${DEFAULT_SITE_TITLE}`,
-            description: '個人・法人・政治団体別の寄附先政党・国会議員一覧を逆引き検索できます。',
-            url: canonicalUrl
-        };
-    }
-
     const bpHouse = params.get('bp_house');
     const genHouse = params.get('gen_house');
     if ((bpHouse && bpHouse !== 'all') || (genHouse && genHouse !== 'all')) {

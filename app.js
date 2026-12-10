@@ -224,8 +224,7 @@ function applyTheme(theme) {
 const DATA_TAB_PANELS = [
     { id: 'summary-tab-panel', btnId: 'tab-btn-summary' },
     { id: 'members-section', btnId: 'tab-btn-members' },
-    { id: 'donor-analytics-section', btnId: 'tab-btn-donor-analytics' },
-    { id: 'donor-lookup-section', btnId: 'tab-btn-donor-lookup' }
+    { id: 'donor-analytics-section', btnId: 'tab-btn-donor-analytics' }
 ];
 
 let activeTabId = 'summary-tab-panel';
@@ -239,14 +238,12 @@ const DEFAULT_PAGE_TITLE = '日本の国会議員 属性データ可視化ダッ
 const TAB_ID_TO_PARAM = {
     'summary-tab-panel': 'summary',
     'members-section': 'members',
-    'donor-analytics-section': 'donor-analytics',
-    'donor-lookup-section': 'donor-lookup'
+    'donor-analytics-section': 'donor-analytics'
 };
 const TAB_PARAM_TO_ID = {
     'summary': 'summary-tab-panel',
     'members': 'members-section',
-    'donor-analytics': 'donor-analytics-section',
-    'donor-lookup': 'donor-lookup-section'
+    'donor-analytics': 'donor-analytics-section'
 };
 
 function getSelectValue(id, fallback = '') {
@@ -361,7 +358,7 @@ function buildUrlSearchParams() {
 function buildShareUrl() {
     const params = buildUrlSearchParams();
     const qs = params.toString();
-    let base = 'https://m03k0103.github.io/Giin/';
+    let base = 'https://giin.sibw.dev/';
     if (typeof window !== 'undefined' && window.location && window.location.href) {
         base = String(window.location.href).split('?')[0].split('#')[0];
     }
@@ -517,15 +514,11 @@ function restoreStateFromUrl(searchOverride = null) {
         setSelectValueSafe('donor-lookup-sort', params.get('dl_sort') || 'total_desc');
         renderDonorLookup();
 
-        // 7. 詳細モーダル復元
+        // 7. 詳細モーダル復元（非表示化中の寄附先参照モーダルは復元抑止）
         const memberParam = params.get('member');
-        const donorParam = params.get('donor');
         if (memberParam) {
             closeDonorModal();
             openMemberModal(memberParam, fyParam || null);
-        } else if (donorParam) {
-            closeMemberModal();
-            openDonorModal(donorParam, fyParam || null);
         } else {
             closeMemberModal();
             closeDonorModal();
@@ -639,6 +632,25 @@ function switchDataTab(targetSectionId) {
             }
         }
     });
+
+    // 非表示化対象の「寄附者別 寄附先参照」タブ・パネルを常に非表示に固定
+    const hiddenLookupPanel = document.getElementById('donor-lookup-section');
+    const hiddenLookupBtn = document.getElementById('tab-btn-donor-lookup');
+    if (hiddenLookupPanel) {
+        if (hiddenLookupPanel.setAttribute) hiddenLookupPanel.setAttribute('hidden', '');
+        hiddenLookupPanel.hidden = true;
+    }
+    if (hiddenLookupBtn) {
+        if (hiddenLookupBtn.setAttribute) {
+            hiddenLookupBtn.setAttribute('hidden', '');
+            hiddenLookupBtn.setAttribute('aria-selected', 'false');
+        }
+        hiddenLookupBtn.hidden = true;
+        if (hiddenLookupBtn.classList && hiddenLookupBtn.classList.remove) {
+            hiddenLookupBtn.classList.remove('is-active');
+        }
+    }
+
     syncUrlWithState();
 }
 

@@ -215,7 +215,7 @@ def generate_ogp_image(output_path: str = OUTPUT_PATH) -> str:
 
     # URL フッター（左下）
     draw.rounded_rectangle((left_x, 518, left_x + 12, 548), radius=4, fill=(6, 182, 212, 255))
-    draw.text((left_x + 24, 522), 'm03k0103.github.io/Giin', font=font_url, fill=(125, 211, 252, 255))
+    draw.text((left_x + 24, 522), 'giin.sibw.dev', font=font_url, fill=(125, 211, 252, 255))
 
     # 右カラム: ガラス風ダッシュボードカード
     card_x1, card_y1, card_x2, card_y2 = 708, 72, 1136, 558
