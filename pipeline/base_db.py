@@ -837,11 +837,40 @@ def _strip_pdf_part_annotations(org_part: str) -> str:
     return s
 
 
+_SOUMU_INDEX_META_CACHE: Optional[Dict[str, Dict[str, Any]]] = None
+
+
+def _get_soumu_index_meta_by_filename() -> Dict[str, Dict[str, Any]]:
+    """Lazily load seijishikin_reports/*/index_meta.json keyed by pdf_filename (e.g. 005560_0034.pdf)."""
+    global _SOUMU_INDEX_META_CACHE
+    if _SOUMU_INDEX_META_CACHE is not None:
+        return _SOUMU_INDEX_META_CACHE
+    mapping: Dict[str, Dict[str, Any]] = {}
+    root = Path(__file__).resolve().parent.parent / "seijishikin_reports"
+    if root.exists():
+        for meta_path in sorted(root.glob("*/index_meta.json")):
+            try:
+                obj = json.loads(meta_path.read_text(encoding="utf-8"))
+                release_id = str(obj.get("release_id") or meta_path.parent.name)
+                for entry in obj.get("entries") or []:
+                    fname = str(entry.get("pdf_filename") or "").strip()
+                    if not fname:
+                        continue
+                    item = dict(entry)
+                    item.setdefault("release_id", release_id)
+                    mapping[fname] = item
+            except Exception:
+                continue
+    _SOUMU_INDEX_META_CACHE = mapping
+    return mapping
+
+
 def _parse_pdf_metadata(
     file_name: str,
     sibling_stems: Optional[Sequence[str]] = None,
 ) -> Dict[str, Any]:
     """Infer fiscal_year, jurisdiction_type, pref_code, org_name_listed, part_no/total_parts."""
+    raw_name = Path(file_name).name
     raw_stem = re.sub(r"__\d+$", "", Path(file_name).stem)
     norm = unicodedata.normalize("NFKC", raw_stem)
     fiscal_year = "令和7年"
@@ -849,8 +878,23 @@ def _parse_pdf_metadata(
     pref_code = "00"
     org_part = raw_stem
     has_org_in_filename = False
+    extra_meta: Dict[str, Any] = {}
 
-    m_name = re.match(r"^(\d{4}|令和\d+年)_([^_]+)_(.+)$", raw_stem)
+    soumu_entry = _get_soumu_index_meta_by_filename().get(f"{raw_stem}{Path(raw_name).suffix}")
+    is_soumu_numeric = bool(re.match(r"^\d{6}_\d{4}$", raw_stem))
+    if soumu_entry is not None:
+        has_org_in_filename = True
+        rel_id = str(soumu_entry.get("release_id") or "")
+        fiscal_year = "令和6年" if "SS2025" in rel_id else "令和7年"
+        org_part = strip_pdf_noise(str(soumu_entry.get("org_name") or raw_stem))
+        extra_meta = {
+            "source_url": soumu_entry.get("source_url"),
+            "index_candidate_name": soumu_entry.get("index_candidate_name"),
+            "index_office_type": soumu_entry.get("office_type"),
+            "index_org_category": soumu_entry.get("org_category"),
+        }
+
+    m_name = None if soumu_entry is not None else re.match(r"^(\d{4}|令和\d+年)_([^_]+)_(.+)$", raw_stem)
     if m_name:
         has_org_in_filename = True
         yr_tok, authority_tok, org_part = m_name.group(1), m_name.group(2), m_name.group(3)
@@ -878,8 +922,8 @@ def _parse_pdf_metadata(
     total_parts = 1
     part_label: Optional[str] = None
 
-    m_slash = re.search(r"[（(]\s*([0-9０-９]{1,2})\s*[/／]\s*([0-9０-９]{1,2})\s*[）)]", org_part_clean)
-    m_sono_part = re.search(r"[（(]\s*(?:その|分冊|分割|第)\s*([0-9０-９]{1,2})\s*(?:分冊)?\s*[）)]", org_part_clean)
+    m_slash = None if is_soumu_numeric else re.search(r"[（(]\s*([0-9０-９]{1,2})\s*[/／]\s*([0-9０-９]{1,2})\s*[）)]", org_part_clean)
+    m_sono_part = None if is_soumu_numeric else re.search(r"[（(]\s*(?:その|分冊|分割|第)\s*([0-9０-９]{1,2})\s*(?:分冊)?\s*[）)]", org_part_clean)
     if m_slash:
         part_no = int(unicodedata.normalize("NFKC", m_slash.group(1)))
         total_parts = int(unicodedata.normalize("NFKC", m_slash.group(2)))
@@ -889,7 +933,7 @@ def _parse_pdf_metadata(
         part_no = int(unicodedata.normalize("NFKC", m_sono_part.group(1)))
         part_label = f"part{part_no}"
         org_part_clean = (org_part_clean[: m_sono_part.start()] + org_part_clean[m_sono_part.end() :]).strip()
-    elif sibling_stems:
+    elif sibling_stems and not is_soumu_numeric:
         m_tail = re.match(r"^(.+?)[_\-]([0-9０-９]{1,2})$", org_part_clean)
         if m_tail:
             cand_prefix = m_tail.group(1)
@@ -912,7 +956,7 @@ def _parse_pdf_metadata(
     org_clean = re.sub(r"[\s　]+", " ", org_clean).strip()
     org_key = re.sub(r"[\s　]+", "", unicodedata.normalize("NFKC", org_clean))
     group_key = f"{fiscal_year}|{pref_code}|{org_key}|regular|0"
-    return {
+    res = {
         "fiscal_year": fiscal_year,
         "pref_code": pref_code,
         "jurisdiction_type": jurisdiction_type,
@@ -923,6 +967,8 @@ def _parse_pdf_metadata(
         "total_parts": total_parts,
         "part_label": part_label,
     }
+    res.update(extra_meta)
+    return res
 
 
 def _form_to_ordinal(form_no: Optional[int]) -> Optional[int]:
@@ -2263,18 +2309,34 @@ def sync_batch_db_to_base_db(
     ocr_engine: Optional[OcrEngineProtocol] = None,
     dpi: int = 300,
     address_resolver: Optional[Any] = None,
+    forms_mode: str = "all",
+    skip_zero_activity: bool = False,
 ) -> Dict[str, Any]:
     """Populate/update normalized Base DB (all 22 form tables + v_base_report_summary) from batch DB."""
+    is_fundmesh_mode = (forms_mode or "all").strip().lower() == "fundmesh"
     b_conn = sqlite3.connect(batch_db_path, timeout=30.0)
     b_conn.row_factory = sqlite3.Row
     t_conn = connect_base_db(base_db_path)
     init_base_db_schema(t_conn)
     now = _utc_now()
 
-    stats: Dict[str, Any] = {"reports": 0, "files": 0, "pages": 0, "fixed_forms": 0, "detail_rows": 0}
+    stats: Dict[str, Any] = {
+        "reports": 0,
+        "files": 0,
+        "pages": 0,
+        "fixed_forms": 0,
+        "detail_rows": 0,
+        "skipped_zero_files": 0,
+    }
     try:
         _copy_entities_to_base(b_conn, t_conn)
-        pdf_rows = [dict(r) for r in b_conn.execute("SELECT * FROM pdf_files ORDER BY file_id").fetchall()]
+        pdf_rows_all = [dict(r) for r in b_conn.execute("SELECT * FROM pdf_files ORDER BY file_id").fetchall()]
+        pdf_rows = []
+        for pf in pdf_rows_all:
+            if skip_zero_activity and int(pf.get("is_zero_activity") or 0) == 1:
+                stats["skipped_zero_files"] += 1
+                continue
+            pdf_rows.append(pf)
         sibling_stems = [Path(pf["file_path"]).stem for pf in pdf_rows]
 
         # Group batch files by logical report_uid (supporting multi-part PDFs ordered by part_no, file_id)
@@ -2310,22 +2372,23 @@ def sync_batch_db_to_base_db(
                 stats["reports"] += 1
 
             existing_pf = t_conn.execute("SELECT file_id FROM pdf_files WHERE file_path = ?", (pf["file_path"],)).fetchone()
+            src_url = meta.get("source_url")
             if existing_pf:
                 base_file_id = int(existing_pf["file_id"])
                 t_conn.execute(
-                    "UPDATE pdf_files SET part_no = ?, total_parts = ?, part_label = ?, file_hash = ?, total_pages = ? WHERE file_id = ?",
-                    (meta["part_no"], meta["total_parts"], meta["part_label"], pf["file_hash"], int(pf["total_pages"]), base_file_id),
+                    "UPDATE pdf_files SET part_no = ?, total_parts = ?, part_label = ?, file_hash = ?, total_pages = ?, source_pdf_url = COALESCE(?, source_pdf_url) WHERE file_id = ?",
+                    (meta["part_no"], meta["total_parts"], meta["part_label"], pf["file_hash"], int(pf["total_pages"]), src_url, base_file_id),
                 )
             else:
                 cur_pf = t_conn.execute(
                     """
                     INSERT INTO pdf_files(
                         report_uid, part_no, total_parts, part_label, file_path, file_hash, total_pages, source_pdf_url, registered_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         report_uid, meta["part_no"], meta["total_parts"], meta["part_label"],
-                        pf["file_path"], pf["file_hash"], int(pf["total_pages"]), pf.get("registered_at") or now,
+                        pf["file_path"], pf["file_hash"], int(pf["total_pages"]), src_url, pf.get("registered_at") or now,
                     ),
                 )
                 base_file_id = int(cur_pf.lastrowid)
@@ -2335,8 +2398,20 @@ def sync_batch_db_to_base_db(
             grouped_files.setdefault(report_uid, (meta, []))[1].append((meta, pf_entry))
 
         from . import forms as _forms_mod
+        import time as _time_mod
 
-        for report_uid in sorted(grouped_files.keys()):
+        total_reports_sync = len(grouped_files)
+        t_base_sync = _time_mod.perf_counter()
+        for r_idx, report_uid in enumerate(sorted(grouped_files.keys()), start=1):
+            if total_reports_sync >= 200 and (r_idx % 200 == 0 or r_idx == total_reports_sync):
+                el_b = max(0.01, _time_mod.perf_counter() - t_base_sync)
+                eta_b = ((total_reports_sync - r_idx) / (r_idx / el_b)) if r_idx > 0 else 0.0
+                print(
+                    f"[BASE_DB] {r_idx:,}/{total_reports_sync:,} ({r_idx * 100.0 / total_reports_sync:.1f}%) "
+                    f"reports={stats['reports']:,} detail_rows={stats['detail_rows']:,} "
+                    f"elapsed={el_b:.1f}s eta={eta_b:.1f}s",
+                    flush=True,
+                )
             _rep_meta, file_pairs = grouped_files[report_uid]
             file_pairs.sort(key=lambda pair: (int(pair[0]["part_no"]), int(pair[1]["file_id"])))
 
@@ -2379,7 +2454,7 @@ def sync_batch_db_to_base_db(
                             det_fn = _match_form_by_title(raw_hint)
 
                         # Inspect 0-row / unclassified non-cover pages so その17 / その20 / attachments resolve reliably
-                        if pdf_exists and not (f_meta["part_no"] == 1 and pno == 1) and det_fn is None and row_fn is None and not is_att:
+                        if not is_fundmesh_mode and pdf_exists and not (f_meta["part_no"] == 1 and pno == 1) and det_fn is None and row_fn is None and not is_att:
                             try:
                                 import pdfplumber as _pdfplumber
                                 import pypdfium2 as _pdfium
@@ -2485,9 +2560,19 @@ def sync_batch_db_to_base_db(
                 for tbl in BASE_FORM_TABLES:
                     t_conn.execute(f"DELETE FROM {tbl} WHERE job_id = ?", (base_job_id,))
 
+                jb_struct: Dict[str, Any] = {}
+                raw_sj = jb.get("structured_json")
+                if isinstance(raw_sj, str) and raw_sj.strip():
+                    try:
+                        parsed_sj = json.loads(raw_sj)
+                        if isinstance(parsed_sj, dict):
+                            jb_struct = parsed_sj
+                    except Exception:
+                        jb_struct = {}
+
                 if form_no == 1 and meta["part_no"] == 1 and pno == 1:
-                    cover_data: Dict[str, Any] = {}
-                    if pdf_exists:
+                    cover_data: Dict[str, Any] = dict(jb_struct) if jb_struct else {}
+                    if not cover_data and pdf_exists:
                         try:
                             cover_data = extract_structured_form_page(
                                 pf["file_path"], pno, 1, ocr_engine=ocr_engine, dpi=dpi
@@ -2509,6 +2594,20 @@ def sync_batch_db_to_base_db(
                                 cover_data["clerk_name_raw"] = pr.get("payer_or_payee")
                     if meta.get("has_org_in_filename") and meta.get("org_name_listed"):
                         cover_data["org_name_raw"] = meta["org_name_listed"]
+                    if meta.get("index_candidate_name") and not cover_data.get("diet_candidate_name"):
+                        cover_data["diet_candidate_name"] = meta["index_candidate_name"]
+                    if meta.get("index_office_type") and not cover_data.get("diet_public_office"):
+                        cover_data["diet_public_office"] = meta["index_office_type"]
+                    idx_cat = unicodedata.normalize("NFKC", str(meta.get("index_org_category") or ""))
+                    if idx_cat:
+                        if "1" in idx_cat and cover_data.get("is_diet_clause_1") is None:
+                            cover_data["is_diet_clause_1"] = 1
+                        if "2" in idx_cat and cover_data.get("is_diet_clause_2") is None:
+                            cover_data["is_diet_clause_2"] = 1
+                        if "3" in idx_cat and cover_data.get("is_diet_clause_3") is None:
+                            cover_data["is_diet_clause_3"] = 1
+                        if "みなし" in idx_cat and cover_data.get("is_diet_deemed") is None:
+                            cover_data["is_diet_deemed"] = 1
                     if not cover_data.get("fiscal_year"):
                         cover_data["fiscal_year"] = meta["fiscal_year"]
                     if not cover_data.get("org_entity_id"):
@@ -2533,8 +2632,8 @@ def sync_batch_db_to_base_db(
                     stats["fixed_forms"] += 1
 
                 elif form_no == 2:
-                    s2_data: Dict[str, Any] = {}
-                    if pdf_exists:
+                    s2_data: Dict[str, Any] = dict(jb_struct) if jb_struct else {}
+                    if not s2_data and pdf_exists:
                         try:
                             s2_data = extract_structured_form_page(
                                 pf["file_path"], pno, 2, ocr_engine=ocr_engine, dpi=dpi
@@ -2559,8 +2658,8 @@ def sync_batch_db_to_base_db(
                     stats["fixed_forms"] += 1
 
                 elif form_no == 13:
-                    s13_data: Dict[str, Any] = {}
-                    if pdf_exists:
+                    s13_data: Dict[str, Any] = dict(jb_struct) if jb_struct else {}
+                    if not s13_data and pdf_exists:
                         try:
                             s13_data = extract_structured_form_page(
                                 pf["file_path"], pno, 13, ocr_engine=ocr_engine, dpi=dpi
@@ -2583,7 +2682,7 @@ def sync_batch_db_to_base_db(
                         t_conn.execute("UPDATE page_jobs SET needs_review = 1 WHERE job_id = ?", (base_job_id,))
                     stats["fixed_forms"] += 1
 
-                elif form_no == 17:
+                elif form_no == 17 and not is_fundmesh_mode:
                     rows17: List[Dict[str, Any]] = []
                     if pdf_exists:
                         try:
@@ -2623,7 +2722,7 @@ def sync_batch_db_to_base_db(
                         )
                     stats["fixed_forms"] += 1
 
-                elif form_no == 20:
+                elif form_no == 20 and not is_fundmesh_mode:
                     s20_data: Dict[str, Any] = {}
                     if pdf_exists:
                         try:
@@ -2663,7 +2762,7 @@ def sync_batch_db_to_base_db(
                     )
                     stats["fixed_forms"] += 1
 
-                elif form_no is not None and form_no > 0 and p_rows:
+                elif form_no is not None and form_no > 0 and p_rows and (not is_fundmesh_mode or form_no in (5, 7, 11, 14, 15, 16)):
                     page_cat = next((str(pr.get("page_category") or "").strip() for pr in p_rows if pr.get("page_category")), None)
                     if not page_cat and form_no in (7, 8, 11, 12, 14, 15) and pdf_exists:
                         try:

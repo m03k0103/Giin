@@ -32,6 +32,11 @@ data/private/
 # Excel 一時ロックファイル
 ~$*.xlsx
 
+# 公開用統合マスターDB（100MB超見込みのためローカルSSoT管理・Git追跡除外）
+data/political_funds_public.db
+data/*.db-wal
+data/*.db-shm
+
 # Cloudflare Pages ビルド出力ディレクトリ
 dist/
 

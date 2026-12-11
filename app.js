@@ -122,7 +122,7 @@ function resolveDonorsForYear(year = null) {
     if (raw.years && raw.years[targetYear] && Array.isArray(raw.years[targetYear].donors)) {
         return raw.years[targetYear].donors;
     }
-    if (Array.isArray(raw.donors)) {
+    if (Array.isArray(raw.donors) && (!raw.default_year || targetYear === raw.default_year || !raw.years || !raw.years[targetYear])) {
         return raw.donors;
     }
     return [];

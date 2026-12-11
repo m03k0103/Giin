@@ -21,7 +21,9 @@ from .forms import (
     parse_son1_cover,
     parse_son1_cover_structured,
     parse_son2_summary,
+    parse_son2_summary_structured,
     parse_son13_expense_summary,
+    parse_son13_expense_summary_structured,
     parse_son17_asset_summary,
     parse_son20_oath,
     parse_sono_number_from_text,
@@ -29,6 +31,8 @@ from .forms import (
     parse_style16_purpose,
 )
 from .validator import extract_amount_candidates, normalize_text
+
+FUNDMESH_FORM_NOS = frozenset({1, 2, 5, 7, 11, 13, 14, 15, 16})
 
 
 class OcrEngineProtocol(Protocol):
@@ -45,6 +49,38 @@ class PageExtractionResult:
     cell_count: int = 0
     detected_form_no: Optional[int] = None
     is_attachment: bool = False
+    structured_data: Optional[Dict[str, Any]] = None
+    is_skipped: bool = False
+
+
+def is_son2_zero_activity(structured_data: Optional[Dict[str, Any]]) -> bool:
+    """Return True iff Son-2 explicitly confirms 0 current-year income, 0 total expense, and all subtotals 0."""
+    if not isinstance(structured_data, dict):
+        return False
+    cur_inc = structured_data.get("income_current_year")
+    tot_exp = structured_data.get("total_expense")
+    if cur_inc is None or tot_exp is None or isinstance(cur_inc, bool) or isinstance(tot_exp, bool):
+        return False
+    if int(cur_inc) != 0 or int(tot_exp) != 0:
+        return False
+    for key in (
+        "donation_total",
+        "donation_subtotal",
+        "donation_political_org",
+        "grant_income_total",
+        "business_income_total",
+        "ordinary_expense_total",
+        "political_expense_total",
+        "exp_grants",
+    ):
+        val = structured_data.get(key)
+        if val is not None and not isinstance(val, bool) and int(val) != 0:
+            return False
+    co_prev = structured_data.get("carry_over_prev")
+    co_next = structured_data.get("carry_over_next")
+    if co_prev is not None and co_next is not None and int(co_prev) != int(co_next):
+        return False
+    return True
 
 
 class PdfDocumentCache:
@@ -428,9 +464,15 @@ def _is_ocr_hallucination(text: str, conf: float) -> bool:
 class NdlOcrEngine:
     """Lazy-loaded ONNX/OpenVINO wrapper around ndlocr-lite (v2.0) DEIM + PARSEQ."""
 
-    def __init__(self, device: str = "auto", ov_cache_dir: Optional[str] = None) -> None:
+    def __init__(
+        self,
+        device: str = "auto",
+        ov_cache_dir: Optional[str] = None,
+        intra_threads: Optional[int] = None,
+    ) -> None:
         self.device = (device or "auto").strip().lower()
         self.ov_cache_dir = ov_cache_dir
+        self.intra_threads = intra_threads
         self.active_device = self.device
         self._initialized = False
         self._detector = None
@@ -456,7 +498,7 @@ class NdlOcrEngine:
             rec_weights30=None,
             rec_weights50=None,
             rec_classes=str(base_dir / "config" / "NDLmoji.yaml"),
-            device="cpu" if self.device in ("auto", "npu") else self.device,
+            device="cpu" if self.device in ("auto", "npu", "gpu") else self.device,
             enable_tcy=False,
         )
         resolve_model_paths(ns, base_dir / "model")
@@ -476,6 +518,31 @@ class NdlOcrEngine:
             self.active_device = "npu_hybrid"
             self._initialized = True
             return
+
+        if self.device == "gpu":
+            from .ov_backend import build_hybrid_gpu_models, is_openvino_gpu_available
+
+            if is_openvino_gpu_available():
+                try:
+                    self._detector, self._rec30, self._rec50, self._rec100 = build_hybrid_gpu_models(
+                        ns, cache_dir=self.ov_cache_dir
+                    )
+                    self.active_device = "gpu_hybrid"
+                    self._initialized = True
+                    return
+                except Exception as exc:
+                    print(
+                        f"[WARN] OpenVINO GPU initialization failed ({exc}); falling back to ORT CPU.",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+            else:
+                print(
+                    "[INFO] OpenVINO GPU unavailable; using ORT CPU backend.",
+                    file=sys.stderr,
+                    flush=True,
+                )
+            self.active_device = "cpu"
 
         if self.device == "auto":
             from .ov_backend import build_hybrid_npu_models, is_openvino_npu_available
@@ -499,13 +566,26 @@ class NdlOcrEngine:
                     flush=True,
                 )
             self.active_device = "cpu"
-        else:
+        elif self.device != "gpu":
             self.active_device = self.device
 
         self._detector = ndl_ocr.get_detector(ns)
         self._rec30 = ndl_ocr.get_recognizer(ns, weights_path=ns.rec_weights30)
         self._rec50 = ndl_ocr.get_recognizer(ns, weights_path=ns.rec_weights50)
         self._rec100 = ndl_ocr.get_recognizer(ns, weights_path=ns.rec_weights)
+        if self.intra_threads is not None and int(self.intra_threads) >= 1 and hasattr(self._detector, "session"):
+            try:
+                import onnxruntime as _ort
+
+                opts = _ort.SessionOptions()
+                opts.graph_optimization_level = _ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+                opts.intra_op_num_threads = int(self.intra_threads)
+                opts.inter_op_num_threads = 1
+                self._detector.session = _ort.InferenceSession(
+                    ns.det_weights, opts, providers=["CPUExecutionProvider"]
+                )
+            except Exception:
+                pass
         self._initialized = True
 
     def _pick_recognizer(self, pred_char_cnt: float) -> Any:
@@ -1724,6 +1804,28 @@ def _call_cell_ocr(cell_fn: Any, crop: np.ndarray, column_profile: str = "free")
     return cell_fn(crop)
 
 
+def _build_structured_data(
+    form_no: Optional[int],
+    grid: List[List[Tuple[str, float]]],
+    fallback_text: str,
+    *,
+    left_lines: Optional[List[str]] = None,
+    checkbox_hints: Optional[Dict[str, int]] = None,
+) -> Optional[Dict[str, Any]]:
+    if form_no == 1:
+        return parse_son1_cover_structured(
+            grid,
+            fallback_text=fallback_text,
+            left_lines=left_lines,
+            checkbox_hints=checkbox_hints,
+        )
+    if form_no == 2:
+        return parse_son2_summary_structured(grid, fallback_text=fallback_text)
+    if form_no == 13:
+        return parse_son13_expense_summary_structured(grid, fallback_text=fallback_text)
+    return None
+
+
 def extract_page_raw(
     doc_cache: PdfDocumentCache,
     ocr_engine: OcrEngineProtocol,
@@ -1732,8 +1834,11 @@ def extract_page_raw(
     page_no: int,
     dpi: int = 300,
     enable_column_constraints: bool = True,
+    forms_mode: str = "all",
 ) -> PageExtractionResult:
     """Execute Steps 1-3 on a single PDF page (1-indexed page_no)."""
+    is_fundmesh_mode = (forms_mode or "all").strip().lower() == "fundmesh"
+
     # Step 1a: Check text layer via pdfplumber
     plumber_doc = doc_cache.get_plumber_doc(file_id, file_path)
     p_page = plumber_doc.pages[page_no - 1]
@@ -1741,12 +1846,28 @@ def extract_page_raw(
 
     if _looks_like_usable_text(page_text):
         form_no, _ = detect_form_number(page_no, None, page_text, ocr_engine=None)
+        is_att = _is_non_form_attachment(page_text)
+        if is_fundmesh_mode and (is_att or (form_no is not None and form_no not in FUNDMESH_FORM_NOS)):
+            return PageExtractionResult(
+                source_type="text",
+                raw_rows=[],
+                page_total=None,
+                has_red_stamp=False,
+                cell_count=0,
+                detected_form_no=form_no,
+                is_attachment=is_att,
+                is_skipped=True,
+            )
+
         tables = p_page.extract_tables() or []
         all_raw_rows: List[Dict[str, Any]] = []
         page_total: Optional[int] = None
+        active_grid: List[List[Tuple[str, float]]] = []
+        checkbox_hints: Optional[Dict[str, int]] = None
 
         grid_2d = _build_2d_text_grid_from_plumber_page(p_page)
         if grid_2d and (not tables or form_no in (1, 2, 13, 17, 20)):
+            active_grid = grid_2d
             cell_count = sum(len(r) for r in grid_2d)
             rows, tbl_total = _route_grid_by_form(form_no, grid_2d, fallback_text=page_text)
             all_raw_rows.extend(rows)
@@ -1755,6 +1876,7 @@ def extract_page_raw(
             cell_count = sum(len(r) for tbl in tables for r in tbl)
             for tbl in tables:
                 grid = [[((cell or ""), 1.0) for cell in r] for r in tbl]
+                active_grid.extend(grid)
                 rows, tbl_total = _route_grid_by_form(form_no, grid, fallback_text=page_text)
                 all_raw_rows.extend(rows)
                 if tbl_total is not None:
@@ -1762,10 +1884,30 @@ def extract_page_raw(
         else:
             lines = [ln.strip() for ln in page_text.splitlines() if ln.strip()]
             cell_count = len(lines)
-            grid = [[(ln, 1.0) for ln in re.split(r"\s{2,}", line)] for line in lines]
-            rows, tbl_total = _route_grid_by_form(form_no, grid, fallback_text=page_text)
+            active_grid = [[(ln, 1.0) for ln in re.split(r"\s{2,}", line)] for line in lines]
+            rows, tbl_total = _route_grid_by_form(form_no, active_grid, fallback_text=page_text)
             all_raw_rows.extend(rows)
             page_total = tbl_total
+
+        if form_no == 1 and ocr_engine is not None:
+            try:
+                pdfium_doc = doc_cache.get_pdfium_doc(file_id, file_path)
+                page = pdfium_doc[page_no - 1]
+                bitmap = page.render(scale=dpi / 72.0)
+                img_bgr = np.ascontiguousarray(np.array(bitmap.to_pil().convert("RGB"))[:, :, ::-1])
+                cells_grid = detect_table_cells(img_bgr)
+                _ign_lines, checkbox_hints = _extract_cover_left_lines_and_checkbox_hints(
+                    img_bgr, cells_grid, active_grid, ocr_engine
+                )
+            except Exception:
+                checkbox_hints = None
+
+        structured_data = _build_structured_data(
+            form_no,
+            active_grid,
+            page_text,
+            checkbox_hints=checkbox_hints,
+        )
 
         return PageExtractionResult(
             source_type="text",
@@ -1774,7 +1916,8 @@ def extract_page_raw(
             has_red_stamp=False,
             cell_count=cell_count,
             detected_form_no=form_no,
-            is_attachment=_is_non_form_attachment(page_text),
+            is_attachment=is_att,
+            structured_data=structured_data,
         )
 
     # Step 1b: Scanned image page -> render at 300 DPI via cached pypdfium2
@@ -1786,6 +1929,17 @@ def extract_page_raw(
 
     # Detect form type (表紙 その1 / 総括表 その2 / 左上 そのX) before grid routing
     form_no, _ = detect_form_number(page_no, img_bgr, page_text="", ocr_engine=ocr_engine)
+    if is_fundmesh_mode and form_no is not None and form_no not in FUNDMESH_FORM_NOS:
+        return PageExtractionResult(
+            source_type="ocr",
+            raw_rows=[],
+            page_total=None,
+            has_red_stamp=False,
+            cell_count=0,
+            detected_form_no=form_no,
+            is_attachment=False,
+            is_skipped=True,
+        )
 
     # Step 2: OpenCV table cell detection + red stamp check
     cells_grid = detect_table_cells(img_bgr)
@@ -1799,11 +1953,26 @@ def extract_page_raw(
         col_profiles: Dict[int, str] = {}
 
         for r_idx, row_boxes in enumerate(cells_grid):
-            if r_idx == header_rows_limit and enable_column_constraints and form_no not in (1, 2, 13, 1016):
+            if r_idx == header_rows_limit:
                 header_preview_tmp = " ".join(c[0] for r in recognized_grid[:header_rows_limit] for c in r)
                 inferred_form = form_no or parse_sono_number_from_text(header_preview_tmp) or _match_form_by_title(header_preview_tmp)
-                if inferred_form not in (1, 2, 13, 1016):
-                    col_profiles = _infer_column_profiles(recognized_grid[:header_rows_limit])
+                hdr_is_att = _is_non_form_attachment(header_preview_tmp)
+                if is_fundmesh_mode and (
+                    hdr_is_att or (inferred_form is not None and inferred_form not in FUNDMESH_FORM_NOS)
+                ):
+                    return PageExtractionResult(
+                        source_type="ocr",
+                        raw_rows=[],
+                        page_total=None,
+                        has_red_stamp=has_red_stamp,
+                        cell_count=cell_count,
+                        detected_form_no=inferred_form,
+                        is_attachment=hdr_is_att,
+                        is_skipped=True,
+                    )
+                if enable_column_constraints and form_no not in (1, 2, 13, 1016):
+                    if inferred_form not in (1, 2, 13, 1016):
+                        col_profiles = _infer_column_profiles(recognized_grid[:header_rows_limit])
 
             row_res: List[Tuple[str, float]] = []
             for c_idx, (x1, y1, x2, y2) in enumerate(row_boxes):
@@ -1827,6 +1996,19 @@ def extract_page_raw(
                 or _match_form_by_title(header_preview)
                 or _match_form_by_title(full_grid_preview)
             )
+        is_att = _is_non_form_attachment(full_grid_preview or header_preview)
+        if is_fundmesh_mode and (is_att or (form_no is not None and form_no not in FUNDMESH_FORM_NOS)):
+            return PageExtractionResult(
+                source_type="ocr",
+                raw_rows=[],
+                page_total=None,
+                has_red_stamp=has_red_stamp,
+                cell_count=cell_count,
+                detected_form_no=form_no,
+                is_attachment=is_att,
+                is_skipped=True,
+            )
+
         left_lines: Optional[List[str]] = None
         checkbox_hints: Optional[Dict[str, int]] = None
         asset_hints: Optional[Dict[str, int]] = None
@@ -1844,6 +2026,13 @@ def extract_page_raw(
             checkbox_hints=checkbox_hints,
             asset_hints=asset_hints,
         )
+        structured_data = _build_structured_data(
+            form_no,
+            recognized_grid,
+            full_grid_preview or header_preview,
+            left_lines=left_lines,
+            checkbox_hints=checkbox_hints,
+        )
         return PageExtractionResult(
             source_type="ocr",
             raw_rows=raw_rows,
@@ -1851,7 +2040,8 @@ def extract_page_raw(
             has_red_stamp=has_red_stamp,
             cell_count=cell_count,
             detected_form_no=form_no,
-            is_attachment=_is_non_form_attachment(full_grid_preview or header_preview),
+            is_attachment=is_att,
+            structured_data=structured_data,
         )
 
     # Fallback when no table borders exist: full-page stamp check + region OCR
@@ -1859,9 +2049,22 @@ def extract_page_raw(
     full_txt, full_conf = ocr_engine.recognize_region(img_bgr)
     if form_no is None:
         form_no, _ = detect_form_number(page_no, None, full_txt, ocr_engine=None)
+    is_att = _is_non_form_attachment(full_txt)
+    if is_fundmesh_mode and (is_att or (form_no is not None and form_no not in FUNDMESH_FORM_NOS)):
+        return PageExtractionResult(
+            source_type="ocr",
+            raw_rows=[],
+            page_total=None,
+            has_red_stamp=page_stamped,
+            cell_count=0,
+            detected_form_no=form_no,
+            is_attachment=is_att,
+            is_skipped=True,
+        )
     lines = [ln.strip() for ln in full_txt.splitlines() if ln.strip()]
     grid = [[(ln, full_conf) for ln in re.split(r"\s{2,}", line)] for line in lines]
     raw_rows, page_total = _route_grid_by_form(form_no, grid, fallback_text=full_txt)
+    structured_data = _build_structured_data(form_no, grid, full_txt)
     return PageExtractionResult(
         source_type="ocr",
         raw_rows=raw_rows,
@@ -1869,7 +2072,8 @@ def extract_page_raw(
         has_red_stamp=page_stamped,
         cell_count=len(lines),
         detected_form_no=form_no,
-        is_attachment=_is_non_form_attachment(full_txt),
+        is_attachment=is_att,
+        structured_data=structured_data,
     )
 
 

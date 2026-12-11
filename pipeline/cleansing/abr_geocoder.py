@@ -9,19 +9,22 @@ from pathlib import Path
 import re
 import sqlite3
 import subprocess
+import sys
 from typing import Any, Callable, Dict, List, Optional
 import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
 
-from .address import AddressResolverProtocol, ParsedAddressParts
+from .address import AddressResolverProtocol, ParsedAddressParts, _VALID_PREFS
 
 _GIIN_ROOT = Path(__file__).resolve().parent.parent.parent
 DEFAULT_ABRG_DIR = str(_GIIN_ROOT / "data" / "private" / "abr_geocoder")
 DEFAULT_ABR_CACHE_DB = str(_GIIN_ROOT / "data" / "private" / "abr_geocode_cache.db")
+DEFAULT_IRREGULAR_LOG_PATH = str(_GIIN_ROOT / "data" / "private" / "irregular_records.jsonl")
 DEFAULT_ABR_PORT = 8013
 DEFAULT_ABR_ENDPOINT = f"http://127.0.0.1:{DEFAULT_ABR_PORT}/geocode"
+_CANARY_PROBE_ADDRESS = "東京都千代田区永田町1-7-1"
 
 _MATCH_LEVEL_MAP: Dict[str, int] = {
     "unknown": 0,
@@ -41,6 +44,48 @@ _BANCHI_START_RE = re.compile(
     r"|(?:[〇零一二三四五六七八九十百千]+(?:丁目|番地|番(?!町)|号|[ー―−‐\-]|の(?=[〇零一二三四五六七八九十\d])))"
     r")"
 )
+
+_MAX_ABR_ADDRESS_LEN = 60
+_FORM_HEADER_BOILERPLATE_MARKERS = (
+    "支出を受けた者の住所",
+    "寄附をした者の住所",
+    "主たる事務所の所在地",
+    "団体にあっては",
+)
+_CONSECUTIVE_HYPHENS_RE = re.compile(r"[-―−‐－]{2,}|ー{2,}")
+_ASCII_HYPHEN_CHARS = "-―−‐－"
+
+
+def append_irregular_record(
+    record: Dict[str, Any],
+    log_path: Optional[str] = DEFAULT_IRREGULAR_LOG_PATH,
+) -> None:
+    """Append a structured irregular-data record to JSONL ledger for post-run review."""
+    if not log_path:
+        return
+    try:
+        p = Path(log_path)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        entry = {"timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), **record}
+        with open(p, "a", encoding="utf-8") as f:
+            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    except Exception:
+        pass
+
+
+def _detect_irregular_address_reason(addr: str) -> Optional[str]:
+    """Detect OCR hallucinations / multi-row merges that are unparseable or trigger ReDoS in Node.js ABR."""
+    if any(marker in addr for marker in _FORM_HEADER_BOILERPLATE_MARKERS):
+        return "form_header_boilerplate"
+    if len(addr) > _MAX_ABR_ADDRESS_LEN:
+        return "exceeds_max_len"
+    if _CONSECUTIVE_HYPHENS_RE.search(addr):
+        return "consecutive_hyphens"
+    if sum(addr.count(ch) for ch in _ASCII_HYPHEN_CHARS) >= 5:
+        return "excessive_hyphen_segments"
+    if sum(1 for pf in _VALID_PREFS if pf in addr) >= 2:
+        return "multi_prefecture_concat"
+    return None
 
 
 class RequiredResourceUnavailableError(RuntimeError):
@@ -354,6 +399,8 @@ class AbrGeocoderResolver:
         abrg_dir: str = DEFAULT_ABRG_DIR,
         http_getter: Optional[Callable[[str, float], str]] = None,
         cli_runner: Optional[Callable[[List[str], str, float], str]] = None,
+        irregular_log_path: Optional[str] = DEFAULT_IRREGULAR_LOG_PATH,
+        auto_recover_on_hang: Optional[bool] = None,
     ) -> None:
         normalized_mode = (mode or "rest").strip().lower()
         if normalized_mode not in ("rest", "cli"):
@@ -372,8 +419,73 @@ class AbrGeocoderResolver:
         self.timeout_sec = timeout_sec
         self._http_getter = http_getter or self._default_http_get
         self._cli_runner = cli_runner or self._default_cli_run
+        self.irregular_log_path = irregular_log_path
+        if auto_recover_on_hang is None:
+            ep = str(self.endpoint_url or "")
+            self._auto_recover_on_hang = (
+                http_getter is None
+                and self.mode == "rest"
+                and ("127.0.0.1" in ep or "localhost" in ep)
+            )
+        else:
+            self._auto_recover_on_hang = bool(auto_recover_on_hang)
         self._cache_conn: Optional[sqlite3.Connection] = None
         self.last_result: Optional[AbrGeocodeResult] = None
+        self.last_skip_reason: Optional[str] = None
+        self._current_context: Dict[str, Any] = {}
+
+    def set_context(self, **ctx: Any) -> None:
+        self._current_context = {k: v for k, v in ctx.items() if v is not None}
+
+    def clear_context(self) -> None:
+        self._current_context = {}
+
+    def _log_irregular(self, stage: str, reason: str, raw_value: str, detail: Optional[str] = None) -> None:
+        rec: Dict[str, Any] = {
+            "stage": stage,
+            "reason": reason,
+            **self._current_context,
+            "raw_value": raw_value,
+        }
+        if detail:
+            rec["detail"] = detail
+        append_irregular_record(rec, log_path=self.irregular_log_path)
+
+    def _probe_canary_alive(self, timeout: float = 3.0) -> bool:
+        if not self.endpoint_url:
+            return False
+        qs = urllib.parse.urlencode({"address": _CANARY_PROBE_ADDRESS, "format": "json"})
+        sep = "&" if "?" in self.endpoint_url else "?"
+        url = f"{self.endpoint_url}{sep}{qs}"
+        try:
+            raw = self._http_getter(url, timeout)
+            res = parse_abr_json_payload(raw)
+            return res is not None and res.pref == "東京都"
+        except Exception:
+            return False
+
+    def _restart_local_abr_server(self) -> bool:
+        script = _GIIN_ROOT / "scripts" / "start_abr_server.py"
+        if not script.is_file():
+            return False
+        try:
+            subprocess.run(
+                [sys.executable, str(script), "--abrg-dir", str(self.abrg_dir), "--stop"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=15.0,
+                check=False,
+            )
+            proc = subprocess.run(
+                [sys.executable, str(script), "--abrg-dir", str(self.abrg_dir), "--port", str(DEFAULT_ABR_PORT)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=35.0,
+                check=False,
+            )
+            return proc.returncode == 0 and self._probe_canary_alive(timeout=4.0)
+        except Exception:
+            return False
 
     @staticmethod
     def _default_http_get(url: str, timeout: float) -> str:
@@ -607,14 +719,61 @@ class AbrGeocoderResolver:
     def resolve(self, compact_addr: str) -> ParsedAddressParts:
         """Implement AddressResolverProtocol strictly via ABR geocoder (no rule-based fallback)."""
         self.last_result = None
-        if not (compact_addr or "").strip():
+        self.last_skip_reason = None
+        stripped_addr = (compact_addr or "").strip()
+        if not stripped_addr:
             return ParsedAddressParts("", "", "", "")
-        abr_res = self.geocode(compact_addr)
+        irreg_reason = _detect_irregular_address_reason(stripped_addr)
+        if irreg_reason is not None:
+            self.last_skip_reason = irreg_reason
+            self._log_irregular(
+                stage="enrich_address_precheck",
+                reason=irreg_reason,
+                raw_value=stripped_addr,
+            )
+            return ParsedAddressParts("", "", "", stripped_addr)
+        try:
+            abr_res = self.geocode(stripped_addr)
+        except AbrGeocoderUnavailableError as exc:
+            if not self._auto_recover_on_hang:
+                raise
+            # Verify via known-good canary whether ABR itself is unreachable or only this input hung ABR
+            canary_ok = self._probe_canary_alive(timeout=3.0)
+            if not canary_ok:
+                canary_ok = self._restart_local_abr_server()
+            if not canary_ok:
+                # Genuine infrastructure failure -> enforce Fail-Fast
+                raise
+            # Canary answered 200 OK -> stripped_addr triggered a query timeout/hang; log, cache unknown, and skip
+            self.last_skip_reason = "abr_query_timeout_isolated"
+            self._log_irregular(
+                stage="enrich_address_timeout_isolated",
+                reason="abr_query_timeout_isolated",
+                raw_value=stripped_addr,
+                detail=str(exc),
+            )
+            unknown_res = AbrGeocodeResult(
+                input_address=stripped_addr,
+                output=stripped_addr,
+                pref="",
+                city="",
+                town="",
+                block="",
+                addr1="",
+                other=stripped_addr,
+                lg_code="",
+                town_id="",
+                lat=None,
+                lon=None,
+                match_level=0,
+            )
+            self._cache_put(stripped_addr, unknown_res)
+            return ParsedAddressParts("", "", "", stripped_addr)
         if abr_res is None:
             raise AbrGeocoderUnavailableError(
-                f"[FAIL-FAST] ABR geocoder returned None for non-empty address: {compact_addr!r}"
+                f"[FAIL-FAST] ABR geocoder returned None for non-empty address: {stripped_addr!r}"
             )
         self.last_result = abr_res
-        if not _has_admin_anchor_in_input(compact_addr, abr_res):
-            return ParsedAddressParts("", "", "", compact_addr)
+        if not _has_admin_anchor_in_input(stripped_addr, abr_res):
+            return ParsedAddressParts("", "", "", stripped_addr)
         return abr_res.to_parsed_parts()

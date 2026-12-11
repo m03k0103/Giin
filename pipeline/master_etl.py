@@ -11,6 +11,7 @@ docs/base_db_table_definitions.md 第5章・第6章に準拠し、
 from datetime import datetime, timezone
 import json
 import os
+from pathlib import Path
 import re
 import sqlite3
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -32,6 +33,52 @@ _PART_SUFFIX_RE = re.compile(
 )
 _STAGING_ID_SUFFIX_RE = re.compile(r"__\d+$")
 _PREF_PREFIX_SPLIT_RE = re.compile(r"^\d{4}_(?:北海道|青森県|岩手県|宮城県|秋田県|山形県|福島県|茨城県|栃木県|群馬県|埼玉県|千葉県|東京都|神奈川県|新潟県|富山県|石川県|福井県|山梨県|長野県|岐阜県|静岡県|愛知県|三重県|滋賀県|京都府|大阪府|兵庫県|奈良県|和歌山県|鳥取県|島根県|岡山県|広島県|山口県|徳島県|香川県|愛媛県|高知県|福岡県|佐賀県|長崎県|熊本県|大分県|宮崎県|鹿児島県|沖縄県|総務省)_")
+
+
+def _load_seijishikin_overrides_map(overrides_dir: Optional[str] = None) -> Dict[Tuple[str, str], Dict[str, int]]:
+    """Load manually verified 5-item summary overrides keyed by (fiscal_year_tag, pdf_filename)."""
+    target_dir = (
+        Path(overrides_dir)
+        if overrides_dir
+        else Path(__file__).resolve().parent.parent / "seijishikin_overrides"
+    )
+    out: Dict[Tuple[str, str], Dict[str, int]] = {}
+    if not target_dir.exists():
+        return out
+    for jpath in sorted(target_dir.glob("*.json")):
+        try:
+            stem_u = jpath.stem.upper()
+            fy_tag = "R6" if "SS2025" in stem_u else ("R7" if "SS2026" in stem_u else "")
+            obj = json.loads(jpath.read_text(encoding="utf-8"))
+            if not isinstance(obj, dict):
+                continue
+            for pdf_key, entry in obj.items():
+                if not isinstance(entry, dict):
+                    continue
+                if any(
+                    entry.get(k) is None
+                    for k in ("carried_over_prev", "income_current_year", "income_total", "expenditure_total", "carried_over_next")
+                ):
+                    continue
+                norm_key = Path(str(pdf_key)).name
+                out[(fy_tag, norm_key)] = {
+                    "carry_over_prev": int(entry["carried_over_prev"]),
+                    "income_current_year": int(entry["income_current_year"]),
+                    "total_income": int(entry["income_total"]),
+                    "total_expense": int(entry["expenditure_total"]),
+                    "carry_over_next": int(entry["carried_over_next"]),
+                }
+        except Exception:
+            continue
+    return out
+
+
+def _strip_benchmark_suffix_filename(pdf_name: Optional[str]) -> str:
+    s = Path(str(pdf_name or "")).name
+    if not s:
+        return ""
+    stem = re.sub(r"__\d+$", "", Path(s).stem)
+    return f"{stem}{Path(s).suffix}"
 
 
 def _utc_now() -> str:
@@ -240,6 +287,172 @@ def _levenshtein_dist(a: str, b: str) -> int:
     return prev[-1]
 
 
+def _is_edit_dist_one(a: str, b: str) -> bool:
+    """編集距離が厳密に 1 かどうかを配列確保なしで高速判定する。"""
+    la, lb = len(a), len(b)
+    if la == lb:
+        for i in range(la):
+            if a[i] != b[i]:
+                return a[i + 1 :] == b[i + 1 :]
+        return False
+    if la == lb + 1:
+        for i in range(lb):
+            if a[i] != b[i]:
+                return a[i + 1 :] == b[i:]
+        return True
+    if lb == la + 1:
+        for i in range(la):
+            if b[i] != a[i]:
+                return b[i + 1 :] == a[i:]
+        return True
+    return False
+
+
+_VARIANT_CHAR_TABLE = str.maketrans({
+    "髙": "高",
+    "﨑": "崎",
+    "濱": "浜",
+    "濵": "浜",
+    "澤": "沢",
+    "邊": "辺",
+    "邉": "辺",
+    "齋": "斉",
+    "齊": "斉",
+    "斎": "斉",
+    "國": "国",
+    "廣": "広",
+    "惠": "恵",
+    "德": "徳",
+    "實": "実",
+    "眞": "真",
+    "榮": "栄",
+    "櫻": "桜",
+    "龍": "竜",
+    "郞": "郎",
+    "條": "条",
+    "奧": "奥",
+    "萬": "万",
+    "學": "学",
+    "彌": "弥",
+    "澁": "渋",
+    "邊": "辺",
+})
+
+_LOCAL_OFFICE_RE = re.compile(
+    r"(?:都道府県|県議|府議|都議|道議|市議|区議|町議|村議|市会|県会|府会|知事|市長|区長|町長|村長)"
+)
+_DIET_OFFICE_RE = re.compile(
+    r"(?:衆議|参議|參議|衆院|参院|衆議完|参議完|衆議員|参議員)"
+)
+
+
+def _norm_person_key(s: Optional[str]) -> str:
+    t = re.sub(r"[\s\u3000]+", "", unicodedata.normalize("NFKC", str(s or "")))
+    return t.translate(_VARIANT_CHAR_TABLE)
+
+
+def _clean_candidate_ocr_noise(cand: Optional[str]) -> List[str]:
+    """表紙 OCR の候補氏名末尾の枠線・記号誤読を除いたクリーン候補リストを返す。"""
+    raw = unicodedata.normalize("NFKC", str(cand or "")).strip()
+    comp = re.sub(r"[\s\u3000]+", "", raw)
+    if not comp:
+        return []
+    out: List[str] = []
+
+    def _add(v: str) -> None:
+        v2 = v.strip("_")
+        if v2 and len(v2) >= 2 and v2 not in out:
+            out.append(v2)
+
+    trimmed = re.sub(r"^[^\w\u3040-\u309f\u30a0-\u30ff\u4e00-\u9fff]+", "", comp)
+    trimmed = re.sub(r"[^\w\u3040-\u309f\u30a0-\u30ff\u4e00-\u9fff]+$", "", trimmed)
+    _add(trimmed)
+
+    # 漢字直後の末尾 '-'/'ー' は縦棒誤読の '一'（例: 山口俊- -> 山口俊一）または記号除去候補
+    if re.search(r"[\u4e00-\u9fff][-ー]+$", comp):
+        c_ichi = re.sub(r"[-ー]+$", "一", comp)
+        c_ichi = re.sub(r"[^\w\u3040-\u309f\u30a0-\u30ff\u4e00-\u9fff]+", "", c_ichi)
+        _add(c_ichi)
+
+    # 漢字末尾に枠線由来の 1 文字誤読（ノ/曰/ニ/一/・）が付着したケース
+    if len(trimmed) >= 4 and re.search(r"[\u4e00-\u9fff][ノ曰ニ一・]$", trimmed):
+        _add(trimmed[:-1])
+
+    # 末尾に全角・半角記号が付着した未処理文字列から記号全除去
+    stripped = re.sub(r"[^\w\u3040-\u309f\u30a0-\u30ff\u4e00-\u9fff]+", "", comp)
+    _add(stripped)
+    return out
+
+
+def _is_local_public_office(office_str: Optional[str]) -> bool:
+    s = unicodedata.normalize("NFKC", str(office_str or "")).strip()
+    if not s:
+        return False
+    return bool(_LOCAL_OFFICE_RE.search(s)) and not bool(_DIET_OFFICE_RE.search(s))
+
+
+def _has_party_conflict(org_name: str, pol_party: str) -> bool:
+    """団体名に明示政党が含まれる場合、議員所属政党と矛盾するか判定（立憲/公明->中道のみ互換）。"""
+    org_party, _ = pfdb._infer_party_from_text(org_name or "")
+    p_party = str(pol_party or "").strip()
+    if not org_party or not p_party:
+        return False
+    if org_party == p_party:
+        return False
+    if org_party in ("立憲", "公明") and p_party == "中道":
+        return False
+    return True
+
+
+def _load_soumu_index_meta_lookup(
+    member_db: Optional[Dict[str, Any]],
+    by_dmid: Dict[str, int],
+    exact_norm_names: set,
+    giin_root: Optional[str] = None,
+) -> Tuple[Dict[str, Tuple[Optional[int], str]], set]:
+    """
+    総務省公式 index_meta.json（SS20261127 / SS20251128）から
+    (1) R7 PDF ファイル名 -> (現職 politician_id or None, 公表候補者名),
+    (2) 非現職確定氏名セット（現職に厳密一致しない公表候補者）を構築する。
+    """
+    root = giin_root or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    r7_meta_path = os.path.join(root, "seijishikin_reports", "SS20261127", "index_meta.json")
+    r6_meta_path = os.path.join(root, "seijishikin_reports", "SS20251128", "index_meta.json")
+
+    by_pdf: Dict[str, Tuple[Optional[int], str]] = {}
+    non_incumbent: set = set()
+
+    for idx_path, is_r7 in ((r7_meta_path, True), (r6_meta_path, False)):
+        if not os.path.exists(idx_path):
+            continue
+        try:
+            with open(idx_path, "r", encoding="utf-8") as f:
+                payload = json.load(f)
+        except Exception:
+            continue
+        for e in payload.get("entries") or []:
+            if not isinstance(e, dict):
+                continue
+            fn = str(e.get("pdf_filename") or "").strip()
+            ic = re.sub(r"\s+", " ", unicodedata.normalize("NFKC", str(e.get("index_candidate_name") or ""))).strip()
+            off = str(e.get("office_type") or "")
+            h = "衆議院" if "衆議院" in off else ("参議院" if "参議院" in off else None)
+            pid_resolved: Optional[int] = None
+            if ic and member_db is not None:
+                hit = mndb.lookup_member(ic, house=h, db=member_db, allow_furigana=False)
+                if hit and str(hit.get("id") or "") in by_dmid:
+                    pid_resolved = by_dmid[str(hit["id"])]
+            if pid_resolved is None and ic:
+                nk = _norm_person_key(ic)
+                if nk and nk not in exact_norm_names:
+                    non_incumbent.add(re.sub(r"[\s\u3000]+", "", ic))
+                    non_incumbent.add(nk)
+            if is_r7 and fn:
+                by_pdf[fn] = (pid_resolved, ic)
+
+    return by_pdf, non_incumbent
+
+
 def _build_politician_lookup(
     conn: sqlite3.Connection,
     member_db_path: Optional[str] = None,
@@ -291,6 +504,128 @@ def _build_politician_lookup(
     return db_obj, by_dmid, by_compact_name, kanji_keys
 
 
+def _build_politician_meta(
+    conn: sqlite3.Connection,
+    member_db: Optional[Dict[str, Any]],
+    by_dmid: Dict[str, int],
+) -> Dict[int, Dict[str, Any]]:
+    """politician_id ごとの異体字エイリアス・ふりがな・政党・選挙区都道府県メタ情報を構築する。"""
+    meta: Dict[int, Dict[str, Any]] = {}
+    for r in conn.execute(
+        "SELECT politician_id, diet_member_id, name, COALESCE(furigana, '') AS furigana, "
+        "COALESCE(house, '') AS house, COALESCE(party, '') AS party, COALESCE(pref_code, '') AS pref_code "
+        "FROM politicians"
+    ).fetchall():
+        pid = int(r["politician_id"])
+        nm = unicodedata.normalize("NFKC", str(r["name"] or "")).strip()
+        furi = unicodedata.normalize("NFKC", str(r["furigana"] or "")).strip()
+        nm_parts = nm.split()
+        furi_parts = furi.split()
+        comp_nm = re.sub(r"[\s\u3000]+", "", nm)
+        norm_nm = _norm_person_key(nm)
+        aliases = {a for a in (comp_nm, norm_nm) if a}
+        aliases_norm = {_norm_person_key(a) for a in aliases if a}
+        meta[pid] = {
+            "pid": pid,
+            "dmid": str(r["diet_member_id"] or "").strip(),
+            "name": nm,
+            "furigana": furi,
+            "house": str(r["house"] or ""),
+            "party": str(r["party"] or ""),
+            "pref_code": str(r["pref_code"] or ""),
+            "surname": nm_parts[0] if nm_parts else "",
+            "given": nm_parts[1] if len(nm_parts) >= 2 else "",
+            "furi_full": "".join(furi_parts),
+            "furi_surname": furi_parts[0] if furi_parts else "",
+            "furi_given": furi_parts[1] if len(furi_parts) >= 2 else "",
+            "aliases": aliases,
+            "aliases_norm": {an for an in aliases_norm if an},
+        }
+
+    if member_db:
+        for key, entry in (member_db.get("lookup_index") or {}).items():
+            if "|" in key or entry.get("ambiguous"):
+                continue
+            if str(entry.get("match_type") or "") == "furigana":
+                continue
+            pid = by_dmid.get(str(entry.get("id") or ""))
+            if pid is None or pid not in meta:
+                continue
+            ck = re.sub(r"[\s\u3000]+", "", unicodedata.normalize("NFKC", key))
+            nk = _norm_person_key(key)
+            if ck:
+                meta[pid]["aliases"].add(ck)
+            if nk:
+                meta[pid]["aliases"].add(nk)
+                meta[pid]["aliases_norm"].add(nk)
+    return meta
+
+
+def _synthesize_politician_meta_fallback(
+    by_compact_name: Dict[str, Tuple[int, str]],
+    kanji_keys: Optional[List[Tuple[str, int, str]]],
+) -> Dict[int, Dict[str, Any]]:
+    """単体テスト等の軽量呼出し向けに by_compact_name / kanji_keys からメタ辞書を合成する。"""
+    meta: Dict[int, Dict[str, Any]] = {}
+    for comp, (pid, orig) in by_compact_name.items():
+        nm = unicodedata.normalize("NFKC", orig or comp).strip()
+        parts = nm.split()
+        ent = meta.setdefault(
+            pid,
+            {
+                "pid": pid,
+                "dmid": "",
+                "name": nm,
+                "furigana": "",
+                "house": "",
+                "party": "",
+                "pref_code": "",
+                "surname": parts[0] if parts else "",
+                "given": parts[1] if len(parts) >= 2 else "",
+                "furi_full": "",
+                "furi_surname": "",
+                "furi_given": "",
+                "aliases": set(),
+                "aliases_norm": set(),
+            },
+        )
+        if comp:
+            nk_c = _norm_person_key(comp)
+            ent["aliases"].add(comp)
+            ent["aliases"].add(nk_c)
+            if nk_c:
+                ent["aliases_norm"].add(nk_c)
+    for kname, kpid, khouse in kanji_keys or ():
+        ent = meta.setdefault(
+            kpid,
+            {
+                "pid": kpid,
+                "dmid": "",
+                "name": kname,
+                "furigana": "",
+                "house": khouse or "",
+                "party": "",
+                "pref_code": "",
+                "surname": "",
+                "given": "",
+                "furi_full": "",
+                "furi_surname": "",
+                "furi_given": "",
+                "aliases": set(),
+                "aliases_norm": set(),
+            },
+        )
+        if khouse and not ent["house"]:
+            ent["house"] = khouse
+        if kname:
+            nk_k = _norm_person_key(kname)
+            ent["aliases"].add(kname)
+            ent["aliases"].add(nk_k)
+            if nk_k:
+                ent["aliases_norm"].add(nk_k)
+    return meta
+
+
 def _match_member_candidates_from_cover(
     cover_row: Optional[Dict[str, Any]],
     org_name: str,
@@ -298,53 +633,60 @@ def _match_member_candidates_from_cover(
     by_dmid: Dict[str, int],
     by_compact_name: Dict[str, Tuple[int, str]],
     kanji_keys: Optional[List[Tuple[str, int, str]]] = None,
+    *,
+    politician_meta: Optional[Dict[int, Dict[str, Any]]] = None,
+    non_incumbent_names: Optional[set] = None,
+    index_meta_by_pdf: Optional[Dict[str, Tuple[Optional[int], str]]] = None,
+    source_pdf_names: Sequence[str] = (),
+    report_pref_code: str = "",
+    norm_to_pid: Optional[Dict[str, int]] = None,
+    kanji_keys_norm: Optional[List[Tuple[str, int, str]]] = None,
 ) -> List[Tuple[int, str, str]]:
     """
-    form_01_cover 及び団体名から関連国会議員候補 [(politician_id, match_status, candidate_name), ...] を抽出する。
+    form_01_cover・公式総務省 index_meta・団体名から関連国会議員候補
+    [(politician_id, match_status, candidate_name), ...] を抽出する。
+
+    1文字編集距離ファジー照合 (`dist == 1`) については、非現職国会議員・地方議員の誤紐づけを防ぐため、
+    公式 index_meta の非現職判定 / ブラックリスト / 政党矛盾 / 団体名矛盾 / 表紙内重複別人 を除外し、
+    他フィールドまたは団体名・選挙区による独立裏付けがある場合のみ採用する。
     """
     matches: List[Tuple[int, str, str]] = []
     seen_pids = set()
+    pmeta = politician_meta if politician_meta is not None else _synthesize_politician_meta_fallback(by_compact_name, kanji_keys)
+    non_inc = non_incumbent_names or set()
+    org_comp = re.sub(r"[\s\u3000]+", "", unicodedata.normalize("NFKC", org_name or ""))
+    org_norm = _norm_person_key(org_name or "")
 
-    def _resolve_name(
-        cand: str,
-        house_hint: Optional[str] = None,
-        *,
-        allow_fuzzy: bool = True,
-        allow_anagram: bool = False,
-    ) -> Optional[int]:
-        nm = re.sub(r"\s+", " ", unicodedata.normalize("NFKC", cand or "")).strip()
-        if not nm or len(re.sub(r"\s+", "", nm)) < 2:
-            return None
-        if member_db is not None:
-            hit = mndb.lookup_member(nm, house=house_hint, db=member_db, allow_furigana=False)
-            if hit and str(hit.get("id") or "") in by_dmid:
-                return by_dmid[str(hit["id"])]
-        comp = re.sub(r"\s+", "", nm)
-        if comp in by_compact_name:
-            return by_compact_name[comp][0]
-        if allow_fuzzy and kanji_keys and 3 <= len(comp) <= 6 and re.search(r"[\u4e00-\u9fff]", comp):
-            dist1_pids = set()
-            for kname, kpid, khouse in kanji_keys:
-                if abs(len(comp) - len(kname)) > 1:
-                    continue
-                if _levenshtein_dist(comp, kname) == 1:
-                    if house_hint and khouse and house_hint != khouse:
-                        continue
-                    dist1_pids.add(kpid)
-            if len(dist1_pids) == 1:
-                return next(iter(dist1_pids))
-            if allow_anagram and len(comp) >= 4:
-                sorted_c = sorted(comp)
-                ana_pids = {
-                    kpid
-                    for kname, kpid, khouse in kanji_keys
-                    if len(kname) == len(comp)
-                    and sorted(kname) == sorted_c
-                    and (not house_hint or not khouse or house_hint == khouse)
-                }
-                if len(ana_pids) == 1:
-                    return next(iter(ana_pids))
-        return None
+    if norm_to_pid is None:
+        norm_to_pid = {}
+        for pid_k, info_k in pmeta.items():
+            for nk in info_k.get("aliases_norm") or ():
+                if nk and nk not in norm_to_pid:
+                    norm_to_pid[nk] = pid_k
+            if not info_k.get("aliases_norm"):
+                for a in info_k["aliases"]:
+                    nk = _norm_person_key(a)
+                    if nk and nk not in norm_to_pid:
+                        norm_to_pid[nk] = pid_k
+
+    if kanji_keys_norm is None and kanji_keys:
+        kanji_keys_norm = [(_norm_person_key(kn), kpid, khouse) for kn, kpid, khouse in kanji_keys]
+
+    # 1. 公式 総務省 SS20261127 index_meta.json が存在する場合は公式公表候補者名を最優先する
+    soumu_official_non_incumbent = False
+    if index_meta_by_pdf and source_pdf_names:
+        for fn in source_pdf_names:
+            bn = os.path.basename(str(fn or "").replace("\\", "/")).strip()
+            if not bn or bn not in index_meta_by_pdf:
+                continue
+            off_pid, ic_name = index_meta_by_pdf[bn]
+            if off_pid is not None:
+                if off_pid not in seen_pids:
+                    seen_pids.add(off_pid)
+                    matches.append((off_pid, "index_meta_exact", ic_name))
+                return matches
+            if ic_name:
+                soumu_official_non_incumbent = True
 
     def _house_from_office(off: Optional[str]) -> Optional[str]:
         s = str(off or "")
@@ -354,6 +696,8 @@ def _match_member_candidates_from_cover(
             return "参議院"
         return None
 
+    # 他フィールド裏付け・重複別人チェック用リストを事前に抽出
+    cover_field_entries: List[Tuple[str, str, Optional[str], Optional[str]]] = []
     if cover_row:
         dc_json = cover_row.get("diet_candidates_json")
         if dc_json:
@@ -362,47 +706,273 @@ def _match_member_candidates_from_cover(
                 if isinstance(parsed, list):
                     for item in parsed:
                         if isinstance(item, dict) and item.get("name"):
-                            cname = str(item["name"])
-                            pid = _resolve_name(cname, _house_from_office(item.get("office")), allow_fuzzy=True, allow_anagram=True)
-                            if pid is not None and pid not in seen_pids:
-                                seen_pids.add(pid)
-                                matches.append((pid, "cover_diet_candidates_json", cname))
+                            cover_field_entries.append(("dc", str(item["name"]), item.get("office"), "cover_diet_candidates_json"))
             except Exception:
                 pass
-
         if cover_row.get("diet_candidate_name"):
-            cname = str(cover_row["diet_candidate_name"])
-            pid = _resolve_name(cname, _house_from_office(cover_row.get("diet_public_office")), allow_fuzzy=True, allow_anagram=True)
-            if pid is not None and pid not in seen_pids:
-                seen_pids.add(pid)
-                matches.append((pid, "cover_diet_candidate", cname))
-
+            cover_field_entries.append(("dc", str(cover_row["diet_candidate_name"]), cover_row.get("diet_public_office"), "cover_diet_candidate"))
         if cover_row.get("fund_mgmt_notifier_name"):
-            cname = str(cover_row["fund_mgmt_notifier_name"])
-            pid = _resolve_name(cname, _house_from_office(cover_row.get("fund_mgmt_public_office")), allow_fuzzy=True, allow_anagram=True)
-            if pid is not None and pid not in seen_pids:
-                seen_pids.add(pid)
-                matches.append((pid, "cover_fund_mgmt_notifier", cname))
-
+            cover_field_entries.append(("fm", str(cover_row["fund_mgmt_notifier_name"]), cover_row.get("fund_mgmt_public_office"), "cover_fund_mgmt_notifier"))
         if cover_row.get("representative_name_raw"):
-            cname = str(cover_row["representative_name_raw"])
-            pid = _resolve_name(cname, allow_fuzzy=True, allow_anagram=True)
-            if pid is not None and pid not in seen_pids:
-                seen_pids.add(pid)
-                matches.append((pid, "cover_representative", cname))
+            cover_field_entries.append(("rep", str(cover_row["representative_name_raw"]), None, "cover_representative"))
+
+    def _resolve_exact_only(cand: str, house_hint: Optional[str] = None) -> Optional[int]:
+        nm = re.sub(r"\s+", " ", unicodedata.normalize("NFKC", cand or "")).strip()
+        if not nm or len(re.sub(r"\s+", "", nm)) < 2:
+            return None
+        if member_db is not None:
+            hit = mndb.lookup_member(nm, house=house_hint, db=member_db, allow_furigana=False)
+            if hit and str(hit.get("id") or "") in by_dmid:
+                return by_dmid[str(hit["id"])]
+        for cc in _clean_candidate_ocr_noise(cand):
+            if member_db is not None:
+                hit2 = mndb.lookup_member(cc, house=house_hint, db=member_db, allow_furigana=False)
+                if hit2 and str(hit2.get("id") or "") in by_dmid:
+                    return by_dmid[str(hit2["id"])]
+            if cc in by_compact_name:
+                return by_compact_name[cc][0]
+            nk = _norm_person_key(cc)
+            if nk in norm_to_pid:
+                return norm_to_pid[nk]
+        return None
+
+    def _org_contains_member_strong(pid_cand: int) -> bool:
+        info = pmeta.get(pid_cand)
+        if not info:
+            return False
+        aliases_norm_set = info.get("aliases_norm") or {_norm_person_key(a) for a in info["aliases"]}
+        for an in aliases_norm_set:
+            if len(an) >= 3 and an in org_norm:
+                return True
+        ff = info.get("furi_full") or ""
+        if len(ff) >= 4 and ff in org_comp:
+            return True
+        sur = _norm_person_key(info.get("surname") or "")
+        fg = info.get("furi_given") or ""
+        fs = info.get("furi_surname") or ""
+        if fg and len(fg) >= 2 and ((sur and sur in org_norm) or (len(fs) >= 2 and fs in org_comp)) and fg in org_comp:
+            return True
+        return False
+
+    def _is_corroborated_fuzzy_match(
+        pid_cand: int,
+        field_tag: str,
+        field_idx: int,
+        cand_clean: str,
+        *,
+        is_anagram: bool,
+    ) -> bool:
+        info = pmeta.get(pid_cand)
+        if not info:
+            return False
+        aliases_norm = info.get("aliases_norm") or {_norm_person_key(a) for a in info["aliases"] if a}
+        cand_norm = _norm_person_key(cand_clean)
+        org_confirms_strong = _org_contains_member_strong(pid_cand)
+
+        # (A) 政党矛盾ガード
+        if _has_party_conflict(org_name, info.get("party") or ""):
+            return False
+
+        # (A2) 団体名が「姓＋ひらがな名＋後援会等」を含み、議員のふりがな名と不一致なら同姓別人の団体として拒否（例: 木村まさお後援会 ≠ 木村義雄[よしお]）
+        sur_norm_chk = _norm_person_key(info.get("surname") or "")
+        furi_given_chk = str(info.get("furi_given") or "").strip()
+        if sur_norm_chk and len(furi_given_chk) >= 2 and sur_norm_chk in org_norm:
+            m_kana_given = re.search(
+                re.escape(sur_norm_chk)
+                + r"([ぁ-ん]{2,8})(?:後援会|政経|政治|を育てる|と未来|連合会|支部|の会|事務所|フォーラム)",
+                org_norm,
+            )
+            if m_kana_given and m_kana_given.group(1) != furi_given_chk:
+                return False
+
+        # (B) 総務省公式SS20261127で非現職と確定しているPDFではファジー転用を遮断
+        if soumu_official_non_incumbent:
+            return False
+
+        # (C) 表紙の representative 単独では無裏付け dist=1 を行わない（4文字以上アナグラム・団体名強一致・1文字重複OCR挿入を除く）
+        is_dup_char_ocr = (
+            len(cand_norm) >= 4
+            and any(
+                len(cand_norm) == len(a) + 1
+                and any(
+                    (cand_norm[:i] + cand_norm[i + 1:]) == a and cand_norm[i] in a
+                    for i in range(len(cand_norm))
+                )
+                for a in aliases_norm
+            )
+        )
+        if field_tag == "rep" and not is_anagram and not org_confirms_strong and not is_dup_char_ocr:
+            return False
+
+        # (D) 汎用敬称・短小ノイズ ('〇〇氏' 等) を dist=1 から除外
+        if cand_norm.endswith("氏") and len(cand_norm) <= 3:
+            return False
+
+        # (E) 1文字欠落（連続部分文字列）は本人氏名欠落の可能性が高い
+        is_missing_char_substring = (
+            len(cand_norm) >= 2
+            and any(len(a) == len(cand_norm) + 1 and cand_norm in a for a in aliases_norm)
+        )
+
+        # (F) 既知の非現職ブラックリスト一致時は、団体名強一致かつ欠落部分文字列でない限り拒否
+        if (cand_clean in non_inc or cand_norm in non_inc) and cand_norm not in aliases_norm:
+            if not (org_confirms_strong and is_missing_char_substring):
+                return False
+
+        # (G) 団体名が非エイリアスの cand_clean をそのまま含むなら別人団体として拒否（単なる1文字欠落＋団体名強一致は許容）
+        if len(cand_norm) >= 3 and cand_norm in org_norm and cand_norm not in aliases_norm:
+            if not org_confirms_strong:
+                return False
+
+        if is_anagram:
+            # 4文字以上アナグラムは情報量が高いため矛盾チェック通過＋非別人重複で採用
+            return True
+
+        # (H) 別フィールドとの照合・重複別人チェック
+        other_exact_or_ana = False
+        other_diff_ocr = False
+        other_supplies_missing = False
+        same_non_incumbent_count = 0
+
+        for idx_o, (_otag, oval, _ooff, _ostatus) in enumerate(cover_field_entries):
+            if idx_o == field_idx:
+                continue
+            ep = _resolve_exact_only(oval, _house_from_office(_ooff))
+            if ep == pid_cand:
+                other_exact_or_ana = True
+                break
+            for oc_raw in _clean_candidate_ocr_noise(oval):
+                oc_norm = _norm_person_key(oc_raw)
+                if not oc_norm:
+                    continue
+                if any(len(a) >= 4 and len(oc_norm) == len(a) and sorted(oc_norm) == sorted(a) for a in aliases_norm):
+                    other_exact_or_ana = True
+                    break
+                if oc_norm == cand_norm or (len(oc_norm) == len(cand_norm) and sorted(oc_norm) == sorted(cand_norm)):
+                    same_non_incumbent_count += 1
+                elif len(oc_norm) >= 2 and any(oc_norm in a and oc_norm not in cand_norm for a in aliases_norm):
+                    other_supplies_missing = True
+                elif 3 <= len(oc_norm) <= 6 and any(abs(len(oc_norm) - len(a)) <= 1 and _is_edit_dist_one(oc_norm, a) for a in aliases_norm):
+                    other_diff_ocr = True
+            if other_exact_or_ana:
+                break
+
+        # 2フィールド以上が完全に同じ別人名（非欠落）を示している場合は実在の別人として拒否
+        if same_non_incumbent_count > 0 and not org_confirms_strong and not is_missing_char_substring:
+            return False
+
+        if other_exact_or_ana or other_diff_ocr or other_supplies_missing or org_confirms_strong or is_dup_char_ocr:
+            return True
+
+        # (I) 団体名に下の名前 (len>=2) が含まれる場合の裏付け（英俊会・鷹之政経フォーラム等）
+        given_norm = _norm_person_key(info.get("given") or "")
+        if given_norm and len(given_norm) >= 2 and given_norm in org_norm:
+            return True
+
+        # (J) 明示的な国会議員候補者欄 (`dc`) で届出県・議員拠点県が一致し、姓または3文字以上連続部が一致
+        pol_pref = str(info.get("pref_code") or "").zfill(2) if info.get("pref_code") else ""
+        rep_pref = str(report_pref_code or "").zfill(2) if report_pref_code else ""
+        if field_tag == "dc" and pol_pref and rep_pref and pol_pref != "00" and rep_pref != "00" and pol_pref == rep_pref:
+            sur_norm = _norm_person_key(info.get("surname") or "")
+            if is_missing_char_substring or (sur_norm and len(sur_norm) >= 2 and (sur_norm in cand_norm or cand_norm in sur_norm)):
+                return True
+            if given_norm and len(given_norm) >= 2 and given_norm in cand_norm:
+                return True
+
+        # (K) 公式名にかな表記を含む難読氏名議員（例: かまやち 敏 / 釜萢敏 -> 釜蒲敏）で、国会議員公職欄明示・重複矛盾ゼロ時
+        if field_tag == "dc" and 0 <= field_idx < len(cover_field_entries) and same_non_incumbent_count == 0:
+            foff_str = unicodedata.normalize("NFKC", str(cover_field_entries[field_idx][2] or ""))
+            if _DIET_OFFICE_RE.search(foff_str) and any(
+                re.search(r"[\u3040-\u309f\u30a0-\u30ff]", a) for a in aliases_norm
+            ):
+                return True
+
+        return False
+
+    def _resolve_name(
+        cand: str,
+        house_hint: Optional[str] = None,
+        *,
+        field_tag: str = "dc",
+        field_idx: int = -1,
+        allow_fuzzy: bool = True,
+        allow_anagram: bool = False,
+    ) -> Optional[int]:
+        exact_pid = _resolve_exact_only(cand, house_hint=house_hint)
+        if exact_pid is not None:
+            return exact_pid
+        if not allow_fuzzy:
+            return None
+
+        cleaned_list = _clean_candidate_ocr_noise(cand)
+        if not cleaned_list:
+            return None
+        comp = cleaned_list[0]
+        comp_norm = _norm_person_key(comp)
+        if not (3 <= len(comp_norm) <= 6 and re.search(r"[\u4e00-\u9fff]", comp_norm)):
+            return None
+
+        # 4文字以上の唯一アナグラム
+        if allow_anagram and len(comp_norm) >= 4 and kanji_keys_norm:
+            sorted_c = sorted(comp_norm)
+            len_c = len(comp_norm)
+            ana_pids = set()
+            for kn, kpid, khouse in kanji_keys_norm:
+                if len(kn) == len_c and sorted(kn) == sorted_c:
+                    if house_hint and khouse and house_hint != khouse:
+                        continue
+                    ana_pids.add(kpid)
+            if len(ana_pids) == 1:
+                cand_pid = next(iter(ana_pids))
+                if _is_corroborated_fuzzy_match(cand_pid, field_tag, field_idx, comp, is_anagram=True):
+                    return cand_pid
+
+        # 1文字編集距離（厳格裏付けありの場合のみ）
+        if kanji_keys_norm:
+            dist1_pids = set()
+            len_c = len(comp_norm)
+            for kn, kpid, khouse in kanji_keys_norm:
+                if abs(len_c - len(kn)) > 1:
+                    continue
+                if _is_edit_dist_one(comp_norm, kn):
+                    if house_hint and khouse and house_hint != khouse:
+                        continue
+                    dist1_pids.add(kpid)
+            if len(dist1_pids) == 1:
+                cand_pid = next(iter(dist1_pids))
+                if _is_corroborated_fuzzy_match(cand_pid, field_tag, field_idx, comp, is_anagram=False):
+                    return cand_pid
+
+        return None
+
+    for idx_f, (ftag, cname, foff, mstatus) in enumerate(cover_field_entries):
+        if ftag in ("dc", "fm") and _is_local_public_office(foff):
+            continue
+        pid = _resolve_name(
+            cname,
+            _house_from_office(foff),
+            field_tag=ftag,
+            field_idx=idx_f,
+            allow_fuzzy=True,
+            allow_anagram=True,
+        )
+        if pid is not None and pid not in seen_pids:
+            seen_pids.add(pid)
+            matches.append((pid, mstatus, cname))
 
     if not matches and org_name:
-        org_comp = re.sub(r"\s+", "", unicodedata.normalize("NFKC", org_name))
         name_hits: List[Tuple[int, int, str]] = []
         seen_hit_pids = set()
-        for comp_name, (pid, orig_name) in by_compact_name.items():
-            if len(comp_name) >= 3 and comp_name in org_comp and pid not in seen_hit_pids:
-                name_hits.append((len(comp_name), pid, orig_name))
-                seen_hit_pids.add(pid)
-        if not name_hits and kanji_keys:
-            for kname, kpid, _khouse in kanji_keys:
-                if len(kname) >= 3 and kname in org_comp and kpid not in seen_hit_pids:
-                    name_hits.append((len(kname), kpid, kname))
+        for nk, pid_n in norm_to_pid.items():
+            if len(nk) >= 3 and nk in org_norm and pid_n not in seen_hit_pids:
+                orig_nm = pmeta[pid_n]["name"] if pid_n in pmeta else nk
+                name_hits.append((len(nk), pid_n, orig_nm))
+                seen_hit_pids.add(pid_n)
+        if not name_hits and kanji_keys_norm:
+            for kn_norm, kpid, _khouse in kanji_keys_norm:
+                if len(kn_norm) >= 3 and kn_norm in org_norm and kpid not in seen_hit_pids:
+                    orig_nm = pmeta[kpid]["name"] if kpid in pmeta else kn_norm
+                    name_hits.append((len(kn_norm), kpid, orig_nm))
                     seen_hit_pids.add(kpid)
         if len(name_hits) == 1:
             _, pid, orig_name = name_hits[0]
@@ -475,6 +1045,74 @@ def _normalize_expense_category(exp_group: str, raw_cat: Optional[str]) -> str:
     return "その他の経費" if not s else "組織活動費"
 
 
+def _load_entity_alias_cache(conn: sqlite3.Connection) -> Dict[str, str]:
+    alias_map: Dict[str, str] = {}
+    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+    if "entity_id_aliases" in tables:
+        for r in conn.execute("SELECT old_entity_id, new_entity_id FROM entity_id_aliases").fetchall():
+            old_id = str(r[0] or "").strip()
+            new_id = str(r[1] or "").strip()
+            if old_id and new_id:
+                alias_map[old_id] = new_id
+    if "entities" in tables:
+        for r in conn.execute("SELECT entity_id, merged_into_id FROM entities WHERE COALESCE(merged_into_id, '') != ''").fetchall():
+            eid = str(r[0] or "").strip()
+            merged = str(r[1] or "").strip()
+            if eid and merged and eid not in alias_map:
+                alias_map[eid] = merged
+    return alias_map
+
+
+def _resolve_entity_id_cached(raw_eid: str, alias_map: Dict[str, str]) -> str:
+    cur = str(raw_eid or "").strip()
+    if not cur:
+        return ""
+    seen = {cur}
+    for _ in range(16):
+        nxt = alias_map.get(cur)
+        if not nxt or nxt in seen:
+            break
+        seen.add(nxt)
+        cur = nxt
+    return cur
+
+
+def _load_donor_cache(conn: sqlite3.Connection, has_full_addr: bool) -> Dict[str, Any]:
+    by_eid: Dict[str, int] = {}
+    by_key: Dict[str, int] = {}
+    rows: Dict[int, Dict[str, str]] = {}
+    full_col = "COALESCE(full_address, '') AS full_address" if has_full_addr else "'' AS full_address"
+    for r in conn.execute(
+        f"""SELECT donor_id, COALESCE(donor_key, '') AS donor_key, {full_col},
+                   COALESCE(office_address, '') AS office_address,
+                   COALESCE(prefecture, '不明') AS prefecture,
+                   COALESCE(occupation_raw, '') AS occupation_raw,
+                   COALESCE(occupation_category, 'その他・不明') AS occupation_category,
+                   COALESCE(entity_id, '') AS entity_id,
+                   COALESCE(source_pdf_name, '') AS source_pdf_name,
+                   COALESCE(org_source_pdf_name, '') AS org_source_pdf_name
+              FROM donors ORDER BY donor_id"""
+    ).fetchall():
+        did = int(r[0])
+        dkey = str(r[1] or "")
+        eid = str(r[7] or "")
+        rows[did] = {
+            "full_address": str(r[2] or ""),
+            "office_address": str(r[3] or ""),
+            "prefecture": str(r[4] or "不明"),
+            "occupation_raw": str(r[5] or ""),
+            "occupation_category": str(r[6] or "その他・不明"),
+            "entity_id": eid,
+            "source_pdf_name": str(r[8] or ""),
+            "org_source_pdf_name": str(r[9] or ""),
+        }
+        if eid and eid not in by_eid:
+            by_eid[eid] = did
+        if dkey and dkey not in by_key:
+            by_key[dkey] = did
+    return {"by_eid": by_eid, "by_key": by_key, "rows": rows}
+
+
 def _resolve_donor_id(
     conn: sqlite3.Connection,
     *,
@@ -490,26 +1128,50 @@ def _resolve_donor_id(
     src_pdf: str,
     org_src_pdf: str,
     entity_id: str,
+    has_full_addr: Optional[bool] = None,
+    donor_cache: Optional[Dict[str, Any]] = None,
 ) -> int:
-    has_full_addr = pfdb._has_column(conn, "donors", "full_address")
+    if has_full_addr is None:
+        has_full_addr = pfdb._has_column(conn, "donors", "full_address")
     off_addr = raw_addr if donor_type != "個人" else ""
 
     existing_id: Optional[int] = None
-    if entity_id:
-        row_e = conn.execute(
-            "SELECT donor_id FROM donors WHERE entity_id = ? LIMIT 1",
-            (entity_id,),
-        ).fetchone()
-        if row_e:
-            existing_id = int(row_e[0])
-
     dkey = pfdb.make_donor_key(donor_type, donor_name, full_address=raw_addr, prefecture=pref)
-    if existing_id is None:
-        row_k = conn.execute("SELECT donor_id FROM donors WHERE donor_key = ? LIMIT 1", (dkey,)).fetchone()
-        if row_k:
-            existing_id = int(row_k[0])
+
+    if donor_cache is not None:
+        if entity_id:
+            existing_id = donor_cache["by_eid"].get(entity_id)
+        if existing_id is None:
+            existing_id = donor_cache["by_key"].get(dkey)
+    else:
+        if entity_id:
+            row_e = conn.execute(
+                "SELECT donor_id FROM donors WHERE entity_id = ? LIMIT 1",
+                (entity_id,),
+            ).fetchone()
+            if row_e:
+                existing_id = int(row_e[0])
+        if existing_id is None:
+            row_k = conn.execute("SELECT donor_id FROM donors WHERE donor_key = ? LIMIT 1", (dkey,)).fetchone()
+            if row_k:
+                existing_id = int(row_k[0])
 
     if existing_id is not None:
+        if donor_cache is not None:
+            cur_row = donor_cache["rows"].get(existing_id)
+            if cur_row is not None:
+                needs_update = (
+                    (has_full_addr and cur_row["full_address"] == "" and raw_addr != "")
+                    or (donor_type != "個人" and cur_row["office_address"] == "" and off_addr != "")
+                    or (cur_row["prefecture"] == "不明" and pref != "不明")
+                    or (cur_row["occupation_raw"] == "" and occ_raw != "")
+                    or (cur_row["occupation_category"] == "その他・不明" and occ_cat != "その他・不明")
+                    or (cur_row["entity_id"] == "" and entity_id != "")
+                    or (cur_row["source_pdf_name"] == "" and src_pdf != "")
+                    or (cur_row["org_source_pdf_name"] == "" and org_src_pdf != "")
+                )
+                if not needs_update:
+                    return existing_id
         if has_full_addr:
             conn.execute(
                 """UPDATE donors
@@ -537,6 +1199,25 @@ def _resolve_donor_id(
                     WHERE donor_id = ?""",
                 (donor_type, off_addr, pref, occ_raw, occ_cat, entity_id, src_pdf, org_src_pdf, existing_id),
             )
+        if donor_cache is not None and existing_id in donor_cache["rows"]:
+            cr = donor_cache["rows"][existing_id]
+            if has_full_addr and cr["full_address"] == "" and raw_addr:
+                cr["full_address"] = raw_addr
+            if donor_type != "個人" and cr["office_address"] == "" and off_addr:
+                cr["office_address"] = off_addr
+            if cr["prefecture"] == "不明" and pref:
+                cr["prefecture"] = pref
+            if cr["occupation_raw"] == "" and occ_raw:
+                cr["occupation_raw"] = occ_raw
+            if cr["occupation_category"] == "その他・不明" and occ_cat:
+                cr["occupation_category"] = occ_cat
+            if cr["entity_id"] == "" and entity_id:
+                cr["entity_id"] = entity_id
+                donor_cache["by_eid"].setdefault(entity_id, existing_id)
+            if cr["source_pdf_name"] == "" and src_pdf:
+                cr["source_pdf_name"] = src_pdf
+            if cr["org_source_pdf_name"] == "" and org_src_pdf:
+                cr["org_source_pdf_name"] = org_src_pdf
         return existing_id
 
     if has_full_addr:
@@ -565,7 +1246,22 @@ def _resolve_donor_id(
                 src_pdf, org_src_pdf, entity_id,
             ),
         )
-    return int(cur.lastrowid)
+    new_id = int(cur.lastrowid)
+    if donor_cache is not None:
+        donor_cache["rows"][new_id] = {
+            "full_address": raw_addr if has_full_addr else "",
+            "office_address": off_addr,
+            "prefecture": pref,
+            "occupation_raw": occ_raw,
+            "occupation_category": occ_cat,
+            "entity_id": entity_id,
+            "source_pdf_name": src_pdf,
+            "org_source_pdf_name": org_src_pdf,
+        }
+        donor_cache["by_key"].setdefault(dkey, new_id)
+        if entity_id:
+            donor_cache["by_eid"].setdefault(entity_id, new_id)
+    return new_id
 
 
 def sync_base_db_to_master_db(
@@ -582,6 +1278,8 @@ def sync_base_db_to_master_db(
     require_complete_parts: bool = True,
     linked_or_parsed_only: bool = True,
     address_resolver: Optional[Any] = None,
+    replace_fiscal_years: Optional[Sequence[str]] = None,
+    overrides_dir: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     基本DB (`base.db`) から統合マスターDB（非公開 `private.db` / 公開 `public.db`）を生成・同期する。
@@ -616,6 +1314,9 @@ def sync_base_db_to_master_db(
     stats: Dict[str, Any] = {
         "reports_synced": 0,
         "reports_deleted_inactive": 0,
+        "reports_purged_replaced_fy": 0,
+        "overrides_applied": 0,
+        "donor_overrides_applied": 0,
         "skipped_inactive": 0,
         "skipped_incomplete": 0,
         "organizations_upserted": 0,
@@ -628,6 +1329,18 @@ def sync_base_db_to_master_db(
         "politicians_with_entity_id": 0,
     }
 
+    seijishikin_overrides_map = _load_seijishikin_overrides_map(overrides_dir)
+    donor_override_resolver = dnn.DonorDictionaryResolver(
+        org_dict={},
+        alias_dict=dnn.load_donor_aliases(),
+        overrides=dnn.load_donor_overrides(),
+    )
+    norm_replace_fys = [
+        pfdb._normalize_fiscal_year(y, default="R7")
+        for y in (replace_fiscal_years or ())
+        if str(y or "").strip()
+    ]
+
     try:
         with p_conn:
             pfdb.seed_prefectures(p_conn)
@@ -637,11 +1350,45 @@ def sync_base_db_to_master_db(
             if pages_csv_path is not None:
                 pfdb.sync_source_urls_from_csv(p_conn, pages_csv_path)
 
+            if norm_replace_fys:
+                ph = ",".join("?" for _ in norm_replace_fys)
+                rep_sub = f"SELECT report_id FROM reports WHERE fiscal_year IN ({ph})"
+                p_conn.execute(f"DELETE FROM income_details WHERE report_id IN ({rep_sub})", norm_replace_fys)
+                p_conn.execute(f"DELETE FROM expense_details WHERE report_id IN ({rep_sub})", norm_replace_fys)
+                del_rep = p_conn.execute(f"DELETE FROM reports WHERE fiscal_year IN ({ph})", norm_replace_fys)
+                stats["reports_purged_replaced_fy"] += int(del_rep.rowcount or 0)
+                p_conn.execute(
+                    f"DELETE FROM organization_politician_links WHERE fiscal_year IN ({ph})",
+                    norm_replace_fys,
+                )
+
             ent_res = _copy_entities_to_master(b_conn, p_conn)
             stats["entities_copied"] = ent_res["entities"]
             stats["politicians_with_entity_id"] = _assign_politician_entity_ids(p_conn)
 
         member_db, by_dmid, by_compact_name, kanji_keys = _build_politician_lookup(p_conn, member_db_path=member_db_path)
+        politician_meta = _build_politician_meta(p_conn, member_db, by_dmid)
+        norm_to_pid_cache: Dict[str, int] = {}
+        for pid_k, pinfo in politician_meta.items():
+            for nk in pinfo.get("aliases_norm") or ():
+                if nk and nk not in norm_to_pid_cache:
+                    norm_to_pid_cache[nk] = pid_k
+        kanji_keys_norm_cache: List[Tuple[str, int, str]] = [
+            (_norm_person_key(kname), kpid, khouse) for kname, kpid, khouse in kanji_keys
+        ]
+        exact_norm_names = set(norm_to_pid_cache.keys())
+        if len(politician_meta) >= 50:
+            index_meta_by_pdf, non_incumbent_names = _load_soumu_index_meta_lookup(
+                member_db, by_dmid, exact_norm_names
+            )
+        else:
+            index_meta_by_pdf, non_incumbent_names = {}, set()
+
+        alias_cache = _load_entity_alias_cache(p_conn)
+        has_full_addr = pfdb._has_column(p_conn, "donors", "full_address")
+        has_inc_addr = pfdb._has_column(p_conn, "income_details", "payer_address")
+        has_exp_addr = pfdb._has_column(p_conn, "expense_details", "payee_address")
+        donor_cache = _load_donor_cache(p_conn, has_full_addr)
 
         base_summaries = [
             dict(r)
@@ -656,6 +1403,16 @@ def sync_base_db_to_master_db(
             int(r["report_uid"]): dict(r)
             for r in b_conn.execute("SELECT * FROM form_01_cover").fetchall()
         }
+        pf_by_uid: Dict[int, List[Dict[str, str]]] = {}
+        for r_pf in b_conn.execute(
+            "SELECT report_uid, file_path, source_pdf_url FROM pdf_files ORDER BY report_uid ASC, part_no ASC, file_id ASC"
+        ).fetchall():
+            pf_by_uid.setdefault(int(r_pf["report_uid"]), []).append(
+                {
+                    "file_path": str(r_pf["file_path"] or ""),
+                    "source_pdf_url": str(r_pf["source_pdf_url"] or ""),
+                }
+            )
 
         active_keys = set()
         for sr in base_summaries:
@@ -714,14 +1471,43 @@ def sync_base_db_to_master_db(
                     stats["skipped_incomplete"] += 1
                     continue
 
-                pol_matches = _match_member_candidates_from_cover(cov, org_name, member_db, by_dmid, by_compact_name, kanji_keys=kanji_keys)
+                pf_list = pf_by_uid.get(uid) or []
+                rep_pf = pf_list[0] if pf_list else None
+                local_pdf = str(rep_pf["file_path"] or "") if rep_pf else ""
+                pdf_url = str(rep_pf["source_pdf_url"] or "") if (rep_pf and rep_pf["source_pdf_url"]) else local_pdf
+                src_pdf = pfdb.extract_pdf_filename(local_pdf, pdf_url) or f"{org_name}.pdf"
+                org_src_pdf = pfdb.extract_org_pdf_filename(pdf_url, local_pdf) or src_pdf
+                cand_pdf_names = [src_pdf, org_src_pdf]
+                for pfi in pf_list:
+                    sp = pfdb.extract_pdf_filename(pfi["file_path"], pfi["source_pdf_url"])
+                    op = pfdb.extract_org_pdf_filename(pfi["source_pdf_url"], pfi["file_path"])
+                    if sp:
+                        cand_pdf_names.append(sp)
+                    if op:
+                        cand_pdf_names.append(op)
+
+                pol_matches = _match_member_candidates_from_cover(
+                    cov,
+                    org_name,
+                    member_db,
+                    by_dmid,
+                    by_compact_name,
+                    kanji_keys=kanji_keys,
+                    politician_meta=politician_meta,
+                    non_incumbent_names=non_incumbent_names,
+                    index_meta_by_pdf=index_meta_by_pdf,
+                    source_pdf_names=cand_pdf_names,
+                    report_pref_code=pref_code,
+                    norm_to_pid=norm_to_pid_cache,
+                    kanji_keys_norm=kanji_keys_norm_cache,
+                )
                 org_cat, law_clause = infer_org_category_and_clause(cov, org_name=org_name, has_politician_link=bool(pol_matches))
                 rep_name = str(sr.get("representative_name_raw") or (cov.get("representative_name_raw") if cov else "") or "").strip() or None
                 trs_name = str(sr.get("treasurer_name_raw") or (cov.get("treasurer_name_raw") if cov else "") or "").strip() or None
                 primary_pol_id = pol_matches[0][0] if pol_matches else None
 
                 raw_org_eid = str(sr.get("org_entity_id") or "").strip()
-                org_eid = resolve_entity_id(p_conn, raw_org_eid) if raw_org_eid else ""
+                org_eid = _resolve_entity_id_cached(raw_org_eid, alias_cache) if raw_org_eid else ""
                 if not org_eid:
                     cl_o = clean_name(org_name)
                     org_eid = register_or_get_entity(
@@ -732,15 +1518,6 @@ def sync_base_db_to_master_db(
                         pref_code=pref_code,
                         is_private=True,
                     )
-
-                rep_pf = b_conn.execute(
-                    "SELECT file_path, source_pdf_url FROM pdf_files WHERE report_uid = ? ORDER BY part_no ASC, file_id ASC LIMIT 1",
-                    (uid,),
-                ).fetchone()
-                local_pdf = str(rep_pf["file_path"] or "") if rep_pf else ""
-                pdf_url = str(rep_pf["source_pdf_url"] or "") if (rep_pf and rep_pf["source_pdf_url"]) else local_pdf
-                src_pdf = pfdb.extract_pdf_filename(local_pdf, pdf_url) or f"{org_name}.pdf"
-                org_src_pdf = pfdb.extract_org_pdf_filename(pdf_url, local_pdf) or src_pdf
 
                 # Overwrite non-canonical category (e.g. portal entry label) unconditionally with canonical 7-cat
                 p_conn.execute(
@@ -784,6 +1561,20 @@ def sync_base_db_to_master_db(
                     stats["politician_links"] += 1
 
                 verified_status = _compute_report_verified_status(sr)
+                fn_a = _strip_benchmark_suffix_filename(src_pdf)
+                fn_b = _strip_benchmark_suffix_filename(org_src_pdf)
+                ov_match = (
+                    seijishikin_overrides_map.get((norm_fy, fn_a))
+                    or seijishikin_overrides_map.get((norm_fy, fn_b))
+                    or seijishikin_overrides_map.get(("", fn_a))
+                    or seijishikin_overrides_map.get(("", fn_b))
+                )
+                if ov_match is not None:
+                    sr = dict(sr)
+                    sr.update(ov_match)
+                    verified_status = "manual_verified"
+                    stats["overrides_applied"] += 1
+
                 p_conn.execute(
                     """INSERT INTO reports
                            (org_id, fiscal_year, carry_over_prev, income_current_year, total_income,
@@ -830,14 +1621,25 @@ def sync_base_db_to_master_db(
             org_by_eid[str(r_org["eid"])] = int(r_org["org_id"])
         org_by_name = pfdb.build_org_name_lookup(p_conn)
 
+        import time as _time_mod
+
+        total_elig = len(eligible_reports)
+        t_master_sync = _time_mod.perf_counter()
         with p_conn:
-            for sr, _cov, _org_name, _pref_code, _norm_fy, master_report_id, _pol_m, rep_src_pdf in eligible_reports:
+            for m_idx, (sr, _cov, _org_name, _pref_code, _norm_fy, master_report_id, _pol_m, rep_src_pdf) in enumerate(eligible_reports, start=1):
+                if total_elig >= 200 and (m_idx % 200 == 0 or m_idx == total_elig):
+                    el_m = max(0.01, _time_mod.perf_counter() - t_master_sync)
+                    eta_m = ((total_elig - m_idx) / (m_idx / el_m)) if m_idx > 0 else 0.0
+                    print(
+                        f"[MASTER_DB] {m_idx:,}/{total_elig:,} ({m_idx * 100.0 / total_elig:.1f}%) "
+                        f"synced={stats['reports_synced']:,} income={stats['income_details']:,} "
+                        f"expense={stats['expense_details']:,} elapsed={el_m:.1f}s eta={eta_m:.1f}s",
+                        flush=True,
+                    )
                 uid = int(sr["report_uid"])
                 src_pdf, org_src_pdf = pfdb._get_report_source_pdf_names(p_conn, master_report_id)
                 src_pdf = src_pdf or rep_src_pdf
                 org_src_pdf = org_src_pdf or src_pdf
-                has_inc_addr = pfdb._has_column(p_conn, "income_details", "payer_address")
-                has_exp_addr = pfdb._has_column(p_conn, "expense_details", "payee_address")
 
                 # --- Income Details (form_07_donations + form_05_grant_income + form_11_party_payments) ---
                 p_conn.execute("DELETE FROM income_details WHERE report_id = ?", (master_report_id,))
@@ -850,7 +1652,7 @@ def sync_base_db_to_master_db(
                     raw_nm = str(d.get("donor_name_raw") or "").strip()
                     cl_nm = str(d.get("cleaned_name") or raw_nm).strip()
                     raw_eid = str(d.get("entity_id") or "").strip()
-                    res_eid = resolve_entity_id(p_conn, raw_eid) if raw_eid else ""
+                    res_eid = _resolve_entity_id_cached(raw_eid, alias_cache) if raw_eid else ""
                     dtype = _infer_donor_type(d.get("donor_category"), res_eid, cl_nm or raw_nm)
                     income_sources.append({
                         "donor_type": dtype,
@@ -873,7 +1675,7 @@ def sync_base_db_to_master_db(
                     raw_nm = str(d.get("grantor_name_raw") or "").strip()
                     cl_nm = str(d.get("cleaned_name") or raw_nm).strip()
                     raw_eid = str(d.get("entity_id") or "").strip()
-                    res_eid = resolve_entity_id(p_conn, raw_eid) if raw_eid else ""
+                    res_eid = _resolve_entity_id_cached(raw_eid, alias_cache) if raw_eid else ""
                     income_sources.append({
                         "donor_type": "政治団体",
                         "category": "交付金",
@@ -895,7 +1697,7 @@ def sync_base_db_to_master_db(
                     raw_nm = str(d.get("payer_name_raw") or "").strip()
                     cl_nm = str(d.get("cleaned_name") or raw_nm).strip()
                     raw_eid = str(d.get("entity_id") or "").strip()
-                    res_eid = resolve_entity_id(p_conn, raw_eid) if raw_eid else ""
+                    res_eid = _resolve_entity_id_cached(raw_eid, alias_cache) if raw_eid else ""
                     dtype = _infer_donor_type(d.get("payer_category"), res_eid, cl_nm or raw_nm)
                     income_sources.append({
                         "donor_type": dtype,
@@ -917,9 +1719,22 @@ def sync_base_db_to_master_db(
                 )
                 for inc in income_sources:
                     donor_name = dnn.normalize_org_or_corp_name(inc["base_name"], donor_type=inc["donor_type"]) or inc["base_name"]
+                    dtype_eff = inc["donor_type"]
+                    ov_donor = donor_override_resolver.resolve_with_meta(
+                        inc["raw_name"] or inc["base_name"],
+                        donor_type=dtype_eff,
+                        recipient_org_name=_org_name,
+                        recipient_pref_code=_pref_code,
+                        source_pdf_name=_strip_benchmark_suffix_filename(src_pdf) or src_pdf,
+                    )
+                    if ov_donor.get("resolution_method") == "override" and ov_donor.get("donor_name"):
+                        donor_name = str(ov_donor["donor_name"]).strip()
+                        if ov_donor.get("donor_type"):
+                            dtype_eff = str(ov_donor["donor_type"]).strip()
+                        stats["donor_overrides_applied"] += 1
                     if not donor_name:
                         continue
-                    dtype = _infer_donor_type(inc["donor_type"], inc["entity_id"], donor_name)
+                    dtype = _infer_donor_type(dtype_eff, inc["entity_id"], donor_name)
                     pref = inc["pref"] or pfdb.normalize_prefecture_from_address(
                         inc["raw_addr"],
                         hint_prefecture=report_pref_name,
@@ -941,6 +1756,8 @@ def sync_base_db_to_master_db(
                         src_pdf=src_pdf,
                         org_src_pdf=org_src_pdf,
                         entity_id=inc["entity_id"],
+                        has_full_addr=has_full_addr,
+                        donor_cache=donor_cache,
                     )
                     tx_date = pfdb.normalize_and_validate_date(inc["date_str"])
                     off_addr = inc["raw_addr"] if dtype != "個人" else ""
@@ -1085,7 +1902,7 @@ def sync_base_db_to_master_db(
                     cat14 = _normalize_expense_category("経常経費", d.get("item_category"))
                     is_oth = d.get("row_kind") == "other_aggregate"
                     raw_eid = str(d.get("entity_id") or "").strip()
-                    res_eid = resolve_entity_id(p_conn, raw_eid) if (raw_eid and not is_oth) else ""
+                    res_eid = _resolve_entity_id_cached(raw_eid, alias_cache) if (raw_eid and not is_oth) else ""
                     _emit_expense(
                         exp_group="経常経費",
                         cat=cat14,
@@ -1110,7 +1927,7 @@ def sync_base_db_to_master_db(
                     sub15 = str(d.get("sub_category") or cat15)
                     is_oth = d.get("row_kind") == "other_aggregate"
                     raw_eid = str(d.get("entity_id") or "").strip()
-                    res_eid = resolve_entity_id(p_conn, raw_eid) if (raw_eid and not is_oth) else ""
+                    res_eid = _resolve_entity_id_cached(raw_eid, alias_cache) if (raw_eid and not is_oth) else ""
                     _emit_expense(
                         exp_group="政治活動費",
                         cat=cat15,
@@ -1132,7 +1949,7 @@ def sync_base_db_to_master_db(
                 ).fetchall():
                     d = dict(r16)
                     raw_eid = str(d.get("entity_id") or "").strip()
-                    res_eid = resolve_entity_id(p_conn, raw_eid) if raw_eid else ""
+                    res_eid = _resolve_entity_id_cached(raw_eid, alias_cache) if raw_eid else ""
                     _emit_expense(
                         exp_group="政治活動費",
                         cat="寄附・交付金",
@@ -1298,6 +2115,20 @@ def sync_base_db_to_master_db(
                     (g_tgt, grant_itemized_sum, grant_other_sum, g_status, e_status, master_report_id),
                 )
                 stats["reports_synced"] += 1
+        if norm_replace_fys:
+            with p_conn:
+                p_conn.execute(
+                    "DELETE FROM organization_party_links WHERE org_id NOT IN (SELECT DISTINCT org_id FROM reports)"
+                )
+                p_conn.execute(
+                    "DELETE FROM organization_politician_links WHERE org_id NOT IN (SELECT DISTINCT org_id FROM reports)"
+                )
+                p_conn.execute(
+                    "DELETE FROM organizations WHERE org_id NOT IN (SELECT DISTINCT org_id FROM reports)"
+                )
+                p_conn.execute(
+                    "DELETE FROM donors WHERE donor_id NOT IN (SELECT DISTINCT donor_id FROM income_details WHERE donor_id IS NOT NULL)"
+                )
     finally:
         b_conn.close()
         p_conn.close()

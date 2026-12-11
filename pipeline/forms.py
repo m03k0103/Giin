@@ -2721,7 +2721,7 @@ def parse_son2_summary_structured(
                 break
         if ("党費" in lbl or "会費" in lbl) and out["dues_member_count"] is None:
             raw_t = unicodedata.normalize("NFKC", rec.get("raw_text") or "")
-            m_cnt = re.search(r"([0-9,]+)\s*人", raw_t)
+            m_cnt = re.search(r"(\d[0-9,]*)\s*人", raw_t)
             if m_cnt:
                 out["dues_member_count"] = int(m_cnt.group(1).replace(",", ""))
 
@@ -2768,7 +2768,7 @@ def parse_son2_summary_structured(
                 window_rows = recognized_grid[r_idx : min(len(recognized_grid), r_idx + 3)]
                 window_txt = " ".join(normalize_text(c[0]) or "" for r in window_rows for c in r)
                 if out["dues_member_count"] is None:
-                    m_cnt = re.search(r"([0-9,]+)\s*人", unicodedata.normalize("NFKC", window_txt))
+                    m_cnt = re.search(r"(\d[0-9,]*)\s*人", unicodedata.normalize("NFKC", window_txt))
                     if m_cnt:
                         out["dues_member_count"] = int(m_cnt.group(1).replace(",", ""))
             elif in_dues_block and half_idx == 0:
@@ -2840,7 +2840,7 @@ def parse_son2_summary_structured(
         ln_norm = re.sub(r"(\d)\)\s*(\d{3})", r"\1,\2", ln)
         comp = re.sub(r"\s+", "", ln_norm)
         if ("党費" in comp or "会費" in comp or "納入員数" in comp or "員数" in comp) and out["dues_member_count"] is None:
-            m_cnt = re.search(r"([0-9,]+)\s*人", ln_norm)
+            m_cnt = re.search(r"(\d[0-9,]*)\s*人", ln_norm)
             if m_cnt:
                 out["dues_member_count"] = int(m_cnt.group(1).replace(",", ""))
         if not re.search(r"[\u3040-\u9fff]", ln_norm):

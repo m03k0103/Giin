@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 """Comprehensive pytest/unittest suite for FundMesh OCR cleansing, entity keys, anomaly detection, and cross-checks."""
 
+import os
+import tempfile
 import unittest
 
 from pipeline.cleansing import (
@@ -332,3 +334,94 @@ class CleansingModuleTest(unittest.TestCase):
         for person_raw in ("小野寺 健", "寺田 稔", "佐藤 花子"):
             c = clean_name(person_raw)
             self.assertFalse(c.extra["is_organization"], person_raw)
+
+    def test_abr_resolver_skips_pathological_header_and_long_inputs(self):
+        import json
+        from unittest.mock import patch
+        from pipeline.cleansing.abr_geocoder import AbrGeocoderResolver, _detect_irregular_address_reason
+
+        # Katakana prolonged sound mark 'ー' in building names must NOT count as hyphen segments
+        self.assertIsNone(_detect_irregular_address_reason("沖縄県浦添市当山2-2-2バークレーズコートB棟"))
+
+        def _forbid_http(_url, _timeout):
+            raise AssertionError("ABR HTTP must not be called on pathological long/boilerplate/hyphen-loop input")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            irreg_log = os.path.join(tmp, "irregular.jsonl")
+            resolver = AbrGeocoderResolver(
+                mode="rest",
+                cache_db_path=os.path.join(tmp, "abr_cache.db"),
+                http_getter=_forbid_http,
+                irregular_log_path=irreg_log,
+            )
+            try:
+                long_hdr = "(交際 - 支出を受けた者の住所 (団) 体にあっては、主たる事務 所の所在地) 大阪市中央区難波5丁目1番5号 大阪市北区梅田1-1-1"
+                p1 = resolver.resolve(long_hdr)
+                self.assertEqual((p1.prefecture, p1.municipality, p1.town), ("", "", ""))
+                self.assertEqual(resolver.last_skip_reason, "form_header_boilerplate")
+
+                short_hdr = "東京都港区(支出を受けた者の住所)"
+                p2 = resolver.resolve(short_hdr)
+                self.assertEqual((p2.prefecture, p2.municipality, p2.town), ("", "", ""))
+
+                # Hyphen-loop ReDoS cases from file_id=10295 (2025_総務省_日本維新の会.pdf)
+                resolver.set_context(file_id=10295, file_path="2025_総務省_日本維新の会.pdf", page_no=167, row_id=1058625)
+                cf_seg = clean_address("大阪市大阪市城東区中央1-19-13-218-13-218-19-13-213-19-13-218", resolver=resolver)
+                resolver.clear_context()
+                self.assertIn("ADDR_IRREGULAR_SKIPPED:excessive_hyphen_segments", cf_seg.confidence_flags)
+
+                cf_consec = clean_address("東京都大田区千鳥3-11-19-2後ビル3F-11-----1--1--1", resolver=resolver)
+                self.assertIn("ADDR_IRREGULAR_SKIPPED:consecutive_hyphens", cf_consec.confidence_flags)
+
+                cf_mpref = clean_address("東京都渋谷区神宮前1-1大阪府大阪市北区1-1", resolver=resolver)
+                self.assertIn("ADDR_IRREGULAR_SKIPPED:multi_prefecture_concat", cf_mpref.confidence_flags)
+
+                with open(irreg_log, encoding="utf-8") as f:
+                    logged = [json.loads(ln) for ln in f if ln.strip()]
+                self.assertEqual(len(logged), 5)
+                seg_entry = next(e for e in logged if e.get("row_id") == 1058625)
+                self.assertEqual(seg_entry["file_id"], 10295)
+                self.assertEqual(seg_entry["reason"], "excessive_hyphen_segments")
+            finally:
+                resolver.close()
+
+            # Dynamic timeout isolation when canary is healthy vs Fail-Fast when canary is down
+            canary_json = json.dumps(
+                [{"query": {"input": "東京都千代田区永田町1-7-1"}, "result": {"pref": "東京都", "city": "千代田区", "oaza_cho": "永田町", "chome": "一丁目", "blk_num": "7", "rsdt_num": "1", "match_level": "residential_detail", "score": 1.0}}]
+            )
+
+            def _timeout_except_canary(url, _timeout):
+                if "%E6%B0%B8%E7%94%B0%E7%94%BA" in url:
+                    return canary_json
+                raise TimeoutError("simulated ReDoS timeout")
+
+            irreg_log2 = os.path.join(tmp, "irregular2.jsonl")
+            rec_resolver = AbrGeocoderResolver(
+                mode="rest",
+                cache_db_path=os.path.join(tmp, "abr_cache2.db"),
+                http_getter=_timeout_except_canary,
+                irregular_log_path=irreg_log2,
+                auto_recover_on_hang=True,
+            )
+            try:
+                isolated = clean_address("東京都新宿区謎文字列1-2", resolver=rec_resolver)
+                self.assertIn("ADDR_IRREGULAR_SKIPPED:abr_query_timeout_isolated", isolated.confidence_flags)
+            finally:
+                rec_resolver.close()
+
+            def _always_down(_url, _timeout):
+                raise TimeoutError("server completely down")
+
+            down_resolver = AbrGeocoderResolver(
+                mode="rest",
+                cache_db_path=os.path.join(tmp, "abr_cache3.db"),
+                http_getter=_always_down,
+                irregular_log_path=irreg_log2,
+                auto_recover_on_hang=True,
+            )
+            try:
+                with patch.object(down_resolver, "_restart_local_abr_server", return_value=False):
+                    with self.assertRaises(AbrGeocoderUnavailableError):
+                        down_resolver.resolve("東京都新宿区西新宿2-8-1")
+            finally:
+                down_resolver.close()

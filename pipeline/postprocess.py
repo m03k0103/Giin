@@ -65,8 +65,10 @@ def enrich_file_rows(
     """Run FundMesh cleansing + 13-digit unified Entity ID assignment on all rows of file_id non-destructively."""
     er_cols = {r[1] for r in conn.execute("PRAGMA table_info(extracted_rows)").fetchall()}
     sel_page_cat = ", COALESCE(page_category, '') AS page_category" if "page_category" in er_cols else ", '' AS page_category"
+    pf_row = conn.execute("SELECT file_path FROM pdf_files WHERE file_id = ?", (file_id,)).fetchone()
+    fpath = str(pf_row[0]) if pf_row and pf_row[0] else None
     raw_rows = [
-        dict(r)
+        {**dict(r), "file_path": fpath}
         for r in conn.execute(
             f"""
             SELECT row_id, file_id, page_no, section_type, item_name, amount,

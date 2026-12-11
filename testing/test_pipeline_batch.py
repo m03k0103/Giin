@@ -143,7 +143,7 @@ class PipelineBatchTest(unittest.TestCase):
                 init_schema(conn)
                 self.assertEqual(conn.execute("PRAGMA journal_mode;").fetchone()[0].lower(), "wal")
                 self.assertEqual(conn.execute("PRAGMA synchronous;").fetchone()[0], 1)  # NORMAL
-                self.assertEqual(conn.execute("PRAGMA busy_timeout;").fetchone()[0], 5000)
+                self.assertEqual(conn.execute("PRAGMA busy_timeout;").fetchone()[0], 30000)
 
                 # Seed dummy file & job left in 'processing' (zombie)
                 with conn:
@@ -795,6 +795,226 @@ class PipelineBatchTest(unittest.TestCase):
         fused_bgr = cv2.cvtColor(np.array(fused_pil), cv2.COLOR_RGB2BGR)
         fused_bands = _split_horizontal_text_bands(fused_bgr)
         self.assertEqual(len(fused_bands), 2)
+
+    def test_drop65_pdf_list_son2_zero_skip_fundmesh_mode_and_structured_json(self):
+        """Drop 65: pdf_paths registration, Son-2 zero-activity skip, fundmesh 9-form filter, structured_json zero-reOCR."""
+        from pipeline.base_db import sync_batch_db_to_base_db
+        from pipeline.db import init_schema, register_pdf_files
+        from pipeline.extractor import PageExtractionResult, is_son2_zero_activity
+
+        self.assertTrue(
+            is_son2_zero_activity(
+                {
+                    "carry_over_prev": 50000,
+                    "income_current_year": 0,
+                    "total_income": 50000,
+                    "total_expense": 0,
+                    "carry_over_next": 50000,
+                }
+            )
+        )
+        self.assertFalse(is_son2_zero_activity({"income_current_year": None, "total_expense": 0}))
+        self.assertFalse(is_son2_zero_activity({"income_current_year": 0, "total_expense": 0, "donation_total": 10000}))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            zero_pdf = os.path.join(tmp, "2025_東京都_テスト0円団体.pdf")
+            active_pdf = os.path.join(tmp, "2025_東京都_テスト有収支団体.pdf")
+            for p in (zero_pdf, active_pdf):
+                c = canvas.Canvas(p, pagesize=A4)
+                for _i in range(4):
+                    c.drawString(50, 750, "dummy")
+                    c.showPage()
+                c.save()
+
+            db_path = os.path.join(tmp, "batch.db")
+            base_db = os.path.join(tmp, "base.db")
+            conn = connect_db(db_path)
+            init_schema(conn)
+            with self.assertRaises(FileNotFoundError):
+                register_pdf_files(conn, pdf_paths=[os.path.join(tmp, "missing.pdf")])
+            reg_cnt, job_cnt = register_pdf_files(conn, pdf_paths=[zero_pdf, active_pdf])
+            self.assertEqual((reg_cnt, job_cnt), (2, 8))
+            conn.close()
+
+            calls = []
+
+            def fake_extract(doc_cache, ocr_engine, file_id, file_path, page_no, dpi=300, enable_column_constraints=True, forms_mode="all"):
+                calls.append((os.path.basename(file_path), page_no, forms_mode))
+                is_zero_file = "0円" in file_path
+                if page_no == 2:
+                    if is_zero_file:
+                        return PageExtractionResult(
+                            source_type="ocr",
+                            raw_rows=[],
+                            detected_form_no=2,
+                            structured_data={
+                                "carry_over_prev": 0,
+                                "income_current_year": 0,
+                                "total_income": 0,
+                                "total_expense": 0,
+                                "carry_over_next": 0,
+                            },
+                        )
+                    return PageExtractionResult(
+                        source_type="ocr",
+                        raw_rows=[],
+                        detected_form_no=2,
+                        structured_data={
+                            "carry_over_prev": 100000,
+                            "income_current_year": 500000,
+                            "total_income": 600000,
+                            "total_expense": 200000,
+                            "carry_over_next": 400000,
+                        },
+                    )
+                if page_no == 1:
+                    return PageExtractionResult(
+                        source_type="ocr",
+                        raw_rows=[],
+                        detected_form_no=1,
+                        structured_data={"org_name_raw": "テスト有収支団体", "is_fund_mgmt_org": 1},
+                    )
+                if page_no == 3:
+                    return PageExtractionResult(
+                        source_type="ocr",
+                        raw_rows=[
+                            {
+                                "section_type": "その7(寄附の内訳)",
+                                "item_name": None,
+                                "amount_raw": "100,000",
+                                "date_str": "R7/5/1",
+                                "payer_or_payee": "山田 太郎",
+                                "address": "東京都千代田区1-1",
+                                "occupation": "会社役員",
+                                "confidence": 0.95,
+                            }
+                        ],
+                        detected_form_no=7,
+                    )
+                # Page 4: Form 17 skipped under forms_mode='fundmesh'
+                return PageExtractionResult(
+                    source_type="ocr",
+                    raw_rows=[],
+                    detected_form_no=17,
+                    is_skipped=(forms_mode == "fundmesh"),
+                )
+
+            class _DummyEngine:
+                def recognize_region(self, img):
+                    return "", 1.0
+
+            with patch("run_batch.extract_page_raw", side_effect=fake_extract):
+                summary = run_batch(
+                    pdf_list=[zero_pdf, active_pdf],
+                    db_path=db_path,
+                    ocr_engine=_DummyEngine(),
+                    skip_postprocess=True,
+                    forms_mode="fundmesh",
+                    son2_zero_skip=True,
+                )
+
+            # Zero-activity file MUST have run page 2 ONLY (pages 1, 3, 4 skipped without calling extract_page_raw!)
+            zero_calls = [c for c in calls if "0円" in c[0]]
+            self.assertEqual(zero_calls, [("2025_東京都_テスト0円団体.pdf", 2, "fundmesh")])
+            # Active file MUST have evaluated page 2 FIRST before pages 1, 3, 4!
+            active_calls = [c[1] for c in calls if "有収支" in c[0]]
+            self.assertEqual(active_calls[0], 2)
+            self.assertEqual(sorted(active_calls), [1, 2, 3, 4])
+            self.assertEqual(summary["zero_activity_files"], 1)
+            self.assertEqual(summary["skipped"], 4)  # 3 skipped pages in zero_pdf + form 17 page in active_pdf
+
+            # Verify Base DB sync skips zero_pdf AND reuses structured_json without calling extract_structured_form_page
+            with patch(
+                "pipeline.base_db.extract_structured_form_page",
+                side_effect=AssertionError("Base DB sync should not re-OCR when structured_json is populated!"),
+            ):
+                bstats = sync_batch_db_to_base_db(
+                    batch_db_path=db_path,
+                    base_db_path=base_db,
+                    forms_mode="fundmesh",
+                    skip_zero_activity=True,
+                )
+            self.assertEqual(bstats["skipped_zero_files"], 1)
+            self.assertEqual(bstats["reports"], 1)
+            self.assertEqual(bstats["detail_rows"], 1)
+
+    def test_resumable_enrich_marks_and_resumes_unenriched_completed_files(self):
+        from pipeline.db import commit_page_result, get_unenriched_completed_file_ids, init_schema, mark_file_enriched, register_pdf_files
+
+        with tempfile.TemporaryDirectory() as tmp:
+            p1 = os.path.join(tmp, "2025_東京都_既エンリッチ.pdf")
+            p2 = os.path.join(tmp, "2025_大阪府_未エンリッチ.pdf")
+            for p in (p1, p2):
+                c = canvas.Canvas(p, pagesize=A4)
+                c.drawString(50, 750, "dummy")
+                c.showPage()
+                c.save()
+
+            db_path = os.path.join(tmp, "batch.db")
+            conn = connect_db(db_path)
+            init_schema(conn)
+            register_pdf_files(conn, pdf_paths=[p1, p2])
+            jobs = conn.execute("SELECT job_id, file_id, page_no FROM page_jobs ORDER BY file_id").fetchall()
+            for jb in jobs:
+                commit_page_result(
+                    conn,
+                    job_id=int(jb["job_id"]),
+                    file_id=int(jb["file_id"]),
+                    page_no=int(jb["page_no"]),
+                    rows=[{"section_type": "その7", "payer_or_payee": "山田 太郎", "amount": 10000, "address": "東京都港区芝公園4-2-8"}],
+                    needs_review=0,
+                    detected_form_no=7,
+                )
+            fids = [int(r[0]) for r in conn.execute("SELECT file_id FROM pdf_files ORDER BY file_id").fetchall()]
+            mark_file_enriched(conn, fids[0])
+            self.assertEqual(get_unenriched_completed_file_ids(conn), [fids[1]])
+            conn.close()
+
+            enriched_calls = []
+
+            def _fake_enrich(c_conn, fid, **kwargs):
+                enriched_calls.append(fid)
+                return {
+                    "enriched_rows": 1,
+                    "assigned_entity_ids": 0,
+                    "corporation": 0,
+                    "unidentified_corp": 0,
+                    "political_org": 0,
+                    "individual": 0,
+                    "flagged_rows": 0,
+                }
+
+            class _DummyAddr:
+                def preflight_check(self):
+                    return None
+
+            class _DummyCorp:
+                def preflight_check(self):
+                    return None
+
+            with patch("run_batch.enrich_file_rows", side_effect=_fake_enrich):
+                run_batch(
+                    pdf_list=[p1, p2],
+                    db_path=db_path,
+                    skip_postprocess=False,
+                    address_resolver=_DummyAddr(),
+                    corp_resolver=_DummyCorp(),
+                )
+            self.assertEqual(enriched_calls, [fids[1]])
+
+            conn = connect_db(db_path)
+            self.assertEqual(get_unenriched_completed_file_ids(conn), [])
+            conn.close()
+
+            # Second resume must not re-run enrich_file_rows
+            with patch("run_batch.enrich_file_rows", side_effect=AssertionError("already enriched")):
+                run_batch(
+                    pdf_list=[p1, p2],
+                    db_path=db_path,
+                    skip_postprocess=False,
+                    address_resolver=_DummyAddr(),
+                    corp_resolver=_DummyCorp(),
+                )
 
 
 if __name__ == "__main__":

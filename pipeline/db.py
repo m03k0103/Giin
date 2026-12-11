@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+import time
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 import pypdfium2 as pdfium
@@ -14,6 +15,13 @@ import pypdfium2 as pdfium
 
 def _utc_now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _fmt_duration(seconds: float) -> str:
+    sec = max(0, int(round(seconds)))
+    h, rem = divmod(sec, 3600)
+    m, s = divmod(rem, 60)
+    return f"{h:02d}:{m:02d}:{s:02d}" if h > 0 else f"{m:02d}:{s:02d}"
 
 
 def _compute_sha256(file_path: str) -> str:
@@ -24,16 +32,16 @@ def _compute_sha256(file_path: str) -> str:
     return digest.hexdigest()
 
 
-def connect_db(db_path: str) -> sqlite3.Connection:
+def connect_db(db_path: str, timeout: float = 30.0) -> sqlite3.Connection:
     """Open SQLite connection configured with WAL mode, NORMAL sync, and busy timeout."""
     parent = os.path.dirname(os.path.abspath(db_path))
     if parent:
         os.makedirs(parent, exist_ok=True)
-    conn = sqlite3.connect(db_path, timeout=5.0)
+    conn = sqlite3.connect(db_path, timeout=timeout)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode = WAL;")
     conn.execute("PRAGMA synchronous = NORMAL;")
-    conn.execute("PRAGMA busy_timeout = 5000;")
+    conn.execute(f"PRAGMA busy_timeout = {int(timeout * 1000)};")
     conn.execute("PRAGMA foreign_keys = ON;")
     return conn
 
@@ -107,10 +115,18 @@ def init_schema(conn: sqlite3.Connection) -> None:
         )
 
         # Non-destructive ALTER TABLE migrations for pre-existing DBs created before extension cols
+        pf_cols = {r[1] for r in conn.execute("PRAGMA table_info(pdf_files)").fetchall()}
+        if "is_zero_activity" not in pf_cols:
+            conn.execute("ALTER TABLE pdf_files ADD COLUMN is_zero_activity INTEGER NOT NULL DEFAULT 0")
+        if "is_enriched" not in pf_cols:
+            conn.execute("ALTER TABLE pdf_files ADD COLUMN is_enriched INTEGER NOT NULL DEFAULT 0")
+
         job_cols = {r[1] for r in conn.execute("PRAGMA table_info(page_jobs)").fetchall()}
         for col_name, col_def in (
             ("detected_form_no", "INTEGER DEFAULT NULL"),
             ("is_attachment", "INTEGER NOT NULL DEFAULT 0"),
+            ("structured_json", "TEXT DEFAULT NULL"),
+            ("is_skipped", "INTEGER NOT NULL DEFAULT 0"),
         ):
             if col_name not in job_cols:
                 conn.execute(f"ALTER TABLE page_jobs ADD COLUMN {col_name} {col_def}")
@@ -186,110 +202,236 @@ def requeue_review_jobs(conn: sqlite3.Connection) -> int:
         return cur.rowcount
 
 
-def register_pdf_files(conn: sqlite3.Connection, pdf_dir: str) -> Tuple[int, int]:
-    """Scan pdf_dir for PDFs and register per-page jobs idempotently.
+def register_pdf_files(
+    conn: sqlite3.Connection,
+    pdf_dir: Optional[str] = None,
+    pdf_paths: Optional[Iterable[str]] = None,
+) -> Tuple[int, int]:
+    """Scan pdf_dir or explicit pdf_paths and register per-page jobs idempotently.
 
     Returns (new_or_updated_files, new_page_jobs_created).
     """
-    root = Path(pdf_dir)
-    if not root.exists():
-        raise FileNotFoundError(f"PDF directory not found: {pdf_dir}")
+    resolved_paths: List[Path] = []
+    if pdf_paths is not None:
+        seen_abs = set()
+        for raw_p in pdf_paths:
+            if not str(raw_p or "").strip():
+                continue
+            p = Path(str(raw_p)).resolve()
+            if not p.is_file():
+                raise FileNotFoundError(f"PDF file not found: {raw_p}")
+            key = str(p)
+            if key not in seen_abs:
+                seen_abs.add(key)
+                resolved_paths.append(p)
+        resolved_paths.sort()
+    elif pdf_dir is not None:
+        root = Path(pdf_dir)
+        if not root.exists():
+            raise FileNotFoundError(f"PDF directory not found: {pdf_dir}")
+        resolved_paths = sorted(p for p in root.rglob("*.pdf") if p.is_file())
+    else:
+        raise ValueError("Either pdf_dir or pdf_paths must be provided.")
 
-    pdf_paths = sorted(p for p in root.rglob("*.pdf") if p.is_file())
     registered_files = 0
     created_jobs = 0
     now = _utc_now()
+    total_files = len(resolved_paths)
+    t_scan = time.perf_counter()
 
-    for pdf_path in pdf_paths:
-        abs_path = str(pdf_path.resolve())
-        file_hash = _compute_sha256(abs_path)
+    existing_map: Dict[str, Tuple[int, str, int]] = {
+        str(r["file_path"]): (int(r["file_id"]), str(r["file_hash"]), int(r["total_pages"]))
+        for r in conn.execute("SELECT file_id, file_path, file_hash, total_pages FROM pdf_files").fetchall()
+    }
 
-        doc = pdfium.PdfDocument(abs_path)
-        try:
-            total_pages = len(doc)
-        finally:
-            doc.close()
+    chunk_size = 200
+    for start in range(0, total_files, chunk_size):
+        chunk_paths = resolved_paths[start : start + chunk_size]
+        prepared: List[Tuple[str, str, int, Optional[Tuple[int, str, int]]]] = []
+        for pdf_path in chunk_paths:
+            abs_path = str(pdf_path.resolve())
+            file_hash = _compute_sha256(abs_path)
+            ex = existing_map.get(abs_path)
+            if ex is not None and ex[1] == file_hash and ex[2] > 0:
+                total_pages = ex[2]
+            else:
+                doc = pdfium.PdfDocument(abs_path)
+                try:
+                    total_pages = len(doc)
+                finally:
+                    doc.close()
+            prepared.append((abs_path, file_hash, total_pages, ex))
 
         with conn:
-            existing = conn.execute(
-                "SELECT file_id, file_hash, total_pages FROM pdf_files WHERE file_path = ?",
-                (abs_path,),
-            ).fetchone()
-
-            if existing is None:
-                cur = conn.execute(
-                    """
-                    INSERT INTO pdf_files (file_path, file_hash, total_pages, registered_at)
-                    VALUES (?, ?, ?, ?)
-                    """,
-                    (abs_path, file_hash, total_pages, now),
-                )
-                file_id = int(cur.lastrowid)
-                registered_files += 1
-            else:
-                file_id = int(existing["file_id"])
-                if existing["file_hash"] != file_hash or int(existing["total_pages"]) != total_pages:
-                    conn.execute(
+            for abs_path, file_hash, total_pages, ex in prepared:
+                if ex is None:
+                    cur = conn.execute(
                         """
-                        UPDATE pdf_files
-                           SET file_hash = ?, total_pages = ?, registered_at = ?
-                         WHERE file_id = ?
+                        INSERT INTO pdf_files (file_path, file_hash, total_pages, registered_at)
+                        VALUES (?, ?, ?, ?)
                         """,
-                        (file_hash, total_pages, now, file_id),
+                        (abs_path, file_hash, total_pages, now),
                     )
-                    conn.execute(
-                        """
-                        UPDATE page_jobs
-                           SET status = 'pending', error_message = NULL, updated_at = ?
-                         WHERE file_id = ?
-                        """,
-                        (now, file_id),
-                    )
+                    file_id = int(cur.lastrowid)
                     registered_files += 1
+                    existing_map[abs_path] = (file_id, file_hash, total_pages)
+                else:
+                    file_id = ex[0]
+                    if ex[1] != file_hash or ex[2] != total_pages:
+                        conn.execute(
+                            """
+                            UPDATE pdf_files
+                               SET file_hash = ?, total_pages = ?, is_zero_activity = 0, is_enriched = 0, registered_at = ?
+                             WHERE file_id = ?
+                            """,
+                            (file_hash, total_pages, now, file_id),
+                        )
+                        conn.execute(
+                            """
+                            UPDATE page_jobs
+                               SET status = 'pending', is_skipped = 0, structured_json = NULL, error_message = NULL, updated_at = ?
+                             WHERE file_id = ?
+                            """,
+                            (now, file_id),
+                        )
+                        registered_files += 1
+                        existing_map[abs_path] = (file_id, file_hash, total_pages)
 
-            for page_no in range(1, total_pages + 1):
-                cur = conn.execute(
-                    """
-                    INSERT OR IGNORE INTO page_jobs (file_id, page_no, status, updated_at)
-                    VALUES (?, ?, 'pending', ?)
-                    """,
-                    (file_id, page_no, now),
-                )
-                created_jobs += cur.rowcount
+                for page_no in range(1, total_pages + 1):
+                    cur = conn.execute(
+                        """
+                        INSERT OR IGNORE INTO page_jobs (file_id, page_no, status, updated_at)
+                        VALUES (?, ?, 'pending', ?)
+                        """,
+                        (file_id, page_no, now),
+                    )
+                    created_jobs += cur.rowcount
+
+        scanned = min(start + len(chunk_paths), total_files)
+        if total_files >= chunk_size:
+            elapsed = max(0.01, time.perf_counter() - t_scan)
+            rate = scanned / elapsed
+            eta_s = ((total_files - scanned) / rate) if rate > 0 else 0.0
+            print(
+                f"[SCAN] {scanned:,}/{total_files:,} ({scanned * 100.0 / total_files:.1f}%) "
+                f"new_files={registered_files:,} new_jobs={created_jobs:,} "
+                f"elapsed={_fmt_duration(elapsed)} eta={_fmt_duration(eta_s)}",
+                flush=True,
+            )
 
     return registered_files, created_jobs
 
 
-def claim_next_pending_job(conn: sqlite3.Connection) -> Optional[sqlite3.Row]:
-    """Atomically claim the next pending page job and mark it 'processing'."""
+_CLAIM_STANDARD_SQL = """
+    SELECT j.job_id, j.file_id, j.page_no, j.retry_count,
+           f.file_path, f.total_pages
+      FROM page_jobs j
+      JOIN pdf_files f ON f.file_id = j.file_id
+     WHERE j.status = 'pending'
+     ORDER BY j.file_id ASC, j.page_no ASC
+     LIMIT 1
+"""
+
+_CLAIM_SON2_FIRST_SQL = """
+    SELECT j.job_id, j.file_id, j.page_no, j.retry_count,
+           f.file_path, f.total_pages
+      FROM page_jobs j
+      JOIN pdf_files f ON f.file_id = j.file_id
+     WHERE j.status = 'pending'
+       AND NOT EXISTS (
+           SELECT 1 FROM page_jobs j2
+            WHERE j2.file_id = j.file_id
+              AND j2.page_no = 2
+              AND j.page_no != 2
+              AND j2.status IN ('pending', 'processing')
+              AND f.file_path NOT GLOB '*（[2-9]／*'
+              AND f.file_path NOT GLOB '*([2-9]/*'
+              AND f.file_path NOT GLOB '*（[２-９]／*'
+              AND f.file_path NOT GLOB '*(1[0-9]/*'
+              AND f.file_path NOT GLOB '*（1[0-9]／*'
+              AND f.file_path NOT GLOB '*その[2-9]*'
+       )
+     ORDER BY
+       CASE WHEN EXISTS (
+           SELECT 1 FROM page_jobs j3
+            WHERE j3.file_id = j.file_id AND j3.page_no = 2 AND j3.status = 'done'
+       ) THEN 0 ELSE 1 END ASC,
+       j.file_id ASC,
+       j.page_no ASC
+     LIMIT 1
+"""
+
+
+def claim_next_pending_job(
+    conn: sqlite3.Connection,
+    prefer_son2_first: bool = False,
+) -> Optional[sqlite3.Row]:
+    """Atomically claim the next pending page job via BEGIN IMMEDIATE and mark it 'processing'."""
+    now = _utc_now()
+    query_sql = _CLAIM_SON2_FIRST_SQL if prefer_son2_first else _CLAIM_STANDARD_SQL
+    for attempt in range(10):
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                row = conn.execute(query_sql).fetchone()
+                if row is None:
+                    conn.rollback()
+                    return None
+                cur = conn.execute(
+                    """
+                    UPDATE page_jobs
+                       SET status = 'processing',
+                           updated_at = ?
+                     WHERE job_id = ? AND status = 'pending'
+                    """,
+                    (now, row["job_id"]),
+                )
+                if cur.rowcount != 1:
+                    conn.rollback()
+                    return None
+                conn.commit()
+                return row
+            except Exception:
+                conn.rollback()
+                raise
+        except sqlite3.OperationalError as exc:
+            if "locked" in str(exc).lower() and attempt < 9:
+                time.sleep(0.02 * (attempt + 1))
+                continue
+            raise
+    return None
+
+
+def mark_file_zero_activity_and_skip_pages(conn: sqlite3.Connection, file_id: int) -> int:
+    """Mark pdf_files.is_zero_activity=1 and skip all remaining pending pages (p1, p3+) of file_id."""
     now = _utc_now()
     with conn:
-        row = conn.execute(
-            """
-            SELECT j.job_id, j.file_id, j.page_no, j.retry_count,
-                   f.file_path, f.total_pages
-              FROM page_jobs j
-              JOIN pdf_files f ON f.file_id = j.file_id
-             WHERE j.status = 'pending'
-             ORDER BY j.file_id ASC, j.page_no ASC
-             LIMIT 1
-            """
-        ).fetchone()
-        if row is None:
-            return None
-
+        conn.execute(
+            "UPDATE pdf_files SET is_zero_activity = 1 WHERE file_id = ?",
+            (file_id,),
+        )
         cur = conn.execute(
             """
             UPDATE page_jobs
-               SET status = 'processing',
+               SET status = 'done',
+                   is_skipped = 1,
+                   needs_review = 0,
+                   error_message = NULL,
                    updated_at = ?
-             WHERE job_id = ? AND status = 'pending'
+             WHERE file_id = ?
+               AND status = 'pending'
             """,
-            (now, row["job_id"]),
+            (now, file_id),
         )
-        if cur.rowcount != 1:
-            return None
-        return row
+        return int(cur.rowcount or 0)
+
+
+def has_active_jobs(conn: sqlite3.Connection) -> bool:
+    """Return True if any page_jobs are still pending or currently processing."""
+    row = conn.execute(
+        "SELECT 1 FROM page_jobs WHERE status IN ('pending', 'processing') LIMIT 1"
+    ).fetchone()
+    return row is not None
 
 
 def _coerce_int_or_none(val: Any) -> Optional[int]:
@@ -309,11 +451,18 @@ def commit_page_result(
     needs_review: int,
     detected_form_no: Optional[int] = None,
     is_attachment: int = 0,
+    structured_json: Optional[str] = None,
+    is_skipped: int = 0,
 ) -> int:
     """Atomically replace extracted_rows for job_id and mark page_job as done."""
     now = _utc_now()
     er_cols = {r[1] for r in conn.execute("PRAGMA table_info(extracted_rows)").fetchall()}
     has_page_cat = "page_category" in er_cols
+    pj_cols = {r[1] for r in conn.execute("PRAGMA table_info(page_jobs)").fetchall()}
+    has_struct = "structured_json" in pj_cols
+    has_skipped = "is_skipped" in pj_cols
+    pf_cols = {r[1] for r in conn.execute("PRAGMA table_info(pdf_files)").fetchall()}
+    has_enriched = "is_enriched" in pf_cols
     row_tuples: List[Tuple[Any, ...]] = []
     for r in rows:
         amt = _coerce_int_or_none(r.get("amount"))
@@ -365,19 +514,25 @@ def commit_page_result(
                     """,
                     row_tuples,
                 )
-        conn.execute(
-            """
-            UPDATE page_jobs
-               SET status = 'done',
-                   needs_review = ?,
-                   detected_form_no = COALESCE(?, detected_form_no),
-                   is_attachment = ?,
-                   error_message = NULL,
-                   updated_at = ?
-             WHERE job_id = ?
-            """,
-            (1 if needs_review else 0, detected_form_no, 1 if is_attachment else 0, now, job_id),
-        )
+        set_clauses = [
+            "status = 'done'",
+            "needs_review = ?",
+            "detected_form_no = COALESCE(?, detected_form_no)",
+            "is_attachment = ?",
+            "error_message = NULL",
+            "updated_at = ?",
+        ]
+        params: List[Any] = [1 if needs_review else 0, detected_form_no, 1 if is_attachment else 0, now]
+        if has_struct:
+            set_clauses.append("structured_json = COALESCE(?, structured_json)")
+            params.append(structured_json)
+        if has_skipped:
+            set_clauses.append("is_skipped = ?")
+            params.append(1 if is_skipped else 0)
+        params.append(job_id)
+        conn.execute(f"UPDATE page_jobs SET {', '.join(set_clauses)} WHERE job_id = ?", params)
+        if has_enriched and not is_skipped:
+            conn.execute("UPDATE pdf_files SET is_enriched = 0 WHERE file_id = ?", (file_id,))
     return len(row_tuples)
 
 
@@ -402,28 +557,39 @@ def mark_job_error(conn: sqlite3.Connection, job_id: int, error_message: str) ->
 
 def get_progress_summary(conn: sqlite3.Connection) -> Dict[str, int]:
     """Return aggregate job status and extracted row counts."""
+    pj_cols = {r[1] for r in conn.execute("PRAGMA table_info(page_jobs)").fetchall()}
+    pf_cols = {r[1] for r in conn.execute("PRAGMA table_info(pdf_files)").fetchall()}
+    skip_expr = "COALESCE(SUM(CASE WHEN is_skipped = 1 THEN 1 ELSE 0 END), 0)" if "is_skipped" in pj_cols else "0"
     row = conn.execute(
-        """
+        f"""
         SELECT
             COUNT(*) AS total,
             COALESCE(SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END), 0) AS pending,
             COALESCE(SUM(CASE WHEN status = 'processing' THEN 1 ELSE 0 END), 0) AS processing,
             COALESCE(SUM(CASE WHEN status = 'done' THEN 1 ELSE 0 END), 0) AS done,
             COALESCE(SUM(CASE WHEN status = 'error' THEN 1 ELSE 0 END), 0) AS error,
-            COALESCE(SUM(CASE WHEN needs_review = 1 THEN 1 ELSE 0 END), 0) AS needs_review
+            COALESCE(SUM(CASE WHEN needs_review = 1 THEN 1 ELSE 0 END), 0) AS needs_review,
+            {skip_expr} AS skipped
           FROM page_jobs
         """
     ).fetchone()
     rows_cnt = conn.execute("SELECT COUNT(*) AS cnt FROM extracted_rows").fetchone()["cnt"]
     files_cnt = conn.execute("SELECT COUNT(*) AS cnt FROM pdf_files").fetchone()["cnt"]
+    zero_files_cnt = (
+        conn.execute("SELECT COUNT(*) AS cnt FROM pdf_files WHERE is_zero_activity = 1").fetchone()["cnt"]
+        if "is_zero_activity" in pf_cols
+        else 0
+    )
     return {
         "files": int(files_cnt),
+        "zero_activity_files": int(zero_files_cnt),
         "total": int(row["total"]),
         "pending": int(row["pending"]),
         "processing": int(row["processing"]),
         "done": int(row["done"]),
         "error": int(row["error"]),
         "needs_review": int(row["needs_review"]),
+        "skipped": int(row["skipped"]),
         "extracted_rows": int(rows_cnt),
     }
 
@@ -546,3 +712,30 @@ def consolidate_cross_page_groups(conn: sqlite3.Connection, file_id: int) -> int
             [(vals[0], vals[1], vals[2], rid) for rid, vals in pending_updates.items()],
         )
     return len(pending_updates)
+
+
+def mark_file_enriched(conn: sqlite3.Connection, file_id: int) -> None:
+    """Mark a completed PDF file as enriched (postprocessed with ABR/NTA) so resumes skip it."""
+    with conn:
+        conn.execute("UPDATE pdf_files SET is_enriched = 1 WHERE file_id = ?", (file_id,))
+
+
+def get_unenriched_completed_file_ids(conn: sqlite3.Connection) -> List[int]:
+    """Return file_ids where all page_jobs are 'done', not zero-activity, and is_enriched = 0."""
+    pf_cols = {r[1] for r in conn.execute("PRAGMA table_info(pdf_files)").fetchall()}
+    if "is_enriched" not in pf_cols:
+        return []
+    zero_cond = "COALESCE(pf.is_zero_activity, 0) = 0 AND " if "is_zero_activity" in pf_cols else ""
+    rows = conn.execute(
+        f"""
+        SELECT pf.file_id
+          FROM pdf_files pf
+         WHERE {zero_cond} COALESCE(pf.is_enriched, 0) = 0
+           AND EXISTS (SELECT 1 FROM page_jobs j2 WHERE j2.file_id = pf.file_id)
+           AND NOT EXISTS (
+               SELECT 1 FROM page_jobs j WHERE j.file_id = pf.file_id AND j.status != 'done'
+           )
+         ORDER BY pf.file_id ASC
+        """
+    ).fetchall()
+    return [int(r[0]) for r in rows]

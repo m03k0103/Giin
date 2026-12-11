@@ -1900,9 +1900,7 @@ def export_public_db(
         where_clauses['reports'] = (
             "WHERE parse_status = 'parsed' "
             "OR grant_reconcile_status IS NOT NULL "
-            "OR expense_reconcile_status IS NOT NULL "
-            "OR org_id IN (SELECT org_id FROM organization_politician_links) "
-            "OR org_id IN (SELECT org_id FROM organizations WHERE politician_id IS NOT NULL)"
+            "OR expense_reconcile_status IS NOT NULL"
         )
 
     src_tables = {r[0] for r in src.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
@@ -2045,19 +2043,23 @@ def export_donors_js(
 
     default_fy = fys[0]
     default_slice = slices[default_fy]
+    default_lbl = default_slice['fiscal_year_label']
     years_map = {}
     available_labels = []
     for fy in fys:
         sl = slices[fy]
         lbl = sl['fiscal_year_label']
         available_labels.append(lbl)
-        years_map[lbl] = {
+        year_entry = {
             'fiscal_year': fy,
             'fiscal_year_label': lbl,
             'donor_count': sl['donor_count'],
             'gift_row_count': sl['gift_row_count'],
-            'donors': sl['donors'],
         }
+        # トップレベル payload['donors'] と最新年度の重複配列を回避して 25 MiB 制限に収める
+        if lbl != default_lbl:
+            year_entry['donors'] = sl['donors']
+        years_map[lbl] = year_entry
 
     payload = {
         'fiscal_year': default_fy,
