@@ -481,6 +481,92 @@ class MasterEtlTest(unittest.TestCase):
         )
         self.assertEqual(m_ambig, [])
 
+    def test_corroborated_fuzzy_politician_guards_reject_former_and_local_false_positives(self):
+        """1-char fuzzy & anagram guards reject former/local politicians (小沢一郎≠逢沢一郎, 山本太郎≠山田太郎, etc.) while keeping corroborated OCR fixes."""
+        from pipeline.master_etl import _match_member_candidates_from_cover
+
+        member_db = {
+            "lookup_index": {
+                "逢沢一郎": {"id": "001", "house": "衆議院", "match_type": "official_name"},
+                "遠藤寛明": {"id": "082", "house": "衆議院", "match_type": "official_name"},
+                "三原朝利": {"id": "402", "house": "衆議院", "match_type": "official_name"},
+                "山田太郎": {"id": "695", "house": "参議院", "match_type": "official_name"},
+                "岩渕友": {"id": "501", "house": "参議院", "match_type": "official_name"},
+                "山田賢司": {"id": "435", "house": "衆議院", "match_type": "official_name"},
+                "森英介": {"id": "418", "house": "衆議院", "match_type": "official_name"},
+                "吉田真次": {"id": "446", "house": "衆議院", "match_type": "official_name"},
+                "三反園訓": {"id": "396", "house": "衆議院", "match_type": "official_name"},
+                "木村義雄": {"id": "547", "house": "参議院", "match_type": "official_name"},
+            }
+        }
+        by_dmid = {"001": 1, "082": 82, "402": 402, "695": 695, "501": 501, "435": 435, "418": 418, "446": 446, "396": 396, "547": 547}
+        by_compact = {
+            "逢沢一郎": (1, "逢沢 一郎"),
+            "遠藤寛明": (82, "遠藤 寛明"),
+            "三原朝利": (402, "三原 朝利"),
+            "山田太郎": (695, "山田 太郎"),
+            "岩渕友": (501, "岩渕 友"),
+            "山田賢司": (435, "山田 賢司"),
+            "森英介": (418, "森 英介"),
+            "吉田真次": (446, "吉田 真次"),
+            "三反園訓": (396, "三反園 訓"),
+            "木村義雄": (547, "木村 義雄"),
+        }
+        kanji_keys = [(k, pid, member_db["lookup_index"][k]["house"]) for k, (pid, _) in by_compact.items()]
+        pmeta = {
+            1: {"pid": 1, "dmid": "001", "name": "逢沢 一郎", "furigana": "あいさわ いちろう", "house": "衆議院", "party": "自民", "pref_code": "33", "surname": "逢沢", "given": "一郎", "furi_full": "あいさわいちろう", "furi_surname": "あいさわ", "furi_given": "いちろう", "aliases": {"逢沢一郎"}},
+            82: {"pid": 82, "dmid": "082", "name": "遠藤 寛明", "furigana": "えんどう ひろあき", "house": "衆議院", "party": "自民", "pref_code": "06", "surname": "遠藤", "given": "寛明", "furi_full": "えんどうひろあき", "furi_surname": "えんどう", "furi_given": "ひろあき", "aliases": {"遠藤寛明"}},
+            402: {"pid": 402, "dmid": "402", "name": "三原 朝利", "furigana": "みはら あさと", "house": "衆議院", "party": "自民", "pref_code": "40", "surname": "三原", "given": "朝利", "furi_full": "みはらあさと", "furi_surname": "みはら", "furi_given": "あさと", "aliases": {"三原朝利"}},
+            695: {"pid": 695, "dmid": "695", "name": "山田 太郎", "furigana": "やまだ たろう", "house": "参議院", "party": "自民", "pref_code": "13", "surname": "山田", "given": "太郎", "furi_full": "やまだたろう", "furi_surname": "やまだ", "furi_given": "たろう", "aliases": {"山田太郎"}},
+            501: {"pid": 501, "dmid": "501", "name": "岩渕 友", "furigana": "いわぶち とも", "house": "参議院", "party": "共産", "pref_code": "07", "surname": "岩渕", "given": "友", "furi_full": "いわぶちとも", "furi_surname": "いわぶち", "furi_given": "とも", "aliases": {"岩渕友"}},
+            435: {"pid": 435, "dmid": "435", "name": "山田 賢司", "furigana": "やまだ けんじ", "house": "衆議院", "party": "自民", "pref_code": "28", "surname": "山田", "given": "賢司", "furi_full": "やまだけんじ", "furi_surname": "やまだ", "furi_given": "けんじ", "aliases": {"山田賢司"}},
+            418: {"pid": 418, "dmid": "418", "name": "森 英介", "furigana": "もり えいすけ", "house": "衆議院", "party": "無所属", "pref_code": "12", "surname": "森", "given": "英介", "furi_full": "もりえいすけ", "furi_surname": "もり", "furi_given": "えいすけ", "aliases": {"森英介"}},
+            446: {"pid": 446, "dmid": "446", "name": "吉田 真次", "furigana": "よしだ しんじ", "house": "衆議院", "party": "自民", "pref_code": "27", "surname": "吉田", "given": "真次", "furi_full": "よしだしんじ", "furi_surname": "よしだ", "furi_given": "しんじ", "aliases": {"吉田真次"}},
+            396: {"pid": 396, "dmid": "396", "name": "三反園 訓", "furigana": "みたぞの さとし", "house": "衆議院", "party": "自民", "pref_code": "46", "surname": "三反園", "given": "訓", "furi_full": "みたぞのさとし", "furi_surname": "みたぞの", "furi_given": "さとし", "aliases": {"三反園訓"}},
+            547: {"pid": 547, "dmid": "547", "name": "木村 義雄", "furigana": "きむら よしお", "house": "参議院", "party": "自民", "pref_code": "37", "surname": "木村", "given": "義雄", "furi_full": "きむらよしお", "furi_surname": "きむら", "furi_given": "よしお", "aliases": {"木村義雄"}},
+        }
+        non_inc = {"小沢一郎", "遠藤利明", "三原朝彦", "山本太郎"}
+
+        # 1. Former Diet members MUST NOT link to 1-char-different incumbents
+        for cov, org_nm in (
+            ({"diet_candidate_name": "小沢 一郎", "diet_public_office": "衆議院議員"}, "小沢一郎政経研究会"),
+            ({"representative_name_raw": "小沢", "fund_mgmt_notifier_name": "小沢一郎", "diet_candidate_name": "小沢一郎"}, "陸山会"),
+            ({"diet_candidate_name": "遠藤利明", "fund_mgmt_notifier_name": "遠藤利明"}, "新風会(遠藤 利明)"),
+            ({"diet_candidate_name": "三原 朝彦", "representative_name_raw": "三原 朝彦"}, "国際政経研究会(三原 朝彦)"),
+            ({"diet_candidate_name": "山本太郎", "representative_name_raw": "山本太郎"}, "新党ひとりひとり"),
+            # Local office excluded
+            ({"fund_mgmt_notifier_name": "岩渕誠", "fund_mgmt_public_office": "県議会議員", "representative_name_raw": "岩渕誠"}, "東北未来の声21"),
+            # Uncorroborated representative dist=1 rejected
+            ({"representative_name_raw": "山田 耕司"}, "大分県LPガス政治連盟"),
+            # Party conflict rejected (森英介=無所属 vs 国民民主党)
+            ({"diet_candidate_name": "森洋介", "diet_public_office": "衆議院議員", "representative_name_raw": "森 洋"}, "国民民主党東京都第13区総支部"),
+            # Same-surname different hiragana given name in org_name rejected (まさお != よしお)
+            ({"representative_name_raw": "木村眞雄", "fund_mgmt_notifier_name": "木村實雄"}, "木村まさお後援会"),
+        ):
+            res = _match_member_candidates_from_cover(
+                cov, org_nm, member_db, by_dmid, by_compact, kanji_keys=kanji_keys,
+                politician_meta=pmeta, non_incumbent_names=non_inc,
+            )
+            self.assertEqual(res, [], f"Expected no false-positive link for {org_nm}, got {res}")
+
+        # 2. Corroborated real OCR errors MUST still resolve accurately
+        res_yoshida = _match_member_candidates_from_cover(
+            {"representative_name_raw": "吉田 次真", "diet_candidate_name": "吉王 真次", "diet_public_office": "衆議院議員"},
+            "真政会(吉田 真次)",
+            member_db, by_dmid, by_compact, kanji_keys=kanji_keys,
+            politician_meta=pmeta, non_incumbent_names=non_inc,
+        )
+        self.assertEqual([m[0] for m in res_yoshida], [446])
+
+        res_mitazono = _match_member_candidates_from_cover(
+            {"representative_name_raw": "反園 訓", "diet_candidate_name": "反園 訓", "diet_public_office": "衆議院議員"},
+            "自由民主党鹿児島県第二選挙区支部",
+            member_db, by_dmid, by_compact, kanji_keys=kanji_keys,
+            politician_meta=pmeta, non_incumbent_names=non_inc,
+            report_pref_code="46",
+        )
+        self.assertEqual([m[0] for m in res_mitazono], [396])
+
     def test_drop65_soumu_index_meta_overrides_and_replace_fiscal_years(self):
         """Drop 65: SS20261127 filename metadata, seijishikin_overrides priority, and replace_fiscal_years=['R7'] keeping R6."""
         from pipeline.base_db import _parse_pdf_metadata

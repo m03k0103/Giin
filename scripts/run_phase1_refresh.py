@@ -640,6 +640,11 @@ def main() -> None:
     )
     parser.add_argument("--triage-limit", type=int, default=None, help="Optional cap for mixed-cover triage count")
     parser.add_argument("--pilot-pass2-limit", type=int, default=5, help="Max Pass-2 PDFs to run in pilot mode")
+    parser.add_argument(
+        "--stage4-only",
+        action="store_true",
+        help="Skip Stage 1-3 and re-run Stage 4 Master DB sync + audit from existing base.db (restoring backup_pre_drop65 private DB in production)",
+    )
     args = parser.parse_args()
 
     t_start = time.perf_counter()
@@ -670,8 +675,12 @@ def main() -> None:
     expected_pub_r6: Optional[int] = None
     prod_pub = _GIIN_ROOT / "data" / "political_funds_public.db"
     prod_priv = _GIIN_ROOT / "data" / "private" / "political_funds_private.db"
-    if prod_pub.exists():
-        c_pub_chk = sqlite3.connect(prod_pub)
+    backup_dir = _GIIN_ROOT / "data" / "private" / "backup_pre_drop65"
+    backup_priv = backup_dir / prod_priv.name
+    backup_pub = backup_dir / prod_pub.name
+    pub_ref = backup_pub if backup_pub.exists() else prod_pub
+    if pub_ref.exists():
+        c_pub_chk = sqlite3.connect(pub_ref)
         expected_pub_r6 = int(c_pub_chk.execute("SELECT COUNT(*) FROM reports WHERE fiscal_year='R6'").fetchone()[0])
         c_pub_chk.close()
     if is_pilot:
@@ -686,13 +695,17 @@ def main() -> None:
             expected_r6 = int(c_chk.execute("SELECT COUNT(*) FROM reports WHERE fiscal_year='R6'").fetchone()[0])
             c_chk.close()
     else:
-        backup_dir = _GIIN_ROOT / "data" / "private" / "backup_pre_drop65"
         backup_dir.mkdir(parents=True, exist_ok=True)
         for src in (prod_priv, prod_pub):
             if src.exists():
                 dst = backup_dir / src.name
                 if not dst.exists():
                     shutil.copy2(src, dst)
+        if args.stage4_only:
+            if not backup_priv.exists():
+                raise FileNotFoundError(f"[FAIL-FAST] Required clean baseline backup not found for --stage4-only: {backup_priv}")
+            print(f"[STAGE 4] Restoring clean baseline {backup_priv} -> {prod_priv}...", flush=True)
+            shutil.copy2(backup_priv, prod_priv)
         if prod_priv.exists():
             c_chk = sqlite3.connect(prod_priv)
             expected_r6 = int(c_chk.execute("SELECT COUNT(*) FROM reports WHERE fiscal_year='R6'").fetchone()[0])
@@ -701,84 +714,67 @@ def main() -> None:
         master_pub = str(prod_pub)
         donors_js = pfdb.DEFAULT_DONORS_JS_PATH
 
-    # Stage 1: Inventory & Pass 1 Core selection
-    print("[STAGE 1] Loading full 55k+ PDF inventory & selecting Pass 1 Core...", flush=True)
-    records, by_org_group, by_norm_name = load_full_inventory(_GIIN_ROOT)
-    path_to_group = {r["path"]: r["org_group_key"] for r in records}
-    triage_cache_file = work_dir / "mixed_cover_triage_cache.json"
-    triage_cap = args.triage_limit if args.triage_limit is not None else (4 if is_pilot else None)
-    pass1_info = select_pass1_core_pdfs(
-        records,
-        by_org_group,
-        giin_root=_GIIN_ROOT,
-        mixed_cover_triage=args.mixed_cover_triage,
-        triage_cache_path=triage_cache_file,
-        triage_limit=triage_cap,
-        workers=args.workers,
-    )
-    if is_pilot:
-        pass1_list, pilot_meta = _select_curated_pilot_pdfs(records, pass1_info["pass1_pdfs"], target_total=args.pilot)
-        pass1_info["pilot_meta"] = pilot_meta
-    else:
-        pass1_list = pass1_info["pass1_pdfs"]
-
-    pass1_manifest = work_dir / "pass1_core_pdfs.json"
-    _atomic_write_json(pass1_manifest, pass1_list)
-    print(
-        f"[STAGE 1] inventory={len(records):,} core_groups={pass1_info['selected_groups']:,} "
-        f"pass1_pdfs={len(pass1_list):,} (full_core_pdfs={len(pass1_info['pass1_pdfs']):,}) "
-        f"reasons={pass1_info['reason_counts']}",
-        flush=True,
-    )
-
     batch_db = str(work_dir / "batch.db")
     base_db = str(work_dir / "base.db")
-
-    # Stage 2: Pass 1 extraction
-    print(f"[STAGE 2] Running Pass 1 extraction (workers={args.workers}, fundmesh 9-form + son2-zero-skip)...", flush=True)
-    t_p1 = time.perf_counter()
-    p1_stats = run_batch(
-        pdf_list=pass1_list,
-        db_path=batch_db,
-        workers=args.workers,
-        forms_mode="fundmesh",
-        son2_zero_skip=True,
-        base_db_path=base_db,
-        install_signal_handlers=True,
-    )
-    p1_elapsed = time.perf_counter() - t_p1
-
-    # Stage 3: Pass 2 counterparty discovery + extraction
-    print("[STAGE 3] Discovering Pass 2 N1(C) donation-connected political org PDFs...", flush=True)
-    pass2_info = discover_pass2_hop1_pdfs(
-        base_db,
-        pass1_list,
-        by_norm_name,
-        by_org_group,
-        path_to_group=path_to_group,
-    )
-    pass2_list = pass2_info["pass2_pdfs"]
+    pass1_manifest = work_dir / "pass1_core_pdfs.json"
     pass2_manifest = work_dir / "pass2_hop1_pdfs.json"
-    if is_pilot and pass2_manifest.exists():
-        saved_p2 = json.loads(pass2_manifest.read_text(encoding="utf-8"))
-        pass2_run_list = [p for p in saved_p2 if Path(p).is_file()]
-    elif is_pilot and args.pilot_pass2_limit is not None and len(pass2_list) > args.pilot_pass2_limit:
-        pass2_run_list = pass2_list[: args.pilot_pass2_limit]
-    else:
-        pass2_run_list = pass2_list
-    _atomic_write_json(pass2_manifest, pass2_run_list)
-    print(
-        f"[STAGE 3] queried_names={pass2_info['counterparty_names_queried']} "
-        f"matched_names={pass2_info['counterparty_names_matched']} "
-        f"discovered_pass2_pdfs={len(pass2_list)} running={len(pass2_run_list)}",
-        flush=True,
-    )
 
-    p2_stats: Dict[str, Any] = {"processed_in_run": 0}
-    t_p2 = time.perf_counter()
-    if pass2_run_list:
-        p2_stats = run_batch(
-            pdf_list=pass2_run_list,
+    if args.stage4_only:
+        if not Path(base_db).exists():
+            raise FileNotFoundError(f"[FAIL-FAST] Required base.db not found for --stage4-only: {base_db}")
+        pass1_list = json.loads(pass1_manifest.read_text(encoding="utf-8")) if pass1_manifest.exists() else []
+        pass2_run_list = json.loads(pass2_manifest.read_text(encoding="utf-8")) if pass2_manifest.exists() else []
+        records_cnt = 54946
+        if Path(batch_db).exists():
+            c_b = sqlite3.connect(batch_db)
+            done_jobs = int(c_b.execute("SELECT COUNT(*) FROM page_jobs WHERE status='done'").fetchone()[0])
+            skip_jobs = int(c_b.execute("SELECT COUNT(*) FROM page_jobs WHERE is_skipped=1").fetchone()[0])
+            err_jobs = int(c_b.execute("SELECT COUNT(*) FROM page_jobs WHERE status='error'").fetchone()[0])
+            c_b.close()
+        else:
+            done_jobs = skip_jobs = err_jobs = 0
+        pass1_info = {"selected_groups": len(pass1_list), "pass1_pdfs": pass1_list, "reason_counts": {}}
+        pass2_info = {"pass2_pdfs": pass2_run_list}
+        pass2_list = pass2_run_list
+        p1_stats = {"done": done_jobs, "skipped": skip_jobs, "errors": err_jobs, "processed_in_run": done_jobs}
+        p2_stats = {"processed_in_run": 0}
+        p1_elapsed = p2_elapsed = 0.0
+    else:
+        # Stage 1: Inventory & Pass 1 Core selection
+        print("[STAGE 1] Loading full 55k+ PDF inventory & selecting Pass 1 Core...", flush=True)
+        records, by_org_group, by_norm_name = load_full_inventory(_GIIN_ROOT)
+        records_cnt = len(records)
+        path_to_group = {r["path"]: r["org_group_key"] for r in records}
+        triage_cache_file = work_dir / "mixed_cover_triage_cache.json"
+        triage_cap = args.triage_limit if args.triage_limit is not None else (4 if is_pilot else None)
+        pass1_info = select_pass1_core_pdfs(
+            records,
+            by_org_group,
+            giin_root=_GIIN_ROOT,
+            mixed_cover_triage=args.mixed_cover_triage,
+            triage_cache_path=triage_cache_file,
+            triage_limit=triage_cap,
+            workers=args.workers,
+        )
+        if is_pilot:
+            pass1_list, pilot_meta = _select_curated_pilot_pdfs(records, pass1_info["pass1_pdfs"], target_total=args.pilot)
+            pass1_info["pilot_meta"] = pilot_meta
+        else:
+            pass1_list = pass1_info["pass1_pdfs"]
+
+        _atomic_write_json(pass1_manifest, pass1_list)
+        print(
+            f"[STAGE 1] inventory={len(records):,} core_groups={pass1_info['selected_groups']:,} "
+            f"pass1_pdfs={len(pass1_list):,} (full_core_pdfs={len(pass1_info['pass1_pdfs']):,}) "
+            f"reasons={pass1_info['reason_counts']}",
+            flush=True,
+        )
+
+        # Stage 2: Pass 1 extraction
+        print(f"[STAGE 2] Running Pass 1 extraction (workers={args.workers}, fundmesh 9-form + son2-zero-skip)...", flush=True)
+        t_p1 = time.perf_counter()
+        p1_stats = run_batch(
+            pdf_list=pass1_list,
             db_path=batch_db,
             workers=args.workers,
             forms_mode="fundmesh",
@@ -786,7 +782,46 @@ def main() -> None:
             base_db_path=base_db,
             install_signal_handlers=True,
         )
-    p2_elapsed = time.perf_counter() - t_p2
+        p1_elapsed = time.perf_counter() - t_p1
+
+        # Stage 3: Pass 2 counterparty discovery + extraction
+        print("[STAGE 3] Discovering Pass 2 N1(C) donation-connected political org PDFs...", flush=True)
+        pass2_info = discover_pass2_hop1_pdfs(
+            base_db,
+            pass1_list,
+            by_norm_name,
+            by_org_group,
+            path_to_group=path_to_group,
+        )
+        pass2_list = pass2_info["pass2_pdfs"]
+        if is_pilot and pass2_manifest.exists():
+            saved_p2 = json.loads(pass2_manifest.read_text(encoding="utf-8"))
+            pass2_run_list = [p for p in saved_p2 if Path(p).is_file()]
+        elif is_pilot and args.pilot_pass2_limit is not None and len(pass2_list) > args.pilot_pass2_limit:
+            pass2_run_list = pass2_list[: args.pilot_pass2_limit]
+        else:
+            pass2_run_list = pass2_list
+        _atomic_write_json(pass2_manifest, pass2_run_list)
+        print(
+            f"[STAGE 3] queried_names={pass2_info['counterparty_names_queried']} "
+            f"matched_names={pass2_info['counterparty_names_matched']} "
+            f"discovered_pass2_pdfs={len(pass2_list)} running={len(pass2_run_list)}",
+            flush=True,
+        )
+
+        p2_stats: Dict[str, Any] = {"processed_in_run": 0}
+        t_p2 = time.perf_counter()
+        if pass2_run_list:
+            p2_stats = run_batch(
+                pdf_list=pass2_run_list,
+                db_path=batch_db,
+                workers=args.workers,
+                forms_mode="fundmesh",
+                son2_zero_skip=True,
+                base_db_path=base_db,
+                install_signal_handlers=True,
+            )
+        p2_elapsed = time.perf_counter() - t_p2
 
     # Stage 4: Master DB two-layer sync + audit
     print("[STAGE 4] Syncing Base DB -> Private/Public Master DB (replace_fy=['R7']) & auditing...", flush=True)
@@ -810,7 +845,7 @@ def main() -> None:
         "completed_at": _utc_now(),
         "mode": "pilot" if is_pilot else "production",
         "workers": args.workers,
-        "inventory_total_pdfs": len(records),
+        "inventory_total_pdfs": records_cnt,
         "pass1": {k: v for k, v in pass1_info.items() if k != "pass1_pdfs"},
         "pass1_count": len(pass1_list),
         "pass1_full_core_count": len(pass1_info["pass1_pdfs"]),
