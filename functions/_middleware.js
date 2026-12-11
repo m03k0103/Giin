@@ -112,22 +112,6 @@ export function buildDynamicOgpMeta(urlInput, members = []) {
         };
     }
 
-    if (tab === 'donor-lookup') {
-        const dq = params.get('dq');
-        if (dq) {
-            return {
-                title: `寄附先検索「${dq}」 | ${DEFAULT_SITE_TITLE}`,
-                description: `寄附者「${dq}」に関する国会議員・政党別の寄附先集計結果。`,
-                url: canonicalUrl
-            };
-        }
-        return {
-            title: `寄附者別 寄附先参照 | ${DEFAULT_SITE_TITLE}`,
-            description: '個人・法人・政治団体別の寄附先政党・国会議員一覧を逆引き検索できます。',
-            url: canonicalUrl
-        };
-    }
-
     const bpHouse = params.get('bp_house');
     const genHouse = params.get('gen_house');
     if ((bpHouse && bpHouse !== 'all') || (genHouse && genHouse !== 'all')) {
@@ -146,25 +130,33 @@ export function buildDynamicOgpMeta(urlInput, members = []) {
     };
 }
 
+function withNoIndexIfPagesDev(response, isPagesDev) {
+    if (!isPagesDev) return response;
+    const wrapped = new Response(response.body, response);
+    wrapped.headers.set('X-Robots-Tag', 'noindex, nofollow');
+    return wrapped;
+}
+
 export async function onRequest(context) {
     const request = context.request;
     const url = new URL(request.url);
+    const isPagesDev = url.hostname.endsWith('.pages.dev');
     const hasMeaningfulQuery = Array.from(url.searchParams.keys()).some(k => k !== '_og_preview');
 
     if (!hasMeaningfulQuery) {
-        return context.next();
+        return withNoIndexIfPagesDev(await context.next(), isPagesDev);
     }
 
     const userAgent = request.headers.get('user-agent') || '';
     const isPreview = url.searchParams.has('_og_preview');
     if (!isSocialCrawler(userAgent) && !isPreview) {
-        return context.next();
+        return withNoIndexIfPagesDev(await context.next(), isPagesDev);
     }
 
     const response = await context.next();
     const contentType = response.headers.get('content-type') || '';
     if (!contentType.includes('text/html') || typeof HTMLRewriter === 'undefined') {
-        return response;
+        return withNoIndexIfPagesDev(response, isPagesDev);
     }
 
     let members = [];
@@ -187,7 +179,7 @@ export async function onRequest(context) {
 
     const meta = buildDynamicOgpMeta(url, members);
 
-    return new HTMLRewriter()
+    const transformed = await new HTMLRewriter()
         .on('title', {
             element(el) {
                 el.setInnerContent(meta.title);
@@ -224,4 +216,6 @@ export async function onRequest(context) {
             }
         })
         .transform(response);
+
+    return withNoIndexIfPagesDev(transformed, isPagesDev);
 }

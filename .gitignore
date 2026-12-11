@@ -37,4 +37,7 @@ data/political_funds_public.db
 data/*.db-wal
 data/*.db-shm
 
+# Cloudflare Pages ビルド出力ディレクトリ
+dist/
+
 
