@@ -2,8 +2,10 @@
 """Unified 13-digit entity registry, deduplication keys, alias tracking, and promotion/merge logic."""
 
 from datetime import datetime, timezone
+import re
 import sqlite3
 from typing import Any, Dict, List, Optional, Tuple
+import unicodedata
 
 from .resolver import CorporateNumberResolverProtocol
 from .validator import classify_entity_id, is_valid_corporate_number, is_valid_entity_id
@@ -28,7 +30,7 @@ def init_entity_schema(conn: sqlite3.Connection, is_private: bool = True) -> Non
         CREATE TABLE IF NOT EXISTS entities (
             entity_id TEXT PRIMARY KEY,
             entity_type TEXT NOT NULL CHECK (
-                entity_type IN ('corporation', 'political_org', 'unidentified_corp', 'politician', 'individual')
+                entity_type IN ('corporation', 'political_org', 'unidentified_corp', 'politician', 'individual', 'party')
             ),
             canonical_name TEXT NOT NULL,
             entity_key TEXT NOT NULL DEFAULT '',
@@ -149,7 +151,67 @@ def _find_existing_entity(
             ).fetchone()
             if r:
                 return str(r[0])
+
+    if entity_type == "party":
+        r = conn.execute(
+            "SELECT entity_id FROM entities WHERE status='active' AND entity_type='party' AND entity_key = ?",
+            (entity_key,),
+        ).fetchone()
+        return str(r[0]) if r else None
     return None
+
+
+def ensure_entities_allow_party(conn: sqlite3.Connection) -> bool:
+    """Recreate entities table with 'party' in CHECK constraint if missing. Returns True if recreated."""
+    row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='entities'"
+    ).fetchone()
+    if row is None:
+        return False
+    ddl = str(row[0] or "")
+    if "'party'" in ddl:
+        return False
+
+    cols_info = conn.execute("PRAGMA table_info(entities)").fetchall()
+    col_names = [str(c[1]) for c in cols_info]
+    has_priv = "private_address_key" in col_names
+    priv_col = "    private_address_key TEXT DEFAULT '',\n" if has_priv else ""
+    col_list = ", ".join(col_names)
+
+    def _run_recreate() -> None:
+        conn.execute(
+            f"""
+            CREATE TABLE entities__new (
+                entity_id TEXT PRIMARY KEY,
+                entity_type TEXT NOT NULL CHECK (
+                    entity_type IN ('corporation', 'political_org', 'unidentified_corp', 'politician', 'individual', 'party')
+                ),
+                canonical_name TEXT NOT NULL,
+                entity_key TEXT NOT NULL DEFAULT '',
+                prefecture TEXT NOT NULL DEFAULT '',
+                pref_code TEXT NOT NULL DEFAULT '00',
+                occupation TEXT NOT NULL DEFAULT '',
+                diet_member_id TEXT DEFAULT '',
+                corporate_number TEXT DEFAULT '',
+{priv_col}                status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'merged')),
+                merged_into_id TEXT DEFAULT '',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(f"INSERT INTO entities__new ({col_list}) SELECT {col_list} FROM entities")
+        conn.execute("DROP TABLE entities")
+        conn.execute("ALTER TABLE entities__new RENAME TO entities")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_entities_type_key ON entities(entity_type, entity_key)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_entities_status ON entities(status)")
+
+    if conn.in_transaction:
+        _run_recreate()
+    else:
+        with conn:
+            _run_recreate()
+    return True
 
 
 def register_or_get_entity(
@@ -248,6 +310,7 @@ def register_or_get_entity(
 
     prefix_by_type = {
         "political_org": "D",
+        "party": "D",
         "unidentified_corp": "U",
         "politician": "M",
         "individual": "P",
@@ -439,3 +502,30 @@ def batch_promote_unidentified_corps(
         "promoted": promoted,
         "cascaded_rows": cascaded_rows,
     }
+
+
+def register_party_entity(
+    conn: sqlite3.Connection,
+    party_name: str,
+    official_name: str = "",
+    is_private: bool = True,
+) -> str:
+    """Register or retrieve a party-dedicated 'D' entity_id (never reusing HQ political_org IDs)."""
+    canonical = (official_name or "").strip() or (party_name or "").strip()
+    if not canonical:
+        raise ValueError("party_name or official_name must not be empty")
+    from ..cleansing.name import clean_name
+
+    ekey = clean_name(canonical).entity_key
+    if not ekey:
+        ekey = re.sub(r"[\s　]+", "", unicodedata.normalize("NFKC", canonical))
+    return register_or_get_entity(
+        conn,
+        entity_type="party",
+        canonical_name=canonical,
+        entity_key=ekey,
+        pref_code="00",
+        resolver=None,
+        corporate_number=None,
+        is_private=is_private,
+    )

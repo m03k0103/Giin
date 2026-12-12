@@ -14,6 +14,7 @@ from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 import unicodedata
 
 from download_seijishikin import strip_pdf_noise
+from . import keys
 from .cleansing.address import clean_address
 from .cleansing.name import clean_name
 from .entity_id.registry import init_entity_schema, register_or_get_entity
@@ -927,7 +928,7 @@ def _parse_pdf_metadata(
     raw_name = Path(file_name).name
     raw_stem = re.sub(r"__\d+$", "", Path(file_name).stem)
     norm = unicodedata.normalize("NFKC", raw_stem)
-    fiscal_year = "令和7年"
+    fiscal_year = "R7"
     jurisdiction_type = "national"
     pref_code = "00"
     org_part = raw_stem
@@ -939,7 +940,7 @@ def _parse_pdf_metadata(
     if soumu_entry is not None:
         has_org_in_filename = True
         rel_id = str(soumu_entry.get("release_id") or "")
-        fiscal_year = "令和6年" if "SS2025" in rel_id else "令和7年"
+        fiscal_year = "R6" if "SS2025" in rel_id else "R7"
         org_part = strip_pdf_noise(str(soumu_entry.get("org_name") or raw_stem))
         extra_meta = {
             "source_url": soumu_entry.get("source_url"),
@@ -958,11 +959,9 @@ def _parse_pdf_metadata(
         yr_tok, authority_tok, org_part = m_name.group(1), m_name.group(2), m_name.group(3)
         yr_norm = unicodedata.normalize("NFKC", yr_tok)
         auth_norm = unicodedata.normalize("NFKC", authority_tok)
-        if yr_norm.isdigit():
-            yr_num = int(yr_norm)
-            if yr_num >= 2019:
-                fiscal_year = f"令和{yr_num - 2018}年"
-        else:
+        try:
+            fiscal_year = keys.fiscal_year_code(yr_norm)
+        except ValueError:
             fiscal_year = yr_norm
         if auth_norm in PREF_NAME_TO_CODE:
             pref_code = PREF_NAME_TO_CODE[auth_norm]

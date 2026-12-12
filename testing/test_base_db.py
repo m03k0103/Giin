@@ -232,11 +232,11 @@ class BaseDbTest(unittest.TestCase):
             self.assertEqual(len(rows3), 2)
 
     def test_fiscal_year_inference_and_summary_consistency_validators(self):
-        # 2025 PDFs map to 令和7年
+        # 2025 PDFs map to R7
         meta25 = _parse_pdf_metadata("2025_総務省_新時代政策研究会(髙市 早苗).pdf")
-        self.assertEqual(meta25["fiscal_year"], "令和7年")
+        self.assertEqual(meta25["fiscal_year"], "R7")
         meta25_pref = _parse_pdf_metadata("2025_奈良県_高市早苗連合後援会.pdf")
-        self.assertEqual(meta25_pref["fiscal_year"], "令和7年")
+        self.assertEqual(meta25_pref["fiscal_year"], "R7")
 
         # Valid Form 2 & Form 13 produce no mismatch flags
         self.assertEqual(
