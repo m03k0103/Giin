@@ -563,6 +563,36 @@ def _audit_master_dbs(
                 f"[AUDIT-FAIL] Public R6 count changed: expected={expected_pub_r6_reports}, actual={by_fy.get('R6', 0)}"
             )
 
+        # 4. pdf_url integrity gate (never leak local paths into reports.pdf_url)
+        pdf_url_stats: Dict[str, Dict[str, int]] = {}
+        for label, conn_chk in (("private", priv), ("public", pub)):
+            leaked_url_cnt = int(
+                conn_chk.execute(
+                    "SELECT COUNT(*) FROM reports WHERE COALESCE(pdf_url,'') <> '' AND pdf_url NOT LIKE 'http%'"
+                ).fetchone()[0]
+            )
+            if leaked_url_cnt > 0:
+                raise AssertionError(
+                    f"[AUDIT-FAIL] Local path leaked into {label}.reports.pdf_url: {leaked_url_cnt}"
+                )
+            empty_url_cnt = int(
+                conn_chk.execute(
+                    "SELECT COUNT(*) FROM reports WHERE TRIM(COALESCE(pdf_url,'')) = ''"
+                ).fetchone()[0]
+            )
+            if empty_url_cnt > 0:
+                print(f"[AUDIT-WARN] {label}.reports has {empty_url_cnt} empty pdf_url row(s)", flush=True)
+            http_url_cnt = int(
+                conn_chk.execute(
+                    "SELECT COUNT(*) FROM reports WHERE pdf_url LIKE 'http%'"
+                ).fetchone()[0]
+            )
+            pdf_url_stats[label] = {
+                "http": http_url_cnt,
+                "empty": empty_url_cnt,
+                "non_http": leaked_url_cnt,
+            }
+
         eid_cov = {
             "organizations": pub.execute("SELECT COUNT(*), SUM(CASE WHEN TRIM(COALESCE(entity_id,''))!='' THEN 1 ELSE 0 END) FROM organizations").fetchone(),
             "donors": pub.execute("SELECT COUNT(*), SUM(CASE WHEN TRIM(COALESCE(entity_id,''))!='' THEN 1 ELSE 0 END) FROM donors").fetchone(),
@@ -575,6 +605,7 @@ def _audit_master_dbs(
             "non_standard_org_category": int(non_std),
             "private_reports_by_fy": priv_by_fy,
             "reports_by_fy": by_fy,
+            "reports_pdf_url_stats": pdf_url_stats,
             "income_details_count": int(pub.execute("SELECT COUNT(*) FROM income_details").fetchone()[0]),
             "expense_details_count": int(pub.execute("SELECT COUNT(*) FROM expense_details").fetchone()[0]),
             "entity_id_coverage": {k: {"total": int(v[0]), "populated": int(v[1] or 0)} for k, v in eid_cov.items()},
