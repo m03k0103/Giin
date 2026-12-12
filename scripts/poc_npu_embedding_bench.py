@@ -104,11 +104,13 @@ def load_dataset(
     return org_rows, donor_rows
 
 
-def tokenize_texts(tokenizer_json: Path, texts: Sequence[str], seq_len: int) -> Tuple[np.ndarray, np.ndarray]:
+def tokenize_texts(
+    tokenizer_json: Path, texts: Sequence[str], seq_len: int, prefix: str = "query: "
+) -> Tuple[np.ndarray, np.ndarray]:
     tok = Tokenizer.from_file(str(tokenizer_json))
     tok.enable_truncation(max_length=seq_len)
     tok.enable_padding(length=seq_len, pad_id=1)
-    prefixed = [f"passage: {t}" for t in texts]
+    prefixed = [f"{prefix}{t}" for t in texts]
     encoded = tok.encode_batch(prefixed)
     input_ids = np.array([e.ids for e in encoded], dtype=np.int64)
     attention_mask = np.array([e.attention_mask for e in encoded], dtype=np.int64)
@@ -384,6 +386,11 @@ def main() -> None:
     parser.add_argument("--cache-dir", default=str(DEFAULT_CACHE_DIR))
     parser.add_argument("--org-limit", type=int, default=10000)
     parser.add_argument("--seq-len", type=int, default=64)
+    parser.add_argument(
+        "--prefix",
+        default="query: ",
+        help="Prefix for multilingual-e5 inputs (default: 'query: ' per model card FAQ for similarity tasks)",
+    )
     parser.add_argument("--batch-sizes", default="1,16")
     parser.add_argument("--devices", default="ort_cpu,ov_cpu,ov_gpu,ov_npu", help="Comma-separated backends")
     parser.add_argument("--skip-part-b", action="store_true", help="Skip Part B candidate extraction")
@@ -412,9 +419,9 @@ def main() -> None:
     print(f"Loaded organizations={len(org_rows)}, non-individual donors={len(donor_rows)}", flush=True)
 
     t_tok0 = time.perf_counter()
-    org_ids, org_mask = tokenize_texts(tok_json, [r["name"] for r in org_rows], args.seq_len)
+    org_ids, org_mask = tokenize_texts(tok_json, [r["name"] for r in org_rows], args.seq_len, prefix=args.prefix)
     tok_sec = time.perf_counter() - t_tok0
-    print(f"Tokenized {len(org_rows)} org names (seq_len={args.seq_len}) in {tok_sec:.3f}s", flush=True)
+    print(f"Tokenized {len(org_rows)} org names (seq_len={args.seq_len}, prefix={args.prefix!r}) in {tok_sec:.3f}s", flush=True)
 
     cache_root = Path(args.cache_dir)
     cache_root.mkdir(parents=True, exist_ok=True)
@@ -504,7 +511,9 @@ def main() -> None:
         best_run = min(npu_runs, key=lambda x: x["encode_sec"]) if npu_runs else (runs[0] if runs else None)
         if best_run is not None:
             print(f"Part B using {best_run['name']} embeddings for candidate extraction...", flush=True)
-            donor_ids, donor_mask = tokenize_texts(tok_json, [r["name"] for r in donor_rows], args.seq_len)
+            donor_ids, donor_mask = tokenize_texts(
+                tok_json, [r["name"] for r in donor_rows], args.seq_len, prefix=args.prefix
+            )
             if npu_runs:
                 core_partb = ov.Core()
                 core_partb.set_property({"CACHE_DIR": str(cache_root / best_run["name"])})
@@ -541,6 +550,7 @@ def main() -> None:
         "openvino_version": ov.__version__,
         "available_devices": avail,
         "model": "intfloat/multilingual-e5-small",
+        "prefix": args.prefix,
         "seq_len": args.seq_len,
         "org_count": len(org_rows),
         "donor_non_individual_count": len(donor_rows),
