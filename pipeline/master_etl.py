@@ -1327,6 +1327,7 @@ def sync_base_db_to_master_db(
         "expense_other_aggregates": 0,
         "entities_copied": 0,
         "politicians_with_entity_id": 0,
+        "missing_source_url": 0,
     }
 
     seijishikin_overrides_map = _load_seijishikin_overrides_map(overrides_dir)
@@ -1474,7 +1475,24 @@ def sync_base_db_to_master_db(
                 pf_list = pf_by_uid.get(uid) or []
                 rep_pf = pf_list[0] if pf_list else None
                 local_pdf = str(rep_pf["file_path"] or "") if rep_pf else ""
-                pdf_url = str(rep_pf["source_pdf_url"] or "") if (rep_pf and rep_pf["source_pdf_url"]) else local_pdf
+                pdf_url = ""
+                for pfi in pf_list:
+                    cand_url = str(pfi.get("source_pdf_url") or "").strip()
+                    if cand_url.startswith(("http://", "https://")):
+                        pdf_url = cand_url
+                        break
+                if not pdf_url:
+                    from .base_db import lookup_download_list_url
+                    for pfi in pf_list:
+                        cand_path = str(pfi.get("file_path") or "").strip()
+                        if cand_path:
+                            pdf_url = lookup_download_list_url(cand_path)
+                            if pdf_url:
+                                break
+                if not pdf_url:
+                    stats["missing_source_url"] += 1
+                    if stats["missing_source_url"] <= 20:
+                        print(f"[WARN] missing source_pdf_url: {org_name} {local_pdf}", flush=True)
                 src_pdf = pfdb.extract_pdf_filename(local_pdf, pdf_url) or f"{org_name}.pdf"
                 org_src_pdf = pfdb.extract_org_pdf_filename(pdf_url, local_pdf) or src_pdf
                 cand_pdf_names = [src_pdf, org_src_pdf]

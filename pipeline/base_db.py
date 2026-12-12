@@ -4,6 +4,7 @@
 import csv
 from datetime import datetime, timezone
 import json
+import ntpath
 import os
 from pathlib import Path
 import re
@@ -865,6 +866,59 @@ def _get_soumu_index_meta_by_filename() -> Dict[str, Dict[str, Any]]:
     return mapping
 
 
+_DOWNLOAD_LIST_URL_CACHE: Optional[Dict[str, str]] = None
+
+
+def _get_download_list_url_by_filename(reports_dir: Optional[Path] = None) -> Dict[str, str]:
+    """Lazily load Reports/*_download_list.csv keyed by filename / basename(save_path) -> download URL."""
+    global _DOWNLOAD_LIST_URL_CACHE
+    use_cache = reports_dir is None
+    if use_cache and _DOWNLOAD_LIST_URL_CACHE is not None:
+        return _DOWNLOAD_LIST_URL_CACHE
+
+    target_dir = reports_dir if reports_dir is not None else (Path(__file__).resolve().parent.parent / "Reports")
+    mapping: Dict[str, str] = {}
+    if target_dir.exists():
+        for csv_path in sorted(target_dir.glob("*_download_list.csv")):
+            try:
+                with open(csv_path, "r", encoding="utf-8-sig", newline="") as f:
+                    for row in csv.DictReader(f):
+                        url = str(row.get("ダウンロードURL") or "").strip()
+                        if not url.startswith(("http://", "https://")):
+                            continue
+                        saved_name = str(row.get("保存ファイル名") or "").strip()
+                        if saved_name:
+                            mapping.setdefault(saved_name, url)
+                        saved_path = str(row.get("保存先パス") or "").strip()
+                        if saved_path:
+                            base_name = ntpath.basename(saved_path)
+                            if base_name:
+                                mapping.setdefault(base_name, url)
+            except Exception:
+                continue
+
+    if use_cache:
+        _DOWNLOAD_LIST_URL_CACHE = mapping
+    return mapping
+
+
+def lookup_download_list_url(file_name: str, reports_dir: Optional[Path] = None) -> str:
+    """Resolve an official HTTP(S) PDF URL from Reports/*_download_list.csv by filename."""
+    raw = str(file_name or "").strip()
+    if not raw:
+        return ""
+    mapping = _get_download_list_url_by_filename(reports_dir=reports_dir)
+    base = ntpath.basename(raw)
+    if base in mapping:
+        return mapping[base]
+    p = Path(base)
+    clean_stem = re.sub(r"__\d+$", "", p.stem)
+    stripped = f"{clean_stem}{p.suffix}"
+    if stripped in mapping:
+        return mapping[stripped]
+    return ""
+
+
 def _parse_pdf_metadata(
     file_name: str,
     sibling_stems: Optional[Sequence[str]] = None,
@@ -893,6 +947,10 @@ def _parse_pdf_metadata(
             "index_office_type": soumu_entry.get("office_type"),
             "index_org_category": soumu_entry.get("org_category"),
         }
+    else:
+        dl_url = lookup_download_list_url(raw_name)
+        if dl_url:
+            extra_meta["source_url"] = dl_url
 
     m_name = None if soumu_entry is not None else re.match(r"^(\d{4}|令和\d+年)_([^_]+)_(.+)$", raw_stem)
     if m_name:
