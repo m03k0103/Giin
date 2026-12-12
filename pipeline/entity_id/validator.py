@@ -3,6 +3,8 @@
 
 import re
 
+# Note: 'D' prefix is shared with political parties (entity_type='party');
+# semantic distinction between political_org and party is stored in entities.entity_type.
 _ENTITY_TYPE_BY_PREFIX = {
     "D": "political_org",
     "U": "unidentified_corp",
