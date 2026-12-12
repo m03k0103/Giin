@@ -316,6 +316,7 @@ def run_gate2_backend_and_parser_tests():
             'test_master_etl.py',
             'test_base_db.py',
             'test_entity_registry_party.py',
+            'test_core_ssot.py',
         ):
             # cv2 / pypdfium2 / requests 等が .venv 側に導入されている場合を優先利用
             try:

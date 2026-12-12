@@ -1,0 +1,294 @@
+# -*- coding: utf-8 -*-
+"""Tests for Stage 2 SSoT: entity_clusters, build_core, exporters, and Stage 2 audits."""
+
+import json
+from pathlib import Path
+import sqlite3
+import sys
+import tempfile
+import unittest
+
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+from pipeline.base_db import init_base_db_schema
+from pipeline.cleansing.abr_geocoder import ParsedAddressParts
+from pipeline.core_etl import build_core
+from pipeline.core_schema import init_core_schema
+from pipeline.entity_id.registry import (
+    merge_entities_cluster,
+    register_or_get_entity,
+    resolve_unique_entity_id,
+    sync_clusters_from_entities,
+)
+from pipeline.exporters import audit_ssot_and_public_db, export_donors_js, export_public_db
+
+
+class _StubAddrResolver:
+    def resolve(self, compact_addr: str) -> ParsedAddressParts:
+        s = compact_addr or ""
+        if "東京都" in s:
+            return ParsedAddressParts("東京都", "千代田区", "", s)
+        if "山口県" in s:
+            return ParsedAddressParts("山口県", "下関市", "", s)
+        return ParsedAddressParts("", "", "", s)
+
+
+class TestCoreSsot(unittest.TestCase):
+    def test_entity_clusters_1hop_merge_keeps_detail_immutable(self) -> None:
+        conn = sqlite3.connect(":memory:")
+        try:
+            init_base_db_schema(conn)
+            init_core_schema(conn)
+            eid_org = register_or_get_entity(
+                conn, entity_type="political_org", canonical_name="テスト団体", entity_key="テスト団体", pref_code="13"
+            )
+            eid_u1 = register_or_get_entity(
+                conn, entity_type="corporation", canonical_name="株式会社テストA", entity_key="株式会社テストa", prefecture="東京都"
+            )
+            eid_u2 = register_or_get_entity(
+                conn, entity_type="corporation", canonical_name="テストA株式会社", entity_key="テストa株式会社", prefecture="東京都"
+            )
+            eid_corp = register_or_get_entity(
+                conn,
+                entity_type="corporation",
+                canonical_name="株式会社テストA",
+                entity_key="株式会社テストa",
+                prefecture="東京都",
+                corporate_number="5010001000001",
+            )
+            # First-allocated U1 keeps its unique_entity_id even when corporate number resolves it!
+            self.assertEqual(resolve_unique_entity_id(conn, eid_corp), eid_u1)
+
+            conn.execute(
+                "INSERT INTO core_organizations(entity_id, org_name, org_category, pref_code) VALUES (?, 'テスト団体', '資金管理団体', '13')",
+                (eid_org,),
+            )
+            conn.execute(
+                "INSERT INTO core_reports(report_uid, org_entity_id, fiscal_year, fiscal_year_label) VALUES (100, ?, 'R7', '令和7年')",
+                (eid_org,),
+            )
+            conn.execute(
+                """
+                INSERT INTO core_income_lines(
+                    line_uid, report_uid, form_no, donor_entity_id, donor_type, category, payer_name, amount, is_other_aggregate
+                ) VALUES ('100-07-1', 100, 7, ?, '法人その他の団体', '法人その他の団体', '株式会社テストA', 100000, 0)
+                """,
+                (eid_u1,),
+            )
+            conn.execute(
+                """
+                INSERT INTO core_expense_lines(
+                    line_uid, report_uid, form_no, expense_group, category, payee_name, recipient_type, payee_entity_id, amount, is_other_aggregate
+                ) VALUES ('100-15-1', 100, 15, '政治活動費', '組織活動費', 'テストA株式会社', '法人その他の団体', ?, 50000, 0)
+                """,
+                (eid_u2,),
+            )
+
+            # Merge U2 -> U1 via 1-hop cluster update; raw detail entity_id must stay immutable
+            res_merge = merge_entities_cluster(conn, eid_u1, eid_u2, reason="manual_dedup")
+            self.assertGreaterEqual(res_merge["reassigned_entities"], 1)
+
+            raw_inc = conn.execute("SELECT donor_entity_id FROM core_income_lines WHERE line_uid='100-07-1'").fetchone()[0]
+            raw_exp = conn.execute("SELECT payee_entity_id FROM core_expense_lines WHERE line_uid='100-15-1'").fetchone()[0]
+            self.assertEqual(raw_inc, eid_u1)
+            self.assertEqual(raw_exp, eid_u2)  # NOT rewritten
+
+            pub_inc = conn.execute("SELECT donor_unique_entity_id FROM v_public_income_lines WHERE line_uid='100-07-1'").fetchone()[0]
+            pub_exp = conn.execute("SELECT payee_unique_entity_id FROM v_public_expense_lines WHERE line_uid='100-15-1'").fetchone()[0]
+            self.assertEqual(pub_inc, eid_u1)
+            self.assertEqual(pub_exp, eid_u1)
+
+            redir = conn.execute(
+                "SELECT new_unique_entity_id FROM v_public_unique_entity_redirects WHERE old_unique_entity_id=?",
+                (eid_u2,),
+            ).fetchone()
+            self.assertEqual(redir[0], eid_u1)
+        finally:
+            conn.close()
+
+    def test_build_core_and_exporters_e2e_r7_only_and_zero_empty_eids(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tdir = Path(td)
+            base_db = str(tdir / "base.db")
+            pub_db = str(tdir / "public.db")
+            donors_js = str(tdir / "donors.js")
+            data_js = str(tdir / "data.js")
+            member_db_js = str(tdir / "member_name_db.json")
+            pages_csv = str(tdir / "pages.csv")
+
+            Path(data_js).write_text(
+                "window.DIET_DATA = "
+                + json.dumps(
+                    {
+                        "members": [
+                            {
+                                "id": "001",
+                                "name": "林 芳正",
+                                "furigana": "はやし よしまさ",
+                                "house": "衆議院",
+                                "party": "自民",
+                                "birthplace": "山口県",
+                                "elections": 5,
+                                "gender": "男性",
+                                "profile_url": "https://example.com/001",
+                            },
+                            {
+                                "id": "103",
+                                "name": "鬼木 誠",
+                                "furigana": "おにき まこと",
+                                "house": "衆議院",
+                                "party": "自民",
+                                "birthplace": "福岡県",
+                                "elections": 5,
+                                "gender": "男性",
+                                "profile_url": "https://example.com/103",
+                            },
+                            {
+                                "id": "526",
+                                "name": "鬼木 誠",
+                                "furigana": "おにき まこと",
+                                "house": "参議院",
+                                "party": "立憲",
+                                "birthplace": "福岡県",
+                                "elections": 2,
+                                "gender": "男性",
+                                "profile_url": "https://example.com/526",
+                            },
+                        ]
+                    },
+                    ensure_ascii=False,
+                )
+                + ";\n",
+                encoding="utf-8",
+            )
+            Path(member_db_js).write_text(
+                json.dumps({"lookup_index": {}, "meta": {}}, ensure_ascii=False),
+                encoding="utf-8",
+            )
+            Path(pages_csv).write_text(
+                "都道府県,年度,区分,URL,遷移ルール,備考\n東京都,令和7年,直リンク,https://example.com/tokyo,DIRECT,\n",
+                encoding="utf-8-sig",
+            )
+
+            conn = sqlite3.connect(base_db)
+            try:
+                init_base_db_schema(conn)
+                org_hq_eid = register_or_get_entity(
+                    conn, entity_type="political_org", canonical_name="自由民主党本部", entity_key="自由民主党本部", pref_code="00"
+                )
+                org_r7_eid = register_or_get_entity(
+                    conn, entity_type="political_org", canonical_name="林芳正を支える会", entity_key="林芳正を支える会", pref_code="00"
+                )
+                org_r6_eid = register_or_get_entity(
+                    conn, entity_type="political_org", canonical_name="旧R6テスト団体", entity_key="旧r6テスト団体", pref_code="13"
+                )
+                donor_eid = register_or_get_entity(
+                    conn, entity_type="individual", canonical_name="山田 太郎", entity_key="山田太郎", prefecture="東京都", address_key="東京都千代田区1-1"
+                )
+
+                conn.execute(
+                    """
+                    INSERT INTO base_reports(report_uid, fiscal_year, pref_code, jurisdiction_type, report_group_key, org_name_listed, org_entity_id, filing_type, revision_no, is_active, created_at, updated_at)
+                    VALUES (1, 'R7', '00', 'national', 'R7|00|自由民主党本部|regular|0', '自由民主党本部', ?, 'regular', 0, 1, 'now', 'now')
+                    """,
+                    (org_hq_eid,),
+                )
+                conn.execute(
+                    """
+                    INSERT INTO base_reports(report_uid, fiscal_year, pref_code, jurisdiction_type, report_group_key, org_name_listed, org_entity_id, filing_type, revision_no, is_active, created_at, updated_at)
+                    VALUES (2, 'R7', '00', 'national', 'R7|00|林芳正を支える会|regular|0', '林芳正を支える会', ?, 'regular', 0, 1, 'now', 'now')
+                    """,
+                    (org_r7_eid,),
+                )
+                conn.execute(
+                    """
+                    INSERT INTO base_reports(report_uid, fiscal_year, pref_code, jurisdiction_type, report_group_key, org_name_listed, org_entity_id, filing_type, revision_no, is_active, created_at, updated_at)
+                    VALUES (3, 'R6', '13', 'prefecture', 'R6|13|旧R6テスト団体|regular|0', '旧R6テスト団体', ?, 'regular', 0, 1, 'now', 'now')
+                    """,
+                    (org_r6_eid,),
+                )
+                for fid, uid, path, url in (
+                    (1, 1, r"D:\dev\Giin\Reports\2025\hq.pdf", "https://example.com/hq.pdf"),
+                    (2, 2, r"D:\dev\Giin\Reports\2025\hayashi.pdf", "https://example.com/hayashi.pdf"),
+                    (3, 3, r"D:\dev\Giin\Reports\2024\old.pdf", "https://example.com/old.pdf"),
+                ):
+                    conn.execute(
+                        "INSERT INTO pdf_files(file_id, report_uid, part_no, total_parts, file_path, file_hash, total_pages, source_pdf_url, registered_at) VALUES (?, ?, 1, 1, ?, 'h', 1, ?, 'now')",
+                        (fid, uid, path, url),
+                    )
+                    conn.execute(
+                        "INSERT INTO page_jobs(job_id, file_id, page_no, form_no, status, updated_at) VALUES (?, ?, 1, 1, 'done', 'now')",
+                        (fid, fid),
+                    )
+
+                conn.execute(
+                    "INSERT INTO form_01_cover(report_uid, file_id, job_id, page_no, row_index, extracted_at, org_name_raw, is_cat_other) VALUES (1, 1, 1, 1, 0, 'now', '自由民主党本部', 1)"
+                )
+                conn.execute(
+                    "INSERT INTO form_01_cover(report_uid, file_id, job_id, page_no, row_index, extracted_at, org_name_raw, is_diet_clause_1, diet_candidate_name) VALUES (2, 2, 2, 1, 0, 'now', '林芳正を支える会', 1, '林 芳正')"
+                )
+                conn.execute(
+                    "INSERT INTO form_02_summary(report_uid, file_id, job_id, page_no, row_index, extracted_at, total_income, income_current_year, total_expense, carry_over_prev, carry_over_next) VALUES (1, 1, 1, 1, 0, 'now', 1000, 1000, 0, 0, 1000)"
+                )
+                conn.execute(
+                    "INSERT INTO form_02_summary(report_uid, file_id, job_id, page_no, row_index, extracted_at, total_income, income_current_year, total_expense, carry_over_prev, carry_over_next) VALUES (2, 2, 2, 1, 0, 'now', 200000, 200000, 120000, 0, 80000)"
+                )
+                # Known donor entity_id, empty entity_id with named donor, and unnamed donor
+                conn.execute(
+                    "INSERT INTO form_07_donations(report_uid, file_id, job_id, page_no, row_index, extracted_at, row_kind, donor_category, donor_name_raw, amount, address_raw, prefecture, entity_id) VALUES (2, 2, 2, 2, 0, 'now', 'detail', '個人', '山田 太郎', 100000, '東京都千代田区1-1', '東京都', ?)",
+                    (donor_eid,),
+                )
+                conn.execute(
+                    "INSERT INTO form_07_donations(report_uid, file_id, job_id, page_no, row_index, extracted_at, row_kind, donor_category, donor_name_raw, amount, address_raw, prefecture, entity_id) VALUES (2, 2, 2, 2, 1, 'now', 'detail', '法人その他の団体', '株式会社サンプル', 80000, '東京都港区1-2', '東京都', NULL)"
+                )
+                conn.execute(
+                    "INSERT INTO form_07_donations(report_uid, file_id, job_id, page_no, row_index, extracted_at, row_kind, donor_category, donor_name_raw, amount, entity_id) VALUES (2, 2, 2, 2, 2, 'now', 'detail', '個人', '', 20000, NULL)"
+                )
+                # Expense with empty entity_id -> auto-allocated
+                conn.execute(
+                    "INSERT INTO form_15_political_expenses(report_uid, file_id, job_id, page_no, row_index, extracted_at, row_kind, item_category, purpose_raw, amount, payee_name_raw, address_raw, prefecture, entity_id) VALUES (2, 2, 2, 3, 0, 'now', 'detail', '組織活動費', '会場費', 120000, 'サンプルホテル株式会社', '東京都千代田区2-2', '東京都', NULL)"
+                )
+                conn.commit()
+
+                pre_eids = {r[0] for r in conn.execute("SELECT entity_id FROM entities").fetchall()}
+                stats = build_core(
+                    conn,
+                    fiscal_years=("R7",),
+                    data_js_path=data_js,
+                    pages_csv_path=pages_csv,
+                    member_db_path=member_db_js,
+                    overrides_dir=str(tdir / "empty_overrides"),
+                    address_resolver=_StubAddrResolver(),
+                    progress_every=0,
+                )
+                self.assertEqual(stats["reports_synced"], 2)  # R6 discarded!
+                self.assertEqual(stats["hq_links"], 1)
+                self.assertGreaterEqual(stats["counterparty_entities_allocated"], 2)
+                self.assertEqual(stats["synthetic_unknown_aggregates"], 1)
+            finally:
+                conn.close()
+
+            export_public_db(base_db, pub_db)
+            donors_info = export_donors_js(base_db, donors_js, fiscal_year="R7")
+            self.assertEqual(donors_info["available_years"], ["令和7年"])
+            self.assertEqual(donors_info["donor_count"], 2)
+
+            audit = audit_ssot_and_public_db(base_db, pub_db, pre_entity_ids=pre_eids)
+            self.assertEqual(audit["public_reports"], 2)
+            self.assertEqual(audit["hq_links_count"], 1)
+
+            # Party entity_id is distinct from HQ org entity_id
+            chk = sqlite3.connect(pub_db)
+            hq_row = chk.execute(
+                "SELECT p.unique_entity_id, o.unique_entity_id, l.is_headquarters FROM org_party_links l JOIN parties p ON p.unique_entity_id=l.party_unique_entity_id JOIN organizations o ON o.unique_entity_id=l.org_unique_entity_id WHERE o.org_name='自由民主党本部'"
+            ).fetchone()
+            self.assertIsNotNone(hq_row)
+            self.assertNotEqual(hq_row[0], hq_row[1])
+            self.assertEqual(hq_row[2], 1)
+            chk.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

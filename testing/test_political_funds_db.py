@@ -393,6 +393,91 @@ class TestPoliticalFundsDb(unittest.TestCase):
             self.skipTest('public db not present')
         conn = sqlite3.connect(pfdb.DEFAULT_PUBLIC_DB_PATH)
         try:
+            tables = {
+                r[0]
+                for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+            }
+            report_cols = {
+                r[1]
+                for r in conn.execute("PRAGMA table_info(reports)").fetchall()
+            }
+            if 'income_lines' in tables and 'report_uid' in report_cols:
+                # 新 SSoT 公開 DB スキーマ検証 (R7-only, unique_entity_id, 個人情報保護)
+                r6_cnt = conn.execute(
+                    "SELECT COUNT(*) FROM reports WHERE fiscal_year = 'R6'"
+                ).fetchone()[0]
+                self.assertEqual(r6_cnt, 0, f'SSoT public.db に R6 行が残存しています: {r6_cnt}')
+
+                for col in (
+                    'carry_over_prev', 'income_current_year', 'total_income',
+                    'total_expense', 'carry_over_next', 'grant_expense_total',
+                ):
+                    bad = conn.execute(
+                        f"SELECT report_uid, {col} FROM reports WHERE {col} IS NOT NULL AND typeof({col}) NOT IN ('integer', 'real')"
+                    ).fetchall()
+                    self.assertEqual(bad, [], f'reports.{col} に非数値が含まれています: {bad[:5]}')
+
+                bad_inc_amt = conn.execute(
+                    "SELECT line_uid, amount FROM income_lines WHERE typeof(amount) NOT IN ('integer', 'real') OR amount <= 0"
+                ).fetchall()
+                self.assertEqual(bad_inc_amt, [], f'income_lines.amount 不正: {bad_inc_amt[:5]}')
+
+                bad_exp_amt = conn.execute(
+                    "SELECT line_uid, amount FROM expense_lines WHERE typeof(amount) NOT IN ('integer', 'real') OR amount <= 0"
+                ).fetchall()
+                self.assertEqual(bad_exp_amt, [], f'expense_lines.amount 不正: {bad_exp_amt[:5]}')
+
+                for tbl in ('income_lines', 'expense_lines'):
+                    bad_dates = [
+                        (r[0], r[1])
+                        for r in conn.execute(
+                            f"SELECT line_uid, transaction_date FROM {tbl} WHERE transaction_date IS NOT NULL AND transaction_date != ''"
+                        )
+                        if not pfdb.STRICT_DATE_RE.fullmatch(r[1])
+                    ]
+                    self.assertEqual(bad_dates, [], f'{tbl}.transaction_date に不正日付が含まれています: {bad_dates[:10]}')
+
+                for tbl in ('organizations', 'org_politician_links', 'reports', 'income_lines', 'expense_lines'):
+                    cols = [r[1] for r in conn.execute(f'PRAGMA table_info({tbl})')]
+                    self.assertIn('source_pdf_name', cols)
+                    self.assertIn('org_source_pdf_name', cols)
+                    filled = conn.execute(f"SELECT COUNT(*) FROM {tbl} WHERE source_pdf_name IS NOT NULL AND source_pdf_name != ''").fetchone()[0]
+                    self.assertGreater(filled, 0, f'{tbl}.source_pdf_name が空です')
+                    filled_org = conn.execute(f"SELECT COUNT(*) FROM {tbl} WHERE org_source_pdf_name IS NOT NULL AND org_source_pdf_name != ''").fetchone()[0]
+                    self.assertGreater(filled_org, 0, f'{tbl}.org_source_pdf_name が空です')
+
+                empty_inc = conn.execute(
+                    "SELECT COUNT(*) FROM income_lines WHERE is_other_aggregate = 0 AND COALESCE(donor_unique_entity_id, '') = ''"
+                ).fetchone()[0]
+                self.assertEqual(empty_inc, 0)
+                empty_exp = conn.execute(
+                    "SELECT COUNT(*) FROM expense_lines WHERE is_other_aggregate = 0 AND COALESCE(payee_unique_entity_id, '') = ''"
+                ).fetchone()[0]
+                self.assertEqual(empty_exp, 0)
+
+                for tbl in ('income_lines', 'expense_lines'):
+                    t_cols = {r[1] for r in conn.execute(f'PRAGMA table_info({tbl})')}
+                    self.assertIn('office_address', t_cols)
+                    for forbidden in ('full_address', 'payer_address', 'payee_address', 'private_address_key', 'donor_entity_id', 'payee_entity_id'):
+                        self.assertNotIn(forbidden, t_cols)
+                ent_cols = {r[1] for r in conn.execute('PRAGMA table_info(entities)')}
+                for forbidden in ('full_address', 'payer_address', 'payee_address', 'private_address_key', 'entity_id'):
+                    self.assertNotIn(forbidden, ent_cols)
+
+                indiv_income_addr = conn.execute(
+                    "SELECT COUNT(*) FROM income_lines WHERE donor_type='個人' AND COALESCE(office_address, '') != ''"
+                ).fetchone()[0]
+                self.assertEqual(indiv_income_addr, 0)
+                indiv_expense_addr = conn.execute(
+                    "SELECT COUNT(*) FROM expense_lines WHERE recipient_type='個人' AND COALESCE(office_address, '') != ''"
+                ).fetchone()[0]
+                self.assertEqual(indiv_expense_addr, 0)
+                corp_income_addr = conn.execute(
+                    "SELECT COUNT(*) FROM income_lines WHERE donor_type!='個人' AND COALESCE(office_address, '') != ''"
+                ).fetchone()[0]
+                self.assertGreater(corp_income_addr, 0)
+                return
+
             # 1) 数値項目チェック (reports 収支・寄附交付金 & income_details.amount & expense_details.amount)
             for col in (
                 'carry_over_prev', 'income_current_year', 'total_income',

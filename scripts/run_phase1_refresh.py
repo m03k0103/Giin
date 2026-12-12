@@ -49,6 +49,8 @@ from pipeline.cleansing.name import clean_name
 from pipeline.entity_id import LocalNtaCorporateResolver
 from pipeline.extractor import NdlOcrEngine, _looks_like_usable_text
 from pipeline.forms import parse_son1_cover_structured
+from pipeline.core_etl import build_core
+from pipeline.exporters import audit_ssot_and_public_db, export_donors_js, export_public_db
 from pipeline.master_etl import sync_base_db_to_master_db
 from run_batch import run_batch
 
@@ -674,7 +676,7 @@ def main() -> None:
     parser.add_argument(
         "--stage4-only",
         action="store_true",
-        help="Skip Stage 1-3 and re-run Stage 4 Master DB sync + audit from existing base.db (restoring backup_pre_drop65 private DB in production)",
+        help="Skip Stage 1-3 and re-run Stage 4 SSoT Core ETL + public DB / donors.js exports + audit from existing base.db",
     )
     args = parser.parse_args()
 
@@ -692,39 +694,25 @@ def main() -> None:
     work_dir.mkdir(parents=True, exist_ok=True)
 
     # Stage 0: Fail-Fast preflight & backup
-    print("[STAGE 0] Running Fail-Fast preflight checks (ABR / NTA / data.js / member_name_db)...", flush=True)
-    abr_res = AbrGeocoderResolver(mode="rest")
-    abr_res.preflight_check()
-    abr_res.close()
-    nta_res = LocalNtaCorporateResolver()
-    nta_res.preflight_check()
-    nta_res.close()
+    if args.stage4_only:
+        print("[STAGE 0] Checking data.js (--stage4-only skips ABR/NTA server preflight)...", flush=True)
+    else:
+        print("[STAGE 0] Running Fail-Fast preflight checks (ABR / NTA / data.js / member_name_db)...", flush=True)
+        abr_res = AbrGeocoderResolver(mode="rest")
+        abr_res.preflight_check()
+        abr_res.close()
+        nta_res = LocalNtaCorporateResolver()
+        nta_res.preflight_check()
+        nta_res.close()
     if not Path(pfdb.DEFAULT_DATA_JS).exists():
         raise FileNotFoundError(f"[FAIL-FAST] data.js not found: {pfdb.DEFAULT_DATA_JS}")
 
-    expected_r6: Optional[int] = None
-    expected_pub_r6: Optional[int] = None
     prod_pub = _GIIN_ROOT / "data" / "political_funds_public.db"
     prod_priv = _GIIN_ROOT / "data" / "private" / "political_funds_private.db"
-    backup_dir = _GIIN_ROOT / "data" / "private" / "backup_pre_drop65"
-    backup_priv = backup_dir / prod_priv.name
-    backup_pub = backup_dir / prod_pub.name
-    pub_ref = backup_pub if backup_pub.exists() else prod_pub
-    if pub_ref.exists():
-        c_pub_chk = sqlite3.connect(pub_ref)
-        expected_pub_r6 = int(c_pub_chk.execute("SELECT COUNT(*) FROM reports WHERE fiscal_year='R6'").fetchone()[0])
-        c_pub_chk.close()
+    backup_dir = _GIIN_ROOT / "data" / "private" / "backup_pre_ssot"
     if is_pilot:
-        master_priv = str(work_dir / "political_funds_private.db")
         master_pub = str(work_dir / "political_funds_public.db")
         donors_js = str(work_dir / "seijishikin_donors.js")
-        if prod_priv.exists() and not Path(master_priv).exists():
-            # Seed R6-only subset from existing private.db to test R6 preservation cleanly
-            shutil.copy2(prod_priv, master_priv)
-        if Path(master_priv).exists():
-            c_chk = sqlite3.connect(master_priv)
-            expected_r6 = int(c_chk.execute("SELECT COUNT(*) FROM reports WHERE fiscal_year='R6'").fetchone()[0])
-            c_chk.close()
     else:
         backup_dir.mkdir(parents=True, exist_ok=True)
         for src in (prod_priv, prod_pub):
@@ -732,16 +720,6 @@ def main() -> None:
                 dst = backup_dir / src.name
                 if not dst.exists():
                     shutil.copy2(src, dst)
-        if args.stage4_only:
-            if not backup_priv.exists():
-                raise FileNotFoundError(f"[FAIL-FAST] Required clean baseline backup not found for --stage4-only: {backup_priv}")
-            print(f"[STAGE 4] Restoring clean baseline {backup_priv} -> {prod_priv}...", flush=True)
-            shutil.copy2(backup_priv, prod_priv)
-        if prod_priv.exists():
-            c_chk = sqlite3.connect(prod_priv)
-            expected_r6 = int(c_chk.execute("SELECT COUNT(*) FROM reports WHERE fiscal_year='R6'").fetchone()[0])
-            c_chk.close()
-        master_priv = str(prod_priv)
         master_pub = str(prod_pub)
         donors_js = pfdb.DEFAULT_DONORS_JS_PATH
 
@@ -854,21 +832,17 @@ def main() -> None:
             )
         p2_elapsed = time.perf_counter() - t_p2
 
-    # Stage 4: Master DB two-layer sync + audit
-    print("[STAGE 4] Syncing Base DB -> Private/Public Master DB (replace_fy=['R7']) & auditing...", flush=True)
-    etl_stats = sync_base_db_to_master_db(
-        base_db_path=base_db,
-        private_db_path=master_priv,
-        public_db_path=master_pub,
-        donors_js_path=donors_js,
-        replace_fiscal_years=["R7"],
-    )
-    audit = _audit_master_dbs(
-        master_priv,
-        master_pub,
-        expected_r6_reports=expected_r6,
-        expected_pub_r6_reports=expected_pub_r6,
-    )
+    # Stage 4: SSoT core build + public DB / donors.js exports + audit (R7-only, no private.db)
+    print("[STAGE 4] Building SSoT core_* in base.db (R7-only) -> exporting public.db & donors.js & auditing...", flush=True)
+    core_conn = sqlite3.connect(base_db, timeout=60.0)
+    try:
+        pre_entity_ids = {r[0] for r in core_conn.execute("SELECT entity_id FROM entities").fetchall()}
+        etl_stats = build_core(core_conn, fiscal_years=("R7",))
+    finally:
+        core_conn.close()
+    etl_stats["public_db"] = export_public_db(base_db, master_pub)
+    etl_stats["donors_js"] = export_donors_js(base_db, donors_js, fiscal_year="R7")
+    audit = audit_ssot_and_public_db(base_db, master_pub, pre_entity_ids=pre_entity_ids)
 
     total_elapsed = time.perf_counter() - t_start
     total_pages_proc = int(p1_stats.get("processed_in_run", 0)) + int(p2_stats.get("processed_in_run", 0))
