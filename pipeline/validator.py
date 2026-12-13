@@ -212,7 +212,23 @@ def validate_page_rows(
     else:
         row_cands = [[] for _ in range(len(df))]
 
-    # Keep 'その他の寄附' / 'その他の支出' separate from 'この頁の小計' (which totals numbered detail rows only)
+    def _is_empty_table_header_row(idx: int) -> bool:
+        if row_cands[idx]:
+            return False
+        r = raw_rows[idx]
+        if r.get("date_str") or r.get("payer_or_payee"):
+            return False
+        lbl = re.sub(r"\s+", "", unicodedata.normalize("NFKC", str(r.get("item_name") or "")))
+        return (
+            not lbl
+            or lbl in ("行番号", "種類", "摘要", "金額", "借入先", "事業の種類")
+            or (bool(re.fullmatch(r"\(\d+\)[^0-9]*", lbl)) and len(lbl) <= 25)
+        )
+
+    is_header_mask = [_is_empty_table_header_row(i) for i in range(len(raw_rows))]
+
+    # Keep 'その他の寄附' / 'その他の支出' separate from 'この頁の小計' (which totals numbered detail rows only),
+    # and exclude empty table header rows so they don't abort multi-candidate subset-sum DFS.
     is_other_mask = [
         (str(r.get("row_kind") or "") == "other_aggregate")
         or (
@@ -224,8 +240,10 @@ def validate_page_rows(
         )
         for r in raw_rows
     ]
-    if page_total is not None and any(is_other_mask):
-        detail_indices = [i for i, is_oth in enumerate(is_other_mask) if not is_oth]
+    if page_total is not None and (any(is_other_mask) or any(is_header_mask)):
+        detail_indices = [
+            i for i in range(len(row_cands)) if not is_other_mask[i] and not is_header_mask[i]
+        ]
         detail_cands = [row_cands[i] for i in detail_indices]
         detail_resolved, total_matched = resolve_amounts_subset_sum(detail_cands, page_total) if detail_indices else ([], True)
         resolved_amounts: List[Optional[int]] = [None] * len(row_cands)
@@ -247,7 +265,7 @@ def validate_page_rows(
         conf = float(rec["confidence"])
         if conf < min_confidence:
             any_low_conf = True
-        if amt is None and not is_other_mask[idx]:
+        if amt is None and not is_other_mask[idx] and not is_header_mask[idx]:
             any_missing_amount = True
         row_out: Dict[str, Any] = {
             "section_type": rec["section_type"],

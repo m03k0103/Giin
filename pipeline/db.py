@@ -14,6 +14,8 @@ import pypdfium2 as pdfium
 
 from .io_utils import utc_now_iso as _utc_now
 
+COUNTERPARTY_FORM_NOS = frozenset({4, 5, 7, 8, 11, 12, 14, 15, 16})
+
 
 def _fmt_duration(seconds: float) -> str:
     sec = max(0, int(round(seconds)))
@@ -532,7 +534,9 @@ def commit_page_result(
             params.append(1 if is_skipped else 0)
         params.append(job_id)
         conn.execute(f"UPDATE page_jobs SET {', '.join(set_clauses)} WHERE job_id = ?", params)
-        if has_enriched and not is_skipped:
+        if has_enriched and not is_skipped and (
+            detected_form_no is None or int(detected_form_no) in COUNTERPARTY_FORM_NOS
+        ):
             conn.execute("UPDATE pdf_files SET is_enriched = 0 WHERE file_id = ?", (file_id,))
     return len(row_tuples)
 

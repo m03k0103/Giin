@@ -5,6 +5,7 @@ import json
 import sqlite3
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+from .db import COUNTERPARTY_FORM_NOS
 from .cleansing import AddressResolverProtocol, validate_records
 from .entity_id import (
     CorporateNumberResolverProtocol,
@@ -61,21 +62,37 @@ def enrich_file_rows(
     corp_resolver: Optional[CorporateNumberResolverProtocol] = None,
     is_private: bool = True,
     flag_review_on_high_severity: bool = True,
+    only_unenriched: bool = False,
 ) -> Dict[str, int]:
-    """Run FundMesh cleansing + 13-digit unified Entity ID assignment on all rows of file_id non-destructively."""
+    """Run FundMesh cleansing + 13-digit unified Entity ID assignment on all rows of file_id non-destructively.
+
+    When ``only_unenriched=True``, restricts processing to rows belonging to counterparty
+    forms (4, 5, 7, 8, 11, 12, 14, 15, 16, or unknown form) whose cleaned/entity fields
+    are still empty, avoiding redundant re-enrichment of previously processed forms.
+    """
     er_cols = {r[1] for r in conn.execute("PRAGMA table_info(extracted_rows)").fetchall()}
-    sel_page_cat = ", COALESCE(page_category, '') AS page_category" if "page_category" in er_cols else ", '' AS page_category"
+    sel_page_cat = ", COALESCE(er.page_category, '') AS page_category" if "page_category" in er_cols else ", '' AS page_category"
     pf_row = conn.execute("SELECT file_path FROM pdf_files WHERE file_id = ?", (file_id,)).fetchone()
     fpath = str(pf_row[0]) if pf_row and pf_row[0] else None
+    extra_where = ""
+    if only_unenriched:
+        cp_list = ",".join(str(x) for x in sorted(COUNTERPARTY_FORM_NOS))
+        extra_where = (
+            f" AND (pj.detected_form_no IS NULL OR pj.detected_form_no IN ({cp_list}))"
+            " AND COALESCE(er.entity_id, '') = ''"
+            " AND COALESCE(er.cleaned_payer_or_payee, '') = ''"
+            " AND COALESCE(er.cleaned_address, '') = ''"
+        )
     raw_rows = [
         {**dict(r), "file_path": fpath}
         for r in conn.execute(
             f"""
-            SELECT row_id, file_id, page_no, section_type, item_name, amount,
-                   date_str, payer_or_payee, address, occupation{sel_page_cat}
-              FROM extracted_rows
-             WHERE file_id = ?
-             ORDER BY page_no ASC, row_id ASC
+            SELECT er.row_id, er.file_id, er.page_no, er.section_type, er.item_name, er.amount,
+                   er.date_str, er.payer_or_payee, er.address, er.occupation{sel_page_cat}
+              FROM extracted_rows er
+              LEFT JOIN page_jobs pj ON pj.job_id = er.job_id
+             WHERE er.file_id = ?{extra_where}
+             ORDER BY er.page_no ASC, er.row_id ASC
             """,
             (file_id,),
         ).fetchall()

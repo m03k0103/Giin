@@ -15,7 +15,7 @@ import unicodedata
 from giin import member_name_db as mndb
 
 from . import domain as pfdb
-from .domain import KEIJO_CATEGORIES, SEIJI_CATEGORIES
+from .domain import KEIJO_CATEGORIES, PREF_NAME_TO_CODE as _DOMAIN_PREF_NAME_TO_CODE, SEIJI_CATEGORIES
 from . import donor_normalizer as dnn
 from . import keys
 from .cleansing.abr_geocoder import (
@@ -47,8 +47,359 @@ from .org_matching import (
     _normalize_expense_category,
     _resolve_entity_id_cached,
     _strip_benchmark_suffix_filename,
+    build_political_org_reconcile_key,
     infer_org_category_and_clause,
+    normalize_compact_text,
+    strip_japanese_ocr_spaces,
 )
+
+# Official national headquarters org names (pref_code='00') per party short name
+_PARTY_RECONCILE_PREFIXES: Tuple[str, ...] = (
+    "自由民主党",
+    "立憲民主党",
+    "公明党",
+    "日本維新の会",
+    "国民民主党",
+    "日本共産党",
+    "れいわ新選組",
+    "社会民主党",
+    "参政党",
+    "日本保守党",
+    "チームみらい",
+)
+_ORG_RECONCILE_SUFFIXES: Tuple[str, ...] = (
+    "支部連合会",
+    "総支部連合会",
+    "総支部",
+    "支部",
+    "委員会",
+    "協議会",
+)
+_PREF_NAME_TO_CODE: Dict[str, str] = {name: code for name, code in _DOMAIN_PREF_NAME_TO_CODE.items() if code != "00"}
+_DEFAULT_ABR_COMMON_SQLITE = str(Path(DEFAULT_ABR_CACHE_DB).parent / "abr_geocoder" / "database" / "common.sqlite")
+_KANJI_NUM_DIGITS: Dict[str, int] = {"〇": 0, "零": 0, "一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
+
+
+def _load_abr_municipality_sets(common_db_path: Optional[str] = None) -> Tuple[Set[str], Set[str]]:
+    """Load real municipality full names and short stems from ABR common.sqlite if present."""
+    path = Path(common_db_path or _DEFAULT_ABR_COMMON_SQLITE)
+    muni_full: Set[str] = set()
+    muni_stems: Set[str] = {"丹波", "丹後", "那珂湊", "県央", "県南", "県北", "県西", "県東"}
+    if not path.exists():
+        return muni_full, muni_stems
+    conn_m = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=30.0)
+    try:
+        for county, city, ward in conn_m.execute("SELECT county, city, ward FROM city").fetchall():
+            for raw in (city, ward):
+                if raw:
+                    norm_r = str(raw).strip()
+                    muni_full.add(norm_r)
+                    st = re.sub(r"[市区町村]$", "", norm_r)
+                    if len(st) >= 2:
+                        muni_stems.add(st)
+            if county:
+                muni_full.add(str(county).strip())
+    finally:
+        conn_m.close()
+    return muni_full, muni_stems
+
+
+def _bounded_edit_distance(a: str, b: str, max_dist: int = 2) -> int:
+    if a == b:
+        return 0
+    la, lb = len(a), len(b)
+    if abs(la - lb) > max_dist:
+        return abs(la - lb)
+    prev = list(range(lb + 1))
+    for i, ca in enumerate(a, 1):
+        curr = [i]
+        for j, cb in enumerate(b, 1):
+            cost = 0 if ca == cb else 1
+            curr.append(min(curr[-1] + 1, prev[j] + 1, prev[j - 1] + cost))
+        prev = curr
+    return prev[-1]
+
+
+def _parse_jp_ordinal(raw: str) -> int:
+    if raw.isdigit():
+        return int(raw)
+    total = 0
+    cur = 0
+    for ch in raw:
+        if ch in _KANJI_NUM_DIGITS:
+            cur = _KANJI_NUM_DIGITS[ch]
+        elif ch == "十":
+            total += (cur if cur else 1) * 10
+            cur = 0
+        elif ch == "百":
+            total += (cur if cur else 1) * 100
+            cur = 0
+    return total + cur
+
+
+def _extract_ordinal_numbers(text: str) -> List[int]:
+    return [_parse_jp_ordinal(m.group(1)) for m in re.finditer(r"第([0-9一二三四五六七八九十百]+)", text)]
+
+
+def _extract_pref47_name(text: str) -> str:
+    for pname in _PREF_NAME_TO_CODE:
+        if pname in text:
+            return pname
+    return ""
+
+
+def _strip_party_and_suffix(nk: str, pp: str) -> str:
+    body = nk[len(pp):]
+    for sfx in _ORG_RECONCILE_SUFFIXES:
+        if body.endswith(sfx):
+            return body[:-len(sfx)]
+    return body
+
+
+def _extract_sub_places(stem: str, pref_nm: str) -> Set[str]:
+    s = stem
+    if pref_nm and pref_nm in s:
+        s = s.replace(pref_nm, "", 1)
+    s = re.sub(r"第[0-9一二三四五六七八九十百]+(?:選挙区)?$", "", s)
+    places: Set[str] = set()
+    for m in re.finditer(r"([\u4e00-\u9fffァ-ヶー]{1,5}?)(市|区|町|村|郡)", s):
+        places.add(m.group(1) + m.group(2))
+    if s and len(s) >= 2:
+        places.add(s)
+    return places
+
+
+def reconcile_political_org_clusters(
+    conn: sqlite3.Connection,
+    org_map: Optional[Dict[str, Tuple[Any, ...]]] = None,
+    pending_org_merges: Optional[Dict[str, Tuple[str, str]]] = None,
+    muni_full: Optional[Set[str]] = None,
+    muni_stems: Optional[Set[str]] = None,
+    abr_common_db_path: Optional[str] = None,
+) -> Dict[str, int]:
+    """
+    提出政治団体 (`core_organizations`) を基準として、重複登録・未提出相手先 `political_org` の
+    OCR 誤読・空白・`pref_code='00'` 差異・高信頼1〜2文字編集距離を安全ガード付きで `entity_clusters` 統合する。
+    """
+    init_cluster_schema(conn)
+    now = _utc_now()
+    if org_map is None:
+        org_map = {}
+        for r in conn.execute("SELECT entity_id, org_name, pref_code FROM core_organizations").fetchall():
+            org_map[str(r[0])] = (str(r[0]), str(r[1] or ""), str(r[2] or "00"))
+
+    if muni_full is None or muni_stems is None:
+        loaded_full, loaded_stems = _load_abr_municipality_sets(abr_common_db_path)
+        if muni_full is None:
+            muni_full = loaded_full
+        if muni_stems is None:
+            muni_stems = loaded_stems
+
+    # Normalize existing submitted org map tuples: eid -> (org_name, pref_code)
+    canonical_orgs: Dict[str, Tuple[str, str]] = {
+        str(eid): (str(tup[1]), str(tup[6] if len(tup) > 6 else tup[2] or "00").zfill(2))
+        for eid, tup in org_map.items()
+    }
+    absorbed_eids: Set[str] = set((pending_org_merges or {}).keys())
+
+    # Build normalized indexes from canonical submitted orgs
+    by_norm: Dict[str, List[Tuple[str, str, str]]] = defaultdict(list)
+    by_party_prefix: Dict[str, List[Tuple[str, str, str, str, str, List[int], str]]] = defaultdict(list)
+    for ceid, (cname, cpcode) in canonical_orgs.items():
+        cnk = build_political_org_reconcile_key(cname)
+        if not cnk:
+            continue
+        c_pref_nm = _extract_pref47_name(cnk)
+        eff_cpcode = _PREF_NAME_TO_CODE.get(c_pref_nm, cpcode) if (cpcode in ("00", "") and c_pref_nm) else cpcode
+        by_norm[cnk].append((ceid, cname, eff_cpcode))
+        for pp in _PARTY_RECONCILE_PREFIXES:
+            if cnk.startswith(pp):
+                by_party_prefix[pp].append((ceid, cname, eff_cpcode, cnk, c_pref_nm, _extract_ordinal_numbers(cnk), _strip_party_and_suffix(cnk, pp)))
+                break
+
+    # Transaction provenance pref_codes for counterparty D-prefix entities
+    tx_prefs: Dict[str, Set[str]] = defaultdict(set)
+    for sql in (
+        """
+        SELECT i.donor_entity_id AS eid, o.pref_code AS pc
+          FROM core_income_lines i
+          JOIN core_reports r ON r.report_uid = i.report_uid
+          JOIN core_organizations o ON o.entity_id = r.org_entity_id
+         WHERE i.donor_entity_id LIKE 'D%'
+        """,
+        """
+        SELECT COALESCE(NULLIF(e.recipient_org_entity_id, ''), e.payee_entity_id) AS eid, o.pref_code AS pc
+          FROM core_expense_lines e
+          JOIN core_reports r ON r.report_uid = e.report_uid
+          JOIN core_organizations o ON o.entity_id = r.org_entity_id
+         WHERE COALESCE(NULLIF(e.recipient_org_entity_id, ''), e.payee_entity_id) LIKE 'D%'
+        """,
+    ):
+        for eid_r, pc_r in conn.execute(sql).fetchall():
+            if eid_r and pc_r:
+                tx_prefs[str(eid_r)].add(str(pc_r).zfill(2))
+
+    # Candidate merge decisions: absorb_eid -> (keep_eid, reason)
+    merges: Dict[str, Tuple[str, str]] = {}
+    dedup_count = 0
+    exact_count = 0
+    fuzzy_count = 0
+
+    for src_eid, (dst_eid, rsn) in (pending_org_merges or {}).items():
+        if src_eid != dst_eid:
+            merges[src_eid] = (dst_eid, rsn)
+            dedup_count += 1
+
+    space_clean_updates: List[Tuple[str, str, str, str]] = []
+    pol_rows = conn.execute(
+        "SELECT entity_id, canonical_name, pref_code FROM entities WHERE entity_type = 'political_org' AND status = 'active'"
+    ).fetchall()
+
+    for eid_r, raw_nm_r, ep_r in pol_rows:
+        eid = str(eid_r)
+        if eid in canonical_orgs or eid in absorbed_eids:
+            continue
+        raw_name = str(raw_nm_r or "")
+        epcode = str(ep_r or "00").zfill(2)
+        nk = build_political_org_reconcile_key(raw_name)
+        if not nk:
+            continue
+
+        # (b) Exact / OCR-normalized match
+        cands = by_norm.get(nk)
+        if cands:
+            e_pref_nm = _extract_pref47_name(nk)
+            if len(cands) == 1:
+                ceid, _cname, eff_cpcode = cands[0]
+                c_pref_nm = _extract_pref47_name(build_political_org_reconcile_key(_cname))
+                same_pref_nm = bool(e_pref_nm and e_pref_nm == c_pref_nm)
+                if same_pref_nm or epcode in ("00", "") or eff_cpcode in ("00", "") or epcode == eff_cpcode:
+                    merges[eid] = (ceid, "pol_org_exact_reconcile")
+                    exact_count += 1
+                    continue
+            else:
+                matched = [c for c in cands if epcode not in ("00", "") and c[2] == epcode]
+                if len(matched) == 1:
+                    merges[eid] = (matched[0][0], "pol_org_exact_pref_reconcile")
+                    exact_count += 1
+                    continue
+            # Do not fall through to fuzzy if exact candidates existed but were genuinely multi-pref ambiguous
+            continue
+
+        # (c) Guarded high-confidence fuzzy matching
+        if len(nk) >= 8 and nk.endswith(_ORG_RECONCILE_SUFFIXES):
+            pp_hit = next((pp for pp in _PARTY_RECONCILE_PREFIXES if nk.startswith(pp)), None)
+            if pp_hit:
+                e_pref_nm = _extract_pref47_name(nk)
+                e_nums = _extract_ordinal_numbers(nk)
+                e_hs = ("衆" in nk, "参" in nk)
+                e_stem = _strip_party_and_suffix(nk, pp_hit)
+                e_places = _extract_sub_places(e_stem, e_pref_nm)
+                has_garbled_pref = (not e_pref_nm) and bool(
+                    re.search(r"[\u4e00-\u9fff]{2,3}[県府]", nk[len(pp_hit) : len(pp_hit) + 6])
+                )
+                max_d = 2 if (has_garbled_pref and len(nk) >= 12) else 1
+
+                f_cands: List[Tuple[int, str]] = []
+                for ceid, _cname, eff_cpcode, cnk, c_pref_nm, c_nums, c_stem in by_party_prefix.get(pp_hit, ()):
+                    if e_nums != c_nums or e_hs != ("衆" in cnk, "参" in cnk):
+                        continue
+                    d = _bounded_edit_distance(nk, cnk, max_dist=max_d)
+                    if d == 0 or d > max_d:
+                        continue
+                    if e_pref_nm and c_pref_nm and e_pref_nm != c_pref_nm:
+                        continue
+                    if e_pref_nm and not c_pref_nm:
+                        continue
+                    if not e_pref_nm:
+                        if epcode not in ("00", "") and eff_cpcode not in ("00", "") and epcode != eff_cpcode:
+                            continue
+                        if epcode in ("00", "") and eff_cpcode not in ("00", "") and eff_cpcode not in tx_prefs.get(eid, set()):
+                            continue
+                    if any((ch in e_stem) != (ch in c_stem) for ch in ("東", "西", "南", "北")):
+                        continue
+                    if not e_pref_nm and not c_pref_nm and len(e_stem) <= 1:
+                        continue
+                    c_places = _extract_sub_places(c_stem, c_pref_nm)
+                    diff_places = e_places - c_places
+                    real_conflict = False
+                    for p in diff_places:
+                        if p in c_stem:
+                            continue
+                        p_base = re.sub(r"[市区町村]$", "", p)
+                        if p_base and p_base in c_stem:
+                            continue
+                        if p in muni_full or (not p.endswith("郡") and p in muni_stems):
+                            real_conflict = True
+                            break
+                    if real_conflict:
+                        continue
+                    f_cands.append((d, ceid))
+
+                winner: Optional[str] = None
+                if len(f_cands) == 1:
+                    winner = f_cands[0][1]
+                elif len(f_cands) > 1:
+                    f_cands.sort(key=lambda x: x[0])
+                    if f_cands[0][0] < f_cands[1][0]:
+                        winner = f_cands[0][1]
+                if winner:
+                    merges[eid] = (winner, "pol_org_fuzzy_ocr_reconcile")
+                    fuzzy_count += 1
+                    continue
+
+        # (d) Clean Japanese OCR whitespace on remaining unmerged counterparty names
+        cleaned_disp = strip_japanese_ocr_spaces(raw_name)
+        if cleaned_disp and cleaned_disp != raw_name:
+            space_clean_updates.append((cleaned_disp, normalize_compact_text(cleaned_disp), now, eid))
+
+    if space_clean_updates:
+        conn.executemany(
+            "UPDATE entities SET canonical_name = ?, entity_key = ?, updated_at = ? WHERE entity_id = ?",
+            space_clean_updates,
+        )
+
+    # Resolve transitive merge chains so all clusters remain 1-hop
+    def _resolve_root(eid: str) -> str:
+        cur = eid
+        seen: Set[str] = set()
+        while cur in merges and cur not in seen:
+            seen.add(cur)
+            cur = merges[cur][0]
+        return cur
+
+    if merges:
+        resolved_merges = {src: (_resolve_root(dst), rsn) for src, (dst, rsn) in merges.items() if src != _resolve_root(dst)}
+        # Ensure all root entity_ids have an initial cluster row
+        root_rows = [(dst, dst, now) for dst, _ in resolved_merges.values()]
+        conn.executemany(
+            "INSERT OR IGNORE INTO entity_clusters(entity_id, unique_entity_id, reason, updated_at) VALUES (?, ?, 'initial', ?)",
+            root_rows,
+        )
+        cluster_updates = [(dst, rsn, now, src) for src, (dst, rsn) in resolved_merges.items()]
+        conn.executemany(
+            "UPDATE entity_clusters SET unique_entity_id = ?, reason = ?, updated_at = ? WHERE entity_id = ?",
+            cluster_updates,
+        )
+        # Also collapse any existing transitive pointers whose unique_entity_id was absorbed
+        conn.executemany(
+            "UPDATE entity_clusters SET unique_entity_id = ?, reason = ?, updated_at = ? WHERE unique_entity_id = ? AND entity_id != ?",
+            [(dst, rsn, now, src, dst) for src, (dst, rsn) in resolved_merges.items()],
+        )
+        redir_rows = [(src, dst, rsn, now) for src, (dst, rsn) in resolved_merges.items()]
+        conn.executemany(
+            "INSERT OR REPLACE INTO unique_entity_redirects(old_unique_entity_id, new_unique_entity_id, reason, merged_at) VALUES (?, ?, ?, ?)",
+            redir_rows,
+        )
+
+    return {
+        "org_dedup_merged": dedup_count,
+        "exact_merged": exact_count,
+        "fuzzy_merged": fuzzy_count,
+        "total_merged": dedup_count + exact_count + fuzzy_count,
+        "spaces_cleaned": len(space_clean_updates),
+    }
+
 
 # Official national headquarters org names (pref_code='00') per party short name
 _HQ_ORG_TO_PARTY: Dict[str, str] = {
@@ -555,6 +906,7 @@ def build_core(
         "expense_other_aggregates": 0,
         "counterparty_entities_allocated": 0,
         "synthetic_unknown_aggregates": 0,
+        "impossible_detail_lines_skipped": 0,
     }
 
     try:
@@ -584,6 +936,7 @@ def build_core(
 
             # Purge core_* rows for non-target fiscal years (drops R6 cleanly) & target years before rebuild
             ph_fy = ",".join("?" for _ in norm_fys)
+            conn.execute("DELETE FROM core_inter_org_reconciliation")
             conn.execute("DELETE FROM core_income_lines")
             conn.execute("DELETE FROM core_expense_lines")
             conn.execute("DELETE FROM core_org_politician_links")
@@ -614,6 +967,17 @@ def build_core(
             # Bulk-load L0/L1 tables into memory dicts keyed by report_uid
             base_summaries = [dict(r) for r in conn.execute("SELECT * FROM v_base_report_summary ORDER BY report_uid").fetchall()]
             cover_by_uid = {int(r["report_uid"]): dict(r) for r in conn.execute("SELECT * FROM form_01_cover").fetchall()}
+            f02_breakdown_by_uid = {
+                int(r["report_uid"]): dict(r)
+                for r in conn.execute(
+                    """
+                    SELECT report_uid, dues_amount, donation_individual, donation_corp,
+                           donation_political_org, donation_anonymous, business_income_total,
+                           loan_income_total, grant_income_total, other_income_total
+                    FROM form_02_summary
+                    """
+                ).fetchall()
+            }
             pf_by_uid: Dict[int, List[Dict[str, str]]] = defaultdict(list)
             for r_pf in conn.execute(
                 "SELECT report_uid, file_id, file_path, source_pdf_url FROM pdf_files ORDER BY report_uid ASC, part_no ASC, file_id ASC"
@@ -642,6 +1006,9 @@ def build_core(
             f11_by_uid = _group_by_uid(
                 "SELECT * FROM form_11_party_payments WHERE row_kind = 'detail' AND COALESCE(amount, 0) > 0 ORDER BY report_uid, page_no, row_index, id"
             )
+            f12_by_uid = _group_by_uid(
+                "SELECT * FROM form_12_party_mediation WHERE row_kind = 'detail' AND COALESCE(amount, 0) > 0 ORDER BY report_uid, page_no, row_index, id"
+            )
             f14_by_uid = _group_by_uid(
                 "SELECT * FROM form_14_ordinary_expenses WHERE row_kind IN ('detail', 'other_aggregate') AND COALESCE(amount, 0) > 0 ORDER BY report_uid, page_no, row_index, id"
             )
@@ -656,6 +1023,7 @@ def build_core(
             org_eid_by_name_pref: Dict[Tuple[str, str], str] = {}
             org_eid_by_name_key: Dict[str, str] = {}
             org_eids_active: Set[str] = set()
+            pending_org_merges: Dict[str, Tuple[str, str]] = {}
             pol_link_rows: Dict[Tuple[str, str, str], Tuple[Any, ...]] = {}
             party_link_rows: Dict[Tuple[str, str], Tuple[Any, ...]] = {}
             eligible_items: List[Tuple[int, Dict[str, Any], str, str, str, str, str, str, str]] = []
@@ -759,7 +1127,11 @@ def build_core(
 
                 org_key_pair = (org_name, pref_code)
                 if org_key_pair in org_eid_by_name_pref:
+                    orig_eid = org_eid
                     org_eid = org_eid_by_name_pref[org_key_pair]
+                    if orig_eid and orig_eid != org_eid:
+                        pending_org_merges[orig_eid] = (org_eid, "clean_org_name_dedup")
+                        alias_cache[orig_eid] = org_eid
                 elif org_eid in org_map:
                     # Same entity_id already registered under another surface spelling; reuse canonical org row
                     org_eid_by_name_pref[org_key_pair] = org_eid
@@ -823,13 +1195,21 @@ def build_core(
                 fn_a = _strip_benchmark_suffix_filename(src_pdf)
                 fn_b = _strip_benchmark_suffix_filename(org_src_pdf)
                 ov_match = (
-                    seijishikin_overrides_map.get((norm_fy, fn_a))
+                    seijishikin_overrides_map.get((norm_fy, f"uid:{uid}"))
+                    or seijishikin_overrides_map.get((norm_fy, fn_a))
                     or seijishikin_overrides_map.get((norm_fy, fn_b))
+                    or seijishikin_overrides_map.get(("", f"uid:{uid}"))
                     or seijishikin_overrides_map.get(("", fn_a))
                     or seijishikin_overrides_map.get(("", fn_b))
                 )
-                if ov_match is not None:
+                f02_bd = f02_breakdown_by_uid.get(uid)
+                if f02_bd or ov_match is not None:
                     sr = dict(sr)
+                    if f02_bd:
+                        for k_bd, v_bd in f02_bd.items():
+                            if k_bd != "report_uid" and k_bd not in sr:
+                                sr[k_bd] = v_bd
+                if ov_match is not None:
                     sr.update(ov_match)
                     sr["verified_status"] = "manual_verified"
                     verified_status = "manual_verified"
@@ -945,24 +1325,46 @@ def build_core(
                             int(r5["amount"]), res_eid,
                         )
                     )
-                for r11 in f11_by_uid.get(uid, ()):
-                    raw_nm = str(r11.get("payer_name_raw") or "").strip()
-                    cl_nm = str(r11.get("cleaned_name") or raw_nm).strip()
-                    raw_eid = str(r11.get("entity_id") or "").strip()
-                    res_eid = _resolve_entity_id_cached(raw_eid, alias_cache) if raw_eid else ""
-                    dtype = _infer_donor_type(r11.get("payer_category"), res_eid, cl_nm or raw_nm)
-                    income_candidates.append(
-                        (
-                            11, r11, dtype, "政治資金パーティー対価", raw_nm, cl_nm,
-                            str(r11.get("cleaned_address") or r11.get("address_raw") or "").strip(),
-                            str(r11.get("prefecture") or "").strip(),
-                            str(r11.get("cleaned_occupation") or r11.get("occupation_raw") or "").strip(),
-                            str(r11.get("date_str") or r11.get("date_iso") or "").strip(),
-                            int(r11["amount"]), res_eid,
+                for p_form_no, p_map, cat_col, name_col, dstr_col, diso_col, p_cat_label in (
+                    (11, f11_by_uid, "payer_category", "payer_name_raw", "date_str", "date_iso", "政治資金パーティー対価"),
+                    (12, f12_by_uid, "mediator_category", "mediator_name_raw", "provided_date_str", "provided_date_iso", "政治資金パーティー対価（あっせん）"),
+                ):
+                    for pr in p_map.get(uid, ()):
+                        stat_cat = str(pr.get(cat_col) or "").strip()
+                        if stat_cat not in ("個人", "法人その他の団体", "政治団体"):
+                            continue
+                        raw_nm = str(pr.get(name_col) or "").strip()
+                        cl_nm = str(pr.get("cleaned_name") or raw_nm).strip()
+                        raw_eid = str(pr.get("entity_id") or "").strip()
+                        res_eid = _resolve_entity_id_cached(raw_eid, alias_cache) if raw_eid else ""
+                        dtype = _infer_donor_type(stat_cat, res_eid, cl_nm or raw_nm)
+                        income_candidates.append(
+                            (
+                                p_form_no, pr, dtype, p_cat_label, raw_nm, cl_nm,
+                                str(pr.get("cleaned_address") or pr.get("address_raw") or "").strip(),
+                                str(pr.get("prefecture") or "").strip(),
+                                str(pr.get("cleaned_occupation") or pr.get("occupation_raw") or "").strip(),
+                                str(pr.get(dstr_col) or pr.get(diso_col) or "").strip(),
+                                int(pr["amount"]), res_eid,
+                            )
                         )
-                    )
+
+                def _is_impossible_detail_amt(amt_v: int, rep_cap_v: int) -> bool:
+                    if amt_v >= 10_000_000_000 and (rep_cap_v <= 0 or amt_v > rep_cap_v):
+                        return True
+                    if rep_cap_v > 0 and amt_v > rep_cap_v and amt_v >= 100_000_000:
+                        return True
+                    if pref_code != "00" and rep_cap_v <= 0 and amt_v >= 300_000_000:
+                        return True
+                    return False
+
+                rep_inc_cap = int(sr.get("income_current_year") or 0)
+                rep_exp_cap = int(sr.get("total_expense") or 0)
 
                 for form_no, raw_row, dtype_in, cat_in, raw_nm, base_nm, raw_addr, pref_in, occ_in, date_in, amt, raw_eid in income_candidates:
+                    if _is_impossible_detail_amt(int(amt), rep_inc_cap):
+                        stats["impossible_detail_lines_skipped"] += 1
+                        continue
                     line_uid = keys.make_line_uid(uid, form_no, int(raw_row["id"]))
                     file_id = int(raw_row["file_id"]) if raw_row.get("file_id") is not None else None
                     donor_name = dnn.normalize_org_or_corp_name(base_nm, donor_type=dtype_in) or base_nm
@@ -1060,6 +1462,9 @@ def build_core(
                 ) -> None:
                     nonlocal grant_itemized_sum, grant_other_sum
                     if amount <= 0:
+                        return
+                    if form_no in (14, 15, 16) and _is_impossible_detail_amt(int(amount), rep_exp_cap):
+                        stats["impossible_detail_lines_skipped"] += 1
                         return
 
                     eff_other = is_other
@@ -1397,6 +1802,17 @@ def build_core(
                         grant_other_sum,
                         g_status,
                         e_status,
+                        int(sr["dues_amount"]) if sr.get("dues_amount") is not None else None,
+                        int(sr["donation_individual"]) if sr.get("donation_individual") is not None else None,
+                        int(sr["donation_corp"]) if sr.get("donation_corp") is not None else None,
+                        int(sr["donation_political_org"]) if sr.get("donation_political_org") is not None else None,
+                        int(sr["donation_anonymous"]) if sr.get("donation_anonymous") is not None else None,
+                        int(sr["business_income_total"]) if sr.get("business_income_total") is not None else None,
+                        int(sr["loan_income_total"]) if sr.get("loan_income_total") is not None else None,
+                        int(sr["grant_income_total"]) if sr.get("grant_income_total") is not None else None,
+                        int(sr["other_income_total"]) if sr.get("other_income_total") is not None else None,
+                        int(sr["ordinary_expense_total"]) if sr.get("ordinary_expense_total") is not None else None,
+                        int(sr["political_expense_total"]) if sr.get("political_expense_total") is not None else None,
                     )
                 )
                 stats["reports_synced"] += 1
@@ -1435,8 +1851,12 @@ def build_core(
                         income_current_year, total_income, total_expense, carry_over_next,
                         pdf_url, local_pdf_path, source_pdf_name, org_source_pdf_name, parse_status,
                         verified_status, page_used, grant_expense_total, grant_expense_itemized_total,
-                        grant_expense_other_total, grant_reconcile_status, expense_reconcile_status
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        grant_expense_other_total, grant_reconcile_status, expense_reconcile_status,
+                        dues_amount, donation_individual, donation_corp, donation_political_org,
+                        donation_anonymous, business_income_total, loan_income_total,
+                        grant_income_total, other_income_total, ordinary_expense_total,
+                        political_expense_total
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     report_rows_batch,
                 )
@@ -1464,7 +1884,33 @@ def build_core(
                     expense_rows_batch,
                 )
 
+            # Update dirty canonical_name / entity_key on filing org entities (e.g. '1014_...', '_11teiki07_1')
+            now_ent_ts = _utc_now()
+            ent_canon_now = {
+                str(r[0]): str(r[1] or "")
+                for r in conn.execute("SELECT entity_id, canonical_name FROM entities WHERE entity_type = 'political_org'").fetchall()
+            }
+            org_name_updates = [
+                (tup[1], normalize_compact_text(tup[1]), now_ent_ts, eid)
+                for eid, tup in org_map.items()
+                if ent_canon_now.get(eid) != tup[1]
+            ]
+            if org_name_updates:
+                conn.executemany(
+                    "UPDATE entities SET canonical_name = ?, entity_key = ?, updated_at = ? WHERE entity_id = ?",
+                    org_name_updates,
+                )
+
             sync_clusters_from_entities(conn)
+            stats["political_org_reconcile"] = reconcile_political_org_clusters(
+                conn,
+                org_map=org_map,
+                pending_org_merges=pending_org_merges,
+            )
+            stats["inter_org_reconciliation"] = build_inter_org_reconciliation(
+                conn,
+                fiscal_year=norm_fys[0] if len(norm_fys) == 1 else "R7",
+            )
             post_entity_count = int(conn.execute("SELECT COUNT(*) FROM entities").fetchone()[0])
             stats["pre_entity_count"] = pre_entity_count
             stats["post_entity_count"] = post_entity_count
@@ -1481,3 +1927,208 @@ def build_core(
         conn.row_factory = old_row_factory
         if cache_resolver is not None:
             cache_resolver.close()
+
+
+def build_inter_org_reconciliation(
+    conn: sqlite3.Connection,
+    fiscal_year: str = "R7",
+) -> Dict[str, int]:
+    """Build political-org-to-political-org reconciliation summary in core_inter_org_reconciliation."""
+    fy = str(fiscal_year or "R7").strip() or "R7"
+    old_row_factory = conn.row_factory
+    conn.row_factory = sqlite3.Row
+    try:
+        conn.execute("DELETE FROM core_inter_org_reconciliation WHERE fiscal_year = ?", (fy,))
+
+        etype_by_uid: Dict[str, str] = {}
+        name_by_uid: Dict[str, str] = {}
+        for r in conn.execute(
+            """
+            SELECT ec.unique_entity_id, e.entity_id, e.entity_type, e.canonical_name
+              FROM entity_clusters ec
+              JOIN entities e ON e.entity_id = ec.entity_id
+             ORDER BY CASE WHEN e.entity_id = ec.unique_entity_id THEN 0 ELSE 1 END,
+                      e.created_at ASC, e.entity_id ASC
+            """
+        ).fetchall():
+            uid_s = str(r["unique_entity_id"] or "").strip()
+            if not uid_s or uid_s in etype_by_uid:
+                continue
+            etype_by_uid[uid_s] = str(r["entity_type"] or "")
+            name_by_uid[uid_s] = str(r["canonical_name"] or "")
+
+        for r in conn.execute(
+            """
+            SELECT ec.unique_entity_id, o.org_name
+              FROM core_organizations o
+              JOIN entity_clusters ec ON ec.entity_id = o.entity_id
+            """
+        ).fetchall():
+            uid_s = str(r["unique_entity_id"] or "").strip()
+            nm = str(r["org_name"] or "").strip()
+            if uid_s and nm and not name_by_uid.get(uid_s):
+                name_by_uid[uid_s] = nm
+
+        report_by_uid: Dict[str, Tuple[int, Optional[str], Optional[str]]] = {}
+        for r in conn.execute(
+            """
+            SELECT ec.unique_entity_id, r.report_uid, r.pdf_url, r.parse_status
+              FROM core_reports r
+              JOIN entity_clusters ec ON ec.entity_id = r.org_entity_id
+             WHERE r.fiscal_year = ?
+             ORDER BY CASE WHEN COALESCE(r.pdf_url, '') != '' THEN 0 ELSE 1 END, r.report_uid DESC
+            """,
+            (fy,),
+        ).fetchall():
+            uid_s = str(r["unique_entity_id"] or "").strip()
+            if uid_s and uid_s not in report_by_uid:
+                url = str(r["pdf_url"] or "").strip() or None
+                pst = str(r["parse_status"] or "").strip() or None
+                report_by_uid[uid_s] = (int(r["report_uid"]), url, pst)
+
+        pol_org_uids: Set[str] = {
+            u for u, et in etype_by_uid.items() if et == "political_org"
+        } | set(report_by_uid.keys())
+
+        sender_agg: Dict[Tuple[str, str], List[int]] = {}
+        for r in conn.execute(
+            """
+            SELECT ec_s.unique_entity_id AS sender_uid,
+                   COALESCE(ec_rec.unique_entity_id, ec_pay.unique_entity_id, '') AS recv_uid,
+                   e.amount
+              FROM core_expense_lines e
+              JOIN core_reports r ON r.report_uid = e.report_uid
+              JOIN entity_clusters ec_s ON ec_s.entity_id = r.org_entity_id
+              LEFT JOIN entity_clusters ec_rec ON ec_rec.entity_id = NULLIF(e.recipient_org_entity_id, '')
+              LEFT JOIN entity_clusters ec_pay ON ec_pay.entity_id = NULLIF(e.payee_entity_id, '')
+             WHERE r.fiscal_year = ?
+               AND e.is_other_aggregate = 0
+               AND (e.form_no IN (15, 16) OR e.recipient_type = 'political_org')
+               AND COALESCE(ec_rec.unique_entity_id, ec_pay.unique_entity_id, '') != ''
+            """,
+            (fy,),
+        ).fetchall():
+            s_uid = str(r["sender_uid"] or "").strip()
+            r_uid = str(r["recv_uid"] or "").strip()
+            amt = int(r["amount"] or 0)
+            if not s_uid or not r_uid or s_uid == r_uid or amt <= 0 or r_uid not in pol_org_uids:
+                continue
+            bucket = sender_agg.setdefault((s_uid, r_uid), [0, 0])
+            bucket[0] += 1
+            bucket[1] += amt
+
+        receiver_agg: Dict[Tuple[str, str], List[int]] = {}
+        for r in conn.execute(
+            """
+            SELECT ec_s.unique_entity_id AS sender_uid,
+                   ec_r.unique_entity_id AS recv_uid,
+                   i.amount
+              FROM core_income_lines i
+              JOIN core_reports r ON r.report_uid = i.report_uid
+              JOIN entity_clusters ec_r ON ec_r.entity_id = r.org_entity_id
+              JOIN entity_clusters ec_s ON ec_s.entity_id = NULLIF(i.donor_entity_id, '')
+             WHERE r.fiscal_year = ?
+               AND i.is_other_aggregate = 0
+               AND i.form_no IN (5, 7, 11)
+            """,
+            (fy,),
+        ).fetchall():
+            s_uid = str(r["sender_uid"] or "").strip()
+            r_uid = str(r["recv_uid"] or "").strip()
+            amt = int(r["amount"] or 0)
+            if not s_uid or not r_uid or s_uid == r_uid or amt <= 0 or s_uid not in pol_org_uids:
+                continue
+            bucket = receiver_agg.setdefault((s_uid, r_uid), [0, 0])
+            bucket[0] += 1
+            bucket[1] += amt
+
+        now_ts = _utc_now()
+        counts: Dict[str, int] = {
+            "total_pairs": 0,
+            "matched": 0,
+            "amount_mismatch": 0,
+            "sender_only": 0,
+            "receiver_only": 0,
+            "below_50k_threshold": 0,
+            "counterparty_report_missing": 0,
+            "both_parsed_omission_or_ocr_suspect": 0,
+            "both_parsed_amount_mismatch": 0,
+        }
+        all_pairs = sorted(set(sender_agg.keys()) | set(receiver_agg.keys()))
+        batch: List[Tuple[Any, ...]] = []
+        for s_uid, r_uid in all_pairs:
+            s_cnt, s_amt = sender_agg.get((s_uid, r_uid), [0, 0])
+            r_cnt, r_amt = receiver_agg.get((s_uid, r_uid), [0, 0])
+            diff = s_amt - r_amt
+            s_rep = report_by_uid.get(s_uid, (None, None, None))
+            r_rep = report_by_uid.get(r_uid, (None, None, None))
+
+            if s_amt > 0 and r_amt > 0 and s_amt == r_amt:
+                m_status = "matched"
+                triage = "matched"
+            elif s_amt > 0 and r_amt > 0:
+                m_status = "amount_mismatch"
+                triage = "both_parsed_amount_mismatch"
+            elif s_amt > 0:
+                m_status = "sender_only"
+                if s_amt <= 50_000:
+                    triage = "below_50k_threshold"
+                elif r_rep[0] is None:
+                    triage = "counterparty_report_missing"
+                else:
+                    triage = "both_parsed_omission_or_ocr_suspect"
+            else:
+                m_status = "receiver_only"
+                if r_amt <= 50_000:
+                    triage = "below_50k_threshold"
+                elif s_rep[0] is None:
+                    triage = "counterparty_report_missing"
+                else:
+                    triage = "both_parsed_omission_or_ocr_suspect"
+
+            counts["total_pairs"] += 1
+            counts[m_status] += 1
+            if triage != "matched":
+                counts[triage] += 1
+
+            batch.append((
+                fy,
+                s_uid,
+                r_uid,
+                name_by_uid.get(s_uid, ""),
+                name_by_uid.get(r_uid, ""),
+                s_rep[0],
+                r_rep[0],
+                s_rep[1],
+                r_rep[1],
+                s_rep[2],
+                r_rep[2],
+                s_cnt,
+                s_amt,
+                r_cnt,
+                r_amt,
+                diff,
+                m_status,
+                triage,
+                now_ts,
+            ))
+
+        if batch:
+            conn.executemany(
+                """
+                INSERT INTO core_inter_org_reconciliation(
+                    fiscal_year, sender_unique_entity_id, receiver_unique_entity_id,
+                    sender_name, receiver_name,
+                    sender_report_uid, receiver_report_uid,
+                    sender_pdf_url, receiver_pdf_url,
+                    sender_parse_status, receiver_parse_status,
+                    sender_tx_count, sender_amount,
+                    receiver_tx_count, receiver_amount,
+                    diff_amount, match_status, triage_category, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                batch,
+            )
+        return counts
+    finally:
+        conn.row_factory = old_row_factory

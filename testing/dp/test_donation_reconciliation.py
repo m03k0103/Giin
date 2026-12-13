@@ -15,16 +15,26 @@ from pipeline.base_db import (
     _insert_detail_row,
     _load_s7_totals_by_category,
     _normalize_form07_donor_category,
+    _reconcile_report_cross_forms,
     cleanup_form07_nonstandard_categories,
     evaluate_donation_5checks,
     init_base_db_schema,
     reconcile_form02_and_form07_by_category,
     reclassify_form07_leaked_subtotals,
     recover_form07_split_amount_date,
+    repair_form02_summary_identities,
     sanitize_form02_impossible_amounts,
     sanitize_form07_impossible_amounts,
+    sanitize_form11_12_rows,
+    sync_batch_db_to_base_db,
+    validate_income_breakdown_consistency,
     verify_and_repair_diet_candidate_name,
 )
+from pipeline.extractor import _is_non_form_attachment
+from pipeline.db import init_schema as init_batch_schema
+from pipeline.forms import parse_form_detail_grid, parse_son2_summary_structured
+from pipeline.postprocess import enrich_file_rows
+from pipeline.validator import validate_page_rows
 
 
 def _make_mem_db() -> sqlite3.Connection:
@@ -964,6 +974,351 @@ class DonationReconciliationTests(unittest.TestCase):
             self.assertTrue(ev["ok2"])
         finally:
             conn.close()
+
+
+class SummaryIncomeBreakdownAndPartyTests(unittest.TestCase):
+    def test_repair_form02_seki_yoshihiro_patterns(self):
+        """Leading border digit '1' on income_current_year + zero-expense carryover leak are repaired."""
+        conn = _make_mem_db()
+        try:
+            ruid = 8001
+            job_id = _seed_report_shell(conn, ruid, "関よしひろ囲む会")
+            conn.execute(
+                """
+                INSERT INTO form_02_summary(
+                    report_uid, file_id, job_id, page_no, row_index, extracted_at,
+                    carry_over_prev, income_current_year, total_income,
+                    total_expense, carry_over_next, confidence_flags
+                ) VALUES (?, ?, ?, 2, 0, '2026-12-13T00:00:00Z',
+                    2347716, 12822, 2350538, 2350538, 2350538,
+                    '["SUMMARY_INCOME_MISMATCH:calc=2360538,total=2350538,diff=10000"]')
+                """,
+                (ruid, ruid, job_id),
+            )
+            acts = repair_form02_summary_identities(conn, ruid)
+            self.assertEqual(len(acts), 2)
+            f2 = dict(conn.execute("SELECT * FROM form_02_summary WHERE report_uid=?", (ruid,)).fetchone())
+            self.assertEqual(f2["income_current_year"], 2822)
+            self.assertEqual(f2["total_expense"], 0)
+            self.assertNotIn("SUMMARY_INCOME_MISMATCH", f2["confidence_flags"] or "")
+            self.assertIn("AUTO_REPAIRED_LEADING_DIGIT_INCOME:12822->2822", f2["confidence_flags"] or "")
+            self.assertIn("AUTO_REPAIRED_ZERO_EXPENSE_CARRYOVER:2350538->0", f2["confidence_flags"] or "")
+        finally:
+            conn.close()
+
+    def test_repair_form02_does_not_zero_expense_when_details_exist(self):
+        """Pattern B must NOT zero total_expense when form_14 has positive expenses."""
+        conn = _make_mem_db()
+        try:
+            ruid = 8002
+            job_id = _seed_report_shell(conn, ruid, "有支出団体")
+            conn.execute(
+                """
+                INSERT INTO form_02_summary(
+                    report_uid, file_id, job_id, page_no, row_index, extracted_at,
+                    carry_over_prev, income_current_year, total_income,
+                    total_expense, carry_over_next
+                ) VALUES (?, ?, ?, 2, 0, '2026-12-13T00:00:00Z', 0, 100000, 100000, 100000, 100000)
+                """,
+                (ruid, ruid, job_id),
+            )
+            conn.execute(
+                "INSERT INTO form_14_ordinary_expenses(report_uid,file_id,job_id,page_no,row_index,extracted_at,row_kind,amount) VALUES (?,?,?,?,0,'2026-12-13T00:00:00Z','detail',50000)",
+                (ruid, ruid, job_id, 10),
+            )
+            acts = repair_form02_summary_identities(conn, ruid)
+            self.assertEqual(acts, [])
+            f2 = conn.execute("SELECT total_expense FROM form_02_summary WHERE report_uid=?", (ruid,)).fetchone()
+            self.assertEqual(f2["total_expense"], 100000)
+        finally:
+            conn.close()
+
+    def test_son2_dues_ocr_misread_and_form06_under_100k(self):
+        """son2 handles 金|類 OCR noise for dues_amount; form_06 handles 1件10万円未満のもの."""
+        grid2 = [
+            [("1 個人の負担する党費又は会費", 0.99), ("金", 0.99), ("類", 0.99), ("896", 0.99), ("400", 0.99)],
+            [("員数", 0.99), ("180", 0.99), ("人", 0.99)],
+        ]
+        s2 = parse_son2_summary_structured(grid2)
+        self.assertEqual(s2.get("dues_amount"), 896400)
+
+        grid6 = [
+            [("摘要", 0.99), ("金額", 0.99), ("備考", 0.99)],
+            [("利息", 0.99), ("102", 0.99), ("086", 0.99)],
+            [("1件10万円未満のもの", 0.99), ("192", 0.99), ("615", 0.99)],
+            [("合計", 0.99), ("294", 0.99), ("701", 0.99)],
+        ]
+        rows6, _tot6 = parse_form_detail_grid(6, grid6)
+        oth = [r for r in rows6 if r.get("row_kind") == "other_aggregate"]
+        self.assertEqual(len(oth), 1)
+        self.assertEqual(oth[0]["item_name"], "その他の収入")
+        self.assertEqual(oth[0]["amount_candidates"], [192615])
+        det6 = [r for r in rows6 if r.get("amount_candidates") and not r.get("row_kind")]
+        self.assertEqual(det6[0]["item_name"], "利息")
+        self.assertEqual(det6[0]["amount_candidates"], [102086])
+
+    def test_validate_income_breakdown_sync_and_mismatch(self):
+        """Hyogo 3rd branch 84,983,338 breakdown syncs from forms 03/06 cleanly; mismatch flags review."""
+        conn = _make_mem_db()
+        try:
+            ruid = 8003
+            job_id = _seed_report_shell(conn, ruid, "自由民主党兵庫県第三選挙区支部")
+            conn.execute(
+                """
+                INSERT INTO form_02_summary(
+                    report_uid, file_id, job_id, page_no, row_index, extracted_at,
+                    income_current_year, dues_amount, grant_income_total,
+                    donation_individual, donation_corp, donation_political_org,
+                    donation_subtotal, donation_anonymous, donation_total
+                ) VALUES (?, ?, ?, 2, 0, '2026-12-13T00:00:00Z',
+                    84983338, 896400, 14899007, 0, 10774000, 0, 10774000, 0, 10774000)
+                """,
+                (ruid, ruid, job_id),
+            )
+            conn.execute(
+                "INSERT INTO form_03_business_income(report_uid,file_id,job_id,page_no,row_index,extracted_at,row_kind,business_type,amount) VALUES (?,?,?,?,0,'2026-12-13T00:00:00Z','detail','パーティー',58068010)",
+                (ruid, ruid, job_id, 3),
+            )
+            conn.execute(
+                "INSERT INTO form_06_other_income(report_uid,file_id,job_id,page_no,row_index,extracted_at,row_kind,summary_text,amount) VALUES (?,?,?,?,0,'2026-12-13T00:00:00Z','detail','利息',153306)",
+                (ruid, ruid, job_id, 5),
+            )
+            conn.execute(
+                "INSERT INTO form_06_other_income(report_uid,file_id,job_id,page_no,row_index,extracted_at,row_kind,summary_text,amount) VALUES (?,?,?,?,1,'2026-12-13T00:00:00Z','other_aggregate','その他の収入',192615)",
+                (ruid, ruid, job_id, 5),
+            )
+            validate_income_breakdown_consistency(conn, ruid)
+            f2 = dict(conn.execute("SELECT * FROM form_02_summary WHERE report_uid=?", (ruid,)).fetchone())
+            self.assertEqual(f2["business_income_total"], 58068010)
+            self.assertEqual(f2["other_income_total"], 345921)
+            self.assertNotIn("INCOME_BREAKDOWN_MISMATCH", f2["confidence_flags"] or "")
+
+            # Now introduce discrepancy and ensure mismatch flag + needs_review=1
+            conn.execute("UPDATE form_02_summary SET dues_amount = 0 WHERE report_uid = ?", (ruid,))
+            validate_income_breakdown_consistency(conn, ruid)
+            f2b = conn.execute("SELECT confidence_flags FROM form_02_summary WHERE report_uid=?", (ruid,)).fetchone()
+            self.assertIn("INCOME_BREAKDOWN_MISMATCH", f2b["confidence_flags"] or "")
+            pj = conn.execute("SELECT needs_review FROM page_jobs WHERE job_id=?", (job_id,)).fetchone()
+            self.assertEqual(pj["needs_review"], 1)
+        finally:
+            conn.close()
+
+    def test_errata_sheet_skipped_and_form11_12_guards(self):
+        """Errata sheet is treated as attachment; form_11/12 enforce statutory categories and outlier limits."""
+        self.assertTrue(_is_non_form_attachment("訂正後 その3 事業収入 その7 寄附 その14 経費 その15 政治活動費"))
+
+        conn = _make_mem_db()
+        try:
+            ruid = 8004
+            job_id = _seed_report_shell(conn, ruid, "パーティー検証団体")
+            now = "2026-12-13T00:00:00Z"
+            # Leaked expenditure row into form_11 -> nulled
+            _insert_detail_row(
+                conn, 11, ruid, ruid, job_id, 10, 0,
+                {"row_kind": "detail", "item_name": "1経常経費 (1)人件費", "payer_or_payee": "会場代", "amount": 101928689},
+                now,
+            )
+            # Leaked header text + concatenated timestamp amount -> nulled
+            _insert_detail_row(
+                conn, 11, ruid, ruid, job_id, 10, 1,
+                {"row_kind": "detail", "payer_or_payee": "(11)政治資金パーティーの対", "amount": 108122724267},
+                now, page_category="個人",
+            )
+            # Valid corporate party payment -> preserved
+            _insert_detail_row(
+                conn, 11, ruid, ruid, job_id, 13, 2,
+                {"row_kind": "detail", "payer_or_payee": "株式会社サンプル", "amount": 300000},
+                now, page_category="法人その他の団体",
+            )
+            # Valid form_12 mediated payment -> preserved
+            _insert_detail_row(
+                conn, 12, ruid, ruid, job_id, 15, 0,
+                {"row_kind": "detail", "payer_or_payee": "日本医師連盟", "amount": 500000},
+                now, page_category="政治団体",
+            )
+            rows11 = conn.execute("SELECT row_index, payer_category, amount FROM form_11_party_payments WHERE report_uid=? ORDER BY row_index", (ruid,)).fetchall()
+            self.assertIsNone(rows11[0]["payer_category"])
+            self.assertIsNone(rows11[0]["amount"])
+            self.assertIsNone(rows11[1]["amount"])
+            self.assertEqual((rows11[2]["payer_category"], rows11[2]["amount"]), ("法人その他の団体", 300000))
+
+            rows12 = conn.execute("SELECT mediator_category, amount FROM form_12_party_mediation WHERE report_uid=?", (ruid,)).fetchall()
+            self.assertEqual((rows12[0]["mediator_category"], rows12[0]["amount"]), ("政治団体", 500000))
+        finally:
+            conn.close()
+
+    def test_validate_page_rows_ignores_empty_headers_in_subset_sum(self):
+        """Empty table header rows must not abort subset-sum resolution of multi-candidate rows."""
+        raw_rows = [
+            {"section_type": "その3", "item_name": "(3) 機関紙誌の発行その他の事業による収入", "amount_candidates": [], "confidence": 0.99},
+            {"section_type": "その3", "item_name": "行番号", "amount_candidates": [], "confidence": 0.99},
+            {"section_type": "その3", "item_name": "パーティーA", "amount_candidates": [8290000, 1118290000], "confidence": 0.99},
+            {"section_type": "その3", "item_name": "パーティーB", "amount_candidates": [12626480, 626480], "confidence": 0.99},
+            {"section_type": "その3", "item_name": "パーティーC", "amount_candidates": [540000], "confidence": 0.99},
+        ]
+        out_rows, review = validate_page_rows(raw_rows, page_total=8290000 + 12626480 + 540000)
+        self.assertEqual([r["amount"] for r in out_rows], [None, None, 8290000, 12626480, 540000])
+        self.assertEqual(review, 0)
+
+    def test_validate_income_breakdown_zeroes_spurious_sub1000_dues(self):
+        """When verified income components equal income_current_year, clear <1000 dues noise."""
+        conn = _make_mem_db()
+        try:
+            ruid = 8005
+            job_id = _seed_report_shell(conn, ruid, "関よしひろ会費ノイズ")
+            conn.execute(
+                """
+                INSERT INTO form_02_summary(
+                    report_uid, file_id, job_id, page_no, row_index, extracted_at,
+                    carry_over_prev, income_current_year, total_income,
+                    dues_amount, dues_member_count, other_income_total,
+                    donation_individual, donation_corp, donation_political_org,
+                    donation_subtotal, donation_anonymous, donation_total,
+                    confidence_flags
+                ) VALUES (?, ?, ?, 2, 0, '2026-12-13T00:00:00Z',
+                    2347716, 2822, 2350538, 100, NULL, 2822, 0, 0, 0, 0, 0, 0,
+                    '["INCOME_BREAKDOWN_MISMATCH:calc=2922,income=2822,diff=100"]')
+                """,
+                (ruid, ruid, job_id),
+            )
+            validate_income_breakdown_consistency(conn, ruid)
+            f2 = dict(conn.execute("SELECT dues_amount, confidence_flags FROM form_02_summary WHERE report_uid=?", (ruid,)).fetchone())
+            self.assertEqual(f2["dues_amount"], 0)
+            self.assertNotIn("INCOME_BREAKDOWN_MISMATCH", f2["confidence_flags"] or "")
+            self.assertIn("AUTO_REPAIRED_NOISE_DUES_ZEROED:100->0", f2["confidence_flags"] or "")
+        finally:
+            conn.close()
+
+    def test_enrich_file_rows_only_unenriched_skips_non_counterparty_and_existing(self):
+        """L1 differential enrich skips forms 3/6 and pre-enriched form 7, processing only unenriched form 4/12."""
+        from pipeline.cleansing.abr_geocoder import ParsedAddressParts
+
+        class _StubAddr:
+            def resolve(self, compact_addr: str) -> ParsedAddressParts:
+                if "東京都" in (compact_addr or ""):
+                    return ParsedAddressParts("東京都", "千代田区", "", compact_addr)
+                return ParsedAddressParts("", "", "", compact_addr or "")
+
+        class _StubCorp:
+            def resolve_corporate_number(self, *args, **kwargs):
+                return None
+
+        conn = sqlite3.connect(":memory:")
+        conn.row_factory = sqlite3.Row
+        try:
+            init_batch_schema(conn)
+            conn.execute(
+                "INSERT INTO pdf_files(file_id, file_path, file_hash, total_pages, registered_at) VALUES (1, 'a.pdf', 'h1', 4, '2026-12-13T00:00:00Z')"
+            )
+            for jid, pno, fno in ((1, 3, 3), (2, 4, 4), (3, 5, 6), (4, 6, 7)):
+                conn.execute(
+                    "INSERT INTO page_jobs(job_id, file_id, page_no, status, detected_form_no, updated_at) VALUES (?, 1, ?, 'done', ?, '2026-12-13T00:00:00Z')",
+                    (jid, pno, fno),
+                )
+            # Form 3 (no counterparty): unenriched -> must be skipped
+            conn.execute(
+                "INSERT INTO extracted_rows(row_id, job_id, file_id, page_no, section_type, item_name, amount, date_str, payer_or_payee, address, occupation) "
+                "VALUES (1, 1, 1, 3, 'その3(事業収入)', 'パーティー', 100000, NULL, NULL, NULL, NULL)"
+            )
+            # Form 4 (loan counterparty): unenriched -> MUST be enriched
+            conn.execute(
+                "INSERT INTO extracted_rows(row_id, job_id, file_id, page_no, section_type, item_name, amount, date_str, payer_or_payee, address, occupation) "
+                "VALUES (2, 2, 1, 4, 'その4(借入金)', NULL, 500000, 'R7.1.1', 'テスト銀行', '東京都千代田区1-1', '法人')"
+            )
+            # Form 6 (other income): unenriched -> must be skipped
+            conn.execute(
+                "INSERT INTO extracted_rows(row_id, job_id, file_id, page_no, section_type, item_name, amount, date_str, payer_or_payee, address, occupation) "
+                "VALUES (3, 3, 1, 5, 'その6(その他の収入)', '利息', 2000, NULL, NULL, NULL, NULL)"
+            )
+            # Form 7 (already enriched): must NOT be overwritten
+            conn.execute(
+                "INSERT INTO extracted_rows(row_id, job_id, file_id, page_no, section_type, item_name, amount, date_str, payer_or_payee, address, occupation, cleaned_payer_or_payee, entity_id, confidence_flags) "
+                "VALUES (4, 4, 1, 6, 'その7(寄附の内訳)', NULL, 300000, 'R7.2.1', '既登録太郎', '東京都千代田区2-2', '会社員', 'PRESERVED_NAME', 'P999999999999', '[]')"
+            )
+            estats = enrich_file_rows(
+                conn,
+                1,
+                address_resolver=_StubAddr(),
+                corp_resolver=_StubCorp(),
+                is_private=True,
+                only_unenriched=True,
+            )
+            self.assertEqual(estats["enriched_rows"], 1)
+            r2 = conn.execute("SELECT entity_id, cleaned_payer_or_payee FROM extracted_rows WHERE row_id=2").fetchone()
+            self.assertTrue(r2["entity_id"])
+            self.assertEqual(r2["cleaned_payer_or_payee"], "テスト銀行")
+            r4 = conn.execute("SELECT entity_id, cleaned_payer_or_payee FROM extracted_rows WHERE row_id=4").fetchone()
+            self.assertEqual(r4["cleaned_payer_or_payee"], "PRESERVED_NAME")
+            self.assertEqual(r4["entity_id"], "P999999999999")
+            r1 = conn.execute("SELECT confidence_flags FROM extracted_rows WHERE row_id=1").fetchone()
+            self.assertEqual(r1["confidence_flags"], "[]")
+        finally:
+            conn.close()
+
+    def test_sync_batch_only_forms_preserves_existing_and_backfills_dues(self):
+        """sync_batch_db_to_base_db(only_forms=(3,6)) keeps form_07 untouched, inserts 3/6, and backfills dues."""
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as td:
+            batch_p = os.path.join(td, "batch.db")
+            base_p = os.path.join(td, "base.db")
+
+            b_conn = sqlite3.connect(batch_p)
+            b_conn.row_factory = sqlite3.Row
+            init_batch_schema(b_conn)
+            b_conn.execute(
+                "INSERT INTO pdf_files(file_id, file_path, file_hash, total_pages, registered_at) "
+                "VALUES (1, '2025_総務省_テスト支部.pdf', 'h1', 4, '2026-12-13T00:00:00Z')"
+            )
+            for jid, pno, fno, sj in (
+                (1, 1, 1, json.dumps({"org_name_raw": "テスト支部", "fiscal_year": "R7"})),
+                (2, 2, 2, json.dumps({"income_current_year": 350000, "dues_amount": 50000, "donation_corp": 100000, "donation_subtotal": 100000, "donation_total": 100000})),
+                (3, 3, 3, None),
+                (4, 4, 7, None),
+            ):
+                b_conn.execute(
+                    "INSERT INTO page_jobs(job_id, file_id, page_no, status, detected_form_no, structured_json, updated_at) "
+                    "VALUES (?, 1, ?, 'done', ?, ?, '2026-12-13T00:00:00Z')",
+                    (jid, pno, fno, sj),
+                )
+            b_conn.execute(
+                "INSERT INTO extracted_rows(row_id, job_id, file_id, page_no, section_type, item_name, amount) "
+                "VALUES (1, 3, 1, 3, 'その3(事業収入)', 'パーティー開催', 200000)"
+            )
+            b_conn.execute(
+                "INSERT INTO extracted_rows(row_id, job_id, file_id, page_no, section_type, payer_or_payee, amount, page_category) "
+                "VALUES (2, 4, 1, 4, 'その7(寄附の内訳)', '株式会社A', 100000, '法人その他の団体')"
+            )
+            b_conn.commit()
+            b_conn.close()
+
+            # Initial full sync with dues_amount = NULL in batch form 2 -> simulate prior DB state
+            sync_batch_db_to_base_db(batch_p, base_p, forms_mode="fundmesh", allow_pdf_fallback=False)
+            t_conn = sqlite3.connect(base_p)
+            t_conn.execute("UPDATE form_02_summary SET dues_amount = NULL, business_income_total = NULL")
+            t_conn.execute("DELETE FROM form_03_business_income")
+            t_conn.commit()
+            t_conn.close()
+
+            # Incremental sync ONLY for forms=(3, 6): preserves form_07, adds form_03, backfills dues, clears mismatch
+            sync_batch_db_to_base_db(
+                batch_p,
+                base_p,
+                forms_mode="fundmesh",
+                only_forms=(3, 6),
+                allow_pdf_fallback=False,
+            )
+            v_conn = sqlite3.connect(base_p)
+            v_conn.row_factory = sqlite3.Row
+            f3 = v_conn.execute("SELECT SUM(amount) FROM form_03_business_income").fetchone()[0]
+            f7 = v_conn.execute("SELECT SUM(amount) FROM form_07_donations").fetchone()[0]
+            f2 = dict(v_conn.execute("SELECT dues_amount, business_income_total, confidence_flags FROM form_02_summary").fetchone())
+            v_conn.close()
+            self.assertEqual(f3, 200000)
+            self.assertEqual(f7, 100000)
+            self.assertEqual(f2["dues_amount"], 50000)
+            self.assertEqual(f2["business_income_total"], 200000)
+            self.assertNotIn("INCOME_BREAKDOWN_MISMATCH", f2["confidence_flags"] or "")
 
 
 if __name__ == "__main__":

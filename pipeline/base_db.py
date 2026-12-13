@@ -56,6 +56,31 @@ BASE_FORM_TABLES: Tuple[str, ...] = (
     "form_1016_transfer_purpose",
 )
 
+FORM_NO_TO_TABLE: Dict[int, str] = {
+    1: "form_01_cover",
+    2: "form_02_summary",
+    3: "form_03_business_income",
+    4: "form_04_loans",
+    5: "form_05_grant_income",
+    6: "form_06_other_income",
+    7: "form_07_donations",
+    8: "form_08_donation_mediation",
+    9: "form_09_anonymous_donations",
+    10: "form_10_specified_parties",
+    11: "form_11_party_payments",
+    12: "form_12_party_mediation",
+    13: "form_13_expense_summary",
+    14: "form_14_ordinary_expenses",
+    15: "form_15_political_expenses",
+    16: "form_16_grants_detail",
+    17: "form_17_asset_summary",
+    18: "form_18_asset_details",
+    19: "form_19_asset_usage",
+    20: "form_20_oath",
+    1015: "form_1015_no_receipt",
+    1016: "form_1016_transfer_purpose",
+}
+
 ALL_BASE_EXPORT_OBJECTS: Tuple[str, ...] = (
     "base_reports",
     "pdf_files",
@@ -773,6 +798,27 @@ def init_base_db_schema(conn: sqlite3.Connection) -> None:
         LEFT JOIN form_13_expense_summary f13 ON f13.report_uid = r.report_uid;
         """
     )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_pdf_files_report_uid ON pdf_files(report_uid)")
+    dup_pdf_row = conn.execute(
+        """
+        SELECT 1 FROM pdf_files
+        WHERE COALESCE(file_hash, '') <> ''
+        GROUP BY report_uid, file_hash
+        HAVING COUNT(*) > 1
+        LIMIT 1
+        """
+    ).fetchone()
+    if not dup_pdf_row:
+        conn.execute(
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_pdf_files_report_hash_unique
+            ON pdf_files(report_uid, file_hash)
+            WHERE COALESCE(file_hash, '') <> ''
+            """
+        )
+    for tbl in BASE_FORM_TABLES:
+        conn.execute(f"CREATE INDEX IF NOT EXISTS idx_{tbl}_report_uid ON {tbl}(report_uid)")
+
     conn.commit()
 
 
@@ -1518,7 +1564,7 @@ _FORM07_VALID_CATS = ("個人", "法人その他の団体", "政治団体")
 
 
 def _normalize_form07_donor_category(raw: Optional[str]) -> Optional[str]:
-    """Normalize form_07 donor_category strictly to one of the 3 statutory categories or None."""
+    """Normalize form_07/11/12 donor or payer category strictly to one of the 3 statutory categories or None."""
     if raw is None:
         return None
     s = unicodedata.normalize("NFKC", str(raw)).strip()
@@ -1535,6 +1581,48 @@ def _normalize_form07_donor_category(raw: Optional[str]) -> Optional[str]:
     if sc == "政治団体":
         return "政治団体"
     return None
+
+
+def _is_party_header_leaked_name(raw_name: Optional[str]) -> bool:
+    """Return True if a form_11/form_12 payer/mediator name is a leaked section header."""
+    if not raw_name:
+        return False
+    s = re.sub(r"\s+", "", unicodedata.normalize("NFKC", str(raw_name)))
+    return any(k in s for k in ("パーティーの対", "政治資金パーティーの", "対価に係る収入", "行番号", "支払者の氏名"))
+
+
+def _resolve_statutory_category_from_row(
+    raw_candidates: Sequence[Optional[str]],
+    row_kind: Optional[str],
+    eid: Optional[str],
+) -> Tuple[Optional[str], bool]:
+    """Return (normalized_category, is_nonstatutory_garbage).
+
+    If any raw candidate is non-empty and none normalize to the 3 statutory categories,
+    marks is_nonstatutory_garbage=True so leaked expenditure rows are neutralized.
+    """
+    has_nonempty_raw = False
+    for raw_c in raw_candidates:
+        if raw_c is None:
+            continue
+        s = str(raw_c).strip()
+        if not s:
+            continue
+        has_nonempty_raw = True
+        norm = _normalize_form07_donor_category(s)
+        if norm is not None:
+            return norm, False
+    if has_nonempty_raw:
+        return None, True
+    if row_kind == "detail" and eid:
+        eid_s = str(eid).strip()
+        if eid_s.startswith("D"):
+            return "政治団体", False
+        if eid_s.startswith(("P", "M")):
+            return "個人", False
+        if eid_s.startswith("U") or eid_s.isdigit():
+            return "法人その他の団体", False
+    return None, False
 
 
 def _is_form07_impossible_amount(
@@ -1597,16 +1685,31 @@ def _insert_detail_row(
     akey = _clean_val(r.get("address_entity_key"))
     pcode = _clean_val(r.get("postal_code"))
     pref = _clean_val(r.get("prefecture"))
-    if not pref and (caddr or addr):
-        resolved_pref = str(
-            clean_address(caddr or addr, resolver=address_resolver, hint_prefecture=hint_prefecture).extra.get("prefecture") or ""
-        ).strip()
-        if resolved_pref:
-            pref = resolved_pref
+    if form_no not in (3, 6) and not pref and (caddr or addr):
+        raw_addr_src = str(caddr or addr).strip()
+        for pname in PREF_CODE_TO_NAME.values():
+            if raw_addr_src.startswith(pname):
+                pref = pname
+                break
+        if not pref:
+            resolved_pref = str(
+                clean_address(raw_addr_src, resolver=address_resolver, hint_prefecture=hint_prefecture).extra.get("prefecture") or ""
+            ).strip()
+            if resolved_pref:
+                pref = resolved_pref
     cocc = _clean_val(r.get("cleaned_occupation"))
     eid = _clean_val(r.get("entity_id"))
     meta = [report_uid, file_id, job_id, page_no, row_index, conf, cflags, raw_t, now]
     el8 = [cname, nkey, caddr, akey, pcode, pref, cocc, eid]
+
+    if form_no in (3, 4, 6) and amt is None:
+        lbl_check = re.sub(r"\s+", "", unicodedata.normalize("NFKC", str(item or payer or "")))
+        if (
+            not lbl_check
+            or lbl_check in ("行番号", "種類", "摘要", "金額", "借入先", "事業の種類", "(3)", "(4)", "(6)", "(6)その他の収入")
+            or bool(re.fullmatch(r"\(\d+\)[^0-9]*", lbl_check) and len(lbl_check) <= 20)
+        ):
+            return
 
     if form_no == 3:
         rk = _classify_row_kind(r, ("detail", "page_subtotal", "total"))
@@ -1688,17 +1791,25 @@ def _insert_detail_row(
         )
     elif form_no == 11:
         rk = _classify_row_kind(r, ("detail", "page_subtotal", "total"))
-        cat11 = item or _clean_val(page_category)
+        cat11, bad_cat11 = _resolve_statutory_category_from_row(
+            (_clean_val(r.get("donor_category")), item, _clean_val(page_category)), rk, eid
+        )
+        amt11, cflags11, _ = _apply_party_row_guards(cat11, bad_cat11, payer, rk, amt, cflags)
+        meta11 = [report_uid, file_id, job_id, page_no, row_index, conf, cflags11, raw_t, now]
         base_conn.execute(
             "INSERT INTO form_11_party_payments(report_uid,file_id,job_id,page_no,row_index,confidence,confidence_flags,raw_text,extracted_at,row_kind,party_name,payer_category,payer_name_raw,amount,date_str,date_iso,address_raw,occupation_raw,remarks,cleaned_name,name_entity_key,cleaned_address,address_entity_key,postal_code,prefecture,cleaned_occupation,entity_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            meta + [rk, None, cat11, payer, amt, dstr, diso, addr, occ, rem] + el8,
+            meta11 + [rk, None, cat11, payer, amt11, dstr, diso, addr, occ, rem] + el8,
         )
     elif form_no == 12:
         rk = _classify_row_kind(r, ("detail", "page_subtotal", "total"))
-        cat12 = item or _clean_val(page_category)
+        cat12, bad_cat12 = _resolve_statutory_category_from_row(
+            (_clean_val(r.get("donor_category")), item, _clean_val(page_category)), rk, eid
+        )
+        amt12, cflags12, _ = _apply_party_row_guards(cat12, bad_cat12, payer, rk, amt, cflags)
+        meta12 = [report_uid, file_id, job_id, page_no, row_index, conf, cflags12, raw_t, now]
         base_conn.execute(
             "INSERT INTO form_12_party_mediation(report_uid,file_id,job_id,page_no,row_index,confidence,confidence_flags,raw_text,extracted_at,row_kind,party_name,mediator_category,mediator_name_raw,amount,provided_date_str,provided_date_iso,collection_period,address_raw,occupation_raw,remarks,cleaned_name,name_entity_key,cleaned_address,address_entity_key,postal_code,prefecture,cleaned_occupation,entity_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            meta + [rk, None, cat12, payer, amt, dstr, diso, None, addr, occ, rem] + el8,
+            meta12 + [rk, None, cat12, payer, amt12, dstr, diso, None, addr, occ, rem] + el8,
         )
     elif form_no == 14:
         rk = _classify_row_kind(r, ("detail", "page_subtotal", "other_aggregate", "total"))
@@ -1759,6 +1870,17 @@ def _append_flag(flags_json: Optional[str], flag_name: str) -> str:
     if flag_name not in arr:
         arr.append(flag_name)
     return json.dumps(arr, ensure_ascii=False)
+
+
+def _strip_flags_by_prefix(flags_json: Optional[str], prefixes: Sequence[str]) -> Optional[str]:
+    try:
+        arr = json.loads(flags_json) if flags_json else []
+        if not isinstance(arr, list):
+            arr = [str(arr)]
+    except Exception:
+        arr = []
+    kept = [str(x) for x in arr if not any(str(x).startswith(p) for p in prefixes)]
+    return json.dumps(kept, ensure_ascii=False) if kept else None
 
 
 def _detail_row_candidates_from_raw(row: sqlite3.Row, max_val: Optional[int] = None) -> List[int]:
@@ -2105,12 +2227,63 @@ _SPLIT_AMT_DATE_YMD_RE = re.compile(
 _SPLIT_AMT_DATE_YM_JOINED_RE = re.compile(
     r"((?:\|\s*[\d,\s]{1,12}\s*){1,10})\|\s*(?:R\s*)?([67])\s*\|\s*(1[0-2]|0?[1-9])\s+(3[01]|[12]\d|0?[1-9])\s*\|"
 )
+_SPLIT_AMT_DATE_YM_SPACE_RE = re.compile(
+    r"((?:\|\s*[\d,\s]{1,12}\s*){1,10})\|\s*(?:R\s*)?([67])\s+(1\s*[0-2]|0?\s*[1-9])\s*\|\s*(3\s*[01]|[12]\s*\d|0?\s*[1-9])\s*\|"
+)
+_SPLIT_AMT_DATE_DOTTED_RE = re.compile(
+    r"((?:\|\s*[\d,\s]{1,12}\s*){1,10})\|\s*(?:R\s*)?([67])\s*\.\s*(1[0-2]|0?[1-9])\s*\.\s*(3[01]|[12]\d|0?[1-9])\s*\|"
+)
 _SPLIT_NEXT_CELL_DATE_RE = re.compile(
     r"^(?:令和|R\s*[67]|[67]\s*[\./]|202[45]\s*[\./])",
     re.IGNORECASE,
 )
 _PRE_DATE_TOKEN_RE = re.compile(r"^(?:R\.?|令和|[67]\.|202[45]\.)", re.IGNORECASE)
 _LEAKED_ORG_SKIP_KW = ("株式会社", "有限会社", "合同会社", "支部", "後援会", "連盟", "協会", "組合", "法人")
+
+
+def _extract_western_date_split_from_raw(
+    raw_text: Optional[str],
+    cur_amt: Optional[int],
+    existing_date_str: Optional[str] = None,
+) -> Optional[Tuple[int, str, str]]:
+    """Separate YYYY/MM/DD dates whose leading '20' concatenated onto the amount column."""
+    if not raw_text or cur_amt is None:
+        return None
+    iv = int(cur_amt)
+    if iv < 1_000_000 or not str(iv).endswith("20"):
+        return None
+    if existing_date_str:
+        ds = str(existing_date_str).strip()
+        if not re.match(r"^2[3-6][/\.\-]", ds):
+            return None
+    norm_rt = unicodedata.normalize("NFKC", str(raw_text))
+    m_dt = re.search(
+        r"(?<!\d)(202[3-6])\s*[/\.\-]\s*(0?[1-9]|1[0-2])\s*[/\.\-]\s*(0?[1-9]|[12]\d|3[01])(?!\d)",
+        norm_rt,
+    )
+    if not m_dt:
+        return None
+    yr, mo, dy = int(m_dt.group(1)), int(m_dt.group(2)), int(m_dt.group(3))
+    stripped_rt = norm_rt[: m_dt.start()] + " | " + norm_rt[m_dt.end() :]
+    cells = [c.strip() for c in stripped_rt.split("|") if c.strip()]
+    if len(cells) < 2:
+        return None
+    from .forms import extract_row_amount_candidates, join_split_amount_cells
+
+    cands: List[int] = []
+    j_val = join_split_amount_cells(cells[1:], allow_zero=False)
+    if j_val is not None and 1000 <= int(j_val) < iv:
+        cands.append(int(j_val))
+    for cv in extract_row_amount_candidates(cells[1:], allow_zero=False, include_summary_trims=False):
+        if 1000 <= int(cv) < iv and int(cv) not in cands:
+            cands.append(int(cv))
+    if not cands:
+        return None
+    expected_tail_drop = iv // 100
+    best_amt = expected_tail_drop if expected_tail_drop in cands else cands[0]
+    rec_dstr = f"R{yr - 2018}/{mo:02d}/{dy:02d}"
+    rec_diso = f"{yr:04d}-{mo:02d}-{dy:02d}"
+    return int(best_amt), rec_dstr, rec_diso
 
 
 def _extract_split_amount_date_from_raw(
@@ -2124,50 +2297,122 @@ def _extract_split_amount_date_from_raw(
     if not raw_text or _clean_val(existing_date_str):
         return None
     norm_rt = unicodedata.normalize("NFKC", str(raw_text))
-    m = _SPLIT_AMT_DATE_YMD_RE.search(norm_rt) or _SPLIT_AMT_DATE_YM_JOINED_RE.search(norm_rt)
-    if not m:
-        return None
-    next_cell = norm_rt[m.end() :].split("|")[0].strip()
-    if next_cell and _SPLIT_NEXT_CELL_DATE_RE.match(next_cell):
-        return None
-    cells = [c.strip() for c in m.group(1).split("|") if c.strip()]
-    if not cells or not all(re.fullmatch(r"[\d,\s]+", c) for c in cells):
-        return None
-    amt_digits = re.sub(r"[^\d]", "", "".join(cells))
-    if not amt_digits or len(amt_digits) > 9:
-        return None
-    true_amt = int(amt_digits)
-    if true_amt < 1000 or true_amt >= 1_000_000_000:
-        return None
-    if donor_category == "個人" and true_amt > 20_000_000:
+    norm_cells = [c.strip() for c in norm_rt.split("|") if c.strip()]
+
+    def _clean_amt_cell(c_str: str) -> Optional[str]:
+        s = re.sub(r"^[T四干Fチ\+・\.\s]+", "", c_str)
+        if not s or not re.fullmatch(r"[\d,\s\.]+", s):
+            return None
+        dg = re.sub(r"[^\d]", "", s)
+        if dg == "0000":
+            dg = "000"
+        return dg if dg else None
+
+    def _parse_date_tail(start_idx: int) -> Optional[Tuple[str, str, str, int]]:
+        if start_idx >= len(norm_cells):
+            return None
+        c0 = norm_cells[start_idx]
+        c1 = norm_cells[start_idx + 1] if start_idx + 1 < len(norm_cells) else ""
+        c2 = norm_cells[start_idx + 2] if start_idx + 2 < len(norm_cells) else ""
+
+        def _not_date_next(nxt_idx: int) -> bool:
+            if nxt_idx >= len(norm_cells):
+                return True
+            nc = norm_cells[nxt_idx]
+            return not bool(_SPLIT_NEXT_CELL_DATE_RE.match(nc))
+
+        # Case A: 3 cells [Y, M, D] (including 令和/OCR '令相 7 | 3 | 19', '會社 ク | 3 | 19', '7 | 1 2 | 1 7')
+        m_y = re.fullmatch(r"(?:R\.?|令[和相祖]?|會社\s*ク)?\s*([67])?", c0, re.IGNORECASE)
+        m_m = re.fullmatch(r"(1\s*[0-2]|0?\s*[1-9])", c1)
+        m_d = re.fullmatch(r"(3\s*[01]|[12]\s*\d|0?\s*[1-9])", c2)
+        has_y_tok = bool(re.search(r"[67]", c0)) or bool(re.match(r"^(?:令|會社)", c0))
+        if has_y_tok and m_y and m_m and m_d and _not_date_next(start_idx + 3):
+            return (m_y.group(1) or "7"), re.sub(r"\s+", "", m_m.group(1)), re.sub(r"\s+", "", m_d.group(1)), start_idx + 3
+
+        # Case B: 2 cells [Y, M D] or [Y M, D]
+        m_y2 = re.fullmatch(r"(?:R\s*)?([67])", c0, re.IGNORECASE)
+        m_md = re.fullmatch(r"(1[0-2]|0?[1-9])\s+(3[01]|[12]\d|0?[1-9])", c1)
+        if m_y2 and m_md and _not_date_next(start_idx + 2):
+            return m_y2.group(1), m_md.group(1), m_md.group(2), start_idx + 2
+        m_ym = re.fullmatch(r"(?:R\s*)?([67])\s+(1\s*[0-2]|0?\s*[1-9])", c0, re.IGNORECASE)
+        m_d2 = re.fullmatch(r"(3\s*[01]|[12]\s*\d|0?\s*[1-9])", c1)
+        if m_ym and m_d2 and _not_date_next(start_idx + 2):
+            return m_ym.group(1), re.sub(r"\s+", "", m_ym.group(2)), re.sub(r"\s+", "", m_d2.group(1)), start_idx + 2
+
+        # Case C: 1 cell before Japanese address cell (e.g. '7.5.9', 'R.7.5.2', '76.2', '74.1A', '7 2 6', '7 11', '779', 'R716')
+        has_jp_next = start_idx + 1 < len(norm_cells) and bool(re.search(r"[\u4e00-\u9fff]{2,}", norm_cells[start_idx + 1])) and _not_date_next(start_idx + 1)
+        if has_jp_next:
+            m_dot = re.fullmatch(r"(?:R\.?)?([67])\.(1[0-2]|0?[1-9])\.(3[01]|[12]\d|0?[1-9])[A-Za-z]?", c0, re.IGNORECASE)
+            if m_dot:
+                return m_dot.group(1), m_dot.group(2), m_dot.group(3), start_idx + 1
+            m_hyb = re.fullmatch(r"(?:R\.?)?([67])([1-9])\.([1-9])[A-Za-z]?", c0, re.IGNORECASE)
+            if m_hyb:
+                return m_hyb.group(1), m_hyb.group(2), m_hyb.group(3), start_idx + 1
+            m_sp3 = re.fullmatch(r"(?:R\.?)?([67])\s+(1[0-2]|0?[1-9])\s+(3[01]|[12]\d|0?[1-9])", c0, re.IGNORECASE)
+            if m_sp3:
+                return m_sp3.group(1), m_sp3.group(2), m_sp3.group(3), start_idx + 1
+            m_sp2 = re.fullmatch(r"(?:R\.?)?([67])\s+(1[0-2]|0?[1-9])", c0, re.IGNORECASE)
+            if m_sp2:
+                return m_sp2.group(1), m_sp2.group(2), "", start_idx + 1
+            m_cmp = re.fullmatch(r"(?:R\.?)?([67])([1-9])([1-9])", c0, re.IGNORECASE)
+            if m_cmp:
+                return m_cmp.group(1), m_cmp.group(2), m_cmp.group(3), start_idx + 1
         return None
 
-    yr = re.sub(r"\s+", "", m.group(2))
-    mo = re.sub(r"\s+", "", m.group(3))
-    dy = re.sub(r"\s+", "", m.group(4))
-    valid_suffixes = {yr + mo + dy, mo + dy, yr + mo[-1:] + dy, mo[-1:] + dy}
+    for end_i in range(2, len(norm_cells) + 1):
+        parsed_dt = _parse_date_tail(end_i)
+        if parsed_dt is None:
+            continue
+        yr, mo, dy, _after_idx = parsed_dt
+        for start_i in range(max(0, end_i - 10), end_i):
+            slice_cells = norm_cells[start_i:end_i]
+            cleaned = [_clean_amt_cell(c) for c in slice_cells]
+            if not all(cleaned):
+                continue
+            amt_digits = "".join(cleaned)  # type: ignore[arg-type]
+            if not amt_digits or len(amt_digits) > 9:
+                continue
+            true_amt = int(amt_digits)
+            if true_amt < 1000 or true_amt >= 1_000_000_000:
+                continue
+            if donor_category == "個人" and true_amt > 20_000_000:
+                continue
 
-    def _matches_concat(cand_str: str) -> bool:
-        if not cand_str.startswith(amt_digits):
-            return False
-        rem = cand_str[len(amt_digits) :]
-        return len(rem) >= 2 and rem in valid_suffixes
+            valid_suffixes = {
+                s for s in (
+                    yr + mo + dy,
+                    mo + dy,
+                    yr + mo,
+                    yr + mo[-1:] + dy,
+                    mo[-1:] + dy,
+                ) if len(s) >= 2
+            }
 
-    old_lbl: Optional[str] = None
-    if cur_amt is not None:
-        iv = int(cur_amt)
-        if iv > true_amt and _matches_concat(str(iv)):
-            old_lbl = str(iv)
-    elif confidence_flags and "OUTLIER_IMPOSSIBLE_AMOUNT_CLEARED:" in str(confidence_flags):
-        m_old = re.search(r"OUTLIER_IMPOSSIBLE_AMOUNT_CLEARED:(\d+)", str(confidence_flags))
-        if m_old and _matches_concat(m_old.group(1)):
-            old_lbl = m_old.group(1)
+            def _matches_concat(cand_str: str) -> bool:
+                if not cand_str.startswith(amt_digits):
+                    return False
+                rem = cand_str[len(amt_digits) :]
+                return len(rem) >= 2 and rem in valid_suffixes
 
-    if old_lbl is None:
-        return None
-    rec_dstr = f"R{yr}/{mo}/{dy}"
-    rec_diso = _parse_era_to_iso(rec_dstr)
-    return true_amt, rec_dstr, rec_diso, old_lbl
+            old_lbl: Optional[str] = None
+            if cur_amt is not None:
+                iv = int(cur_amt)
+                if iv > true_amt and _matches_concat(str(iv)):
+                    old_lbl = str(iv)
+            elif confidence_flags and "OUTLIER_IMPOSSIBLE_AMOUNT_CLEARED:" in str(confidence_flags):
+                m_old = re.search(r"OUTLIER_IMPOSSIBLE_AMOUNT_CLEARED:(\d+)", str(confidence_flags))
+                if m_old and _matches_concat(m_old.group(1)):
+                    old_lbl = m_old.group(1)
+            elif cur_amt is None and dy:
+                concat_digits = amt_digits + yr + mo + dy
+                if len(concat_digits) >= 10 and int(concat_digits) >= 1_000_000_000:
+                    old_lbl = concat_digits
+
+            if old_lbl is not None:
+                rec_dstr = f"R{yr}/{mo}/{dy}" if dy else f"R{yr}/{mo}"
+                rec_diso = _parse_era_to_iso(rec_dstr) if dy else None
+                return true_amt, rec_dstr, rec_diso, old_lbl
+    return None
 
 
 def recover_form07_split_amount_date(
@@ -2195,6 +2440,38 @@ def recover_form07_split_amount_date(
             existing_date_str=r["date_str"],
         )
         if rec is None:
+            rec_w = _extract_western_date_split_from_raw(
+                r["raw_text"],
+                _clean_val(r["amount"]),
+                existing_date_str=r["date_str"],
+            )
+            if rec_w is not None:
+                true_amt, rec_dstr, rec_diso = rec_w
+                old_amt_w = int(r["amount"])
+                upd_flags = _replace_prefixed_flags(
+                    r["confidence_flags"],
+                    ("OUTLIER_IMPOSSIBLE_AMOUNT_CLEARED",),
+                    [f"RECOVERED_WESTERN_DATE_SPLIT:{old_amt_w}->{true_amt}"],
+                )
+                t_conn.execute(
+                    """
+                    UPDATE form_07_donations
+                    SET amount = ?,
+                        date_str = ?,
+                        date_iso = COALESCE(?, date_iso),
+                        confidence_flags = ?
+                    WHERE id = ?
+                    """,
+                    (true_amt, rec_dstr, rec_diso, upd_flags, int(r["id"])),
+                )
+                actions.append({
+                    "report_uid": report_uid,
+                    "table_name": "form_07_donations",
+                    "column_name": "amount(western_date_split)",
+                    "old_value": old_amt_w,
+                    "new_value": true_amt,
+                    "reason": "western_date_leading_20_separated",
+                })
             continue
         true_amt, rec_dstr, rec_diso, old_lbl = rec
         upd_flags = _replace_prefixed_flags(
@@ -2446,55 +2723,1030 @@ def _reconcile_form07_category_subset_sum(
     return actions
 
 
+def _apply_party_row_guards(
+    cat: Optional[str],
+    bad_cat: bool,
+    payer: Optional[str],
+    rk: str,
+    amt: Optional[int],
+    cflags: Optional[str],
+) -> Tuple[Optional[int], Optional[str], Optional[str]]:
+    """Apply statutory category, header-leak, and impossible-amount guards to form 11/12."""
+    new_amt = amt
+    new_flags = cflags
+    reason: Optional[str] = None
+    if bad_cat and new_amt is not None:
+        new_flags = _append_flag(new_flags, f"OUTLIER_NON_STATUTORY_CATEGORY_REJECTED:{int(new_amt)}")
+        new_amt = None
+        reason = "non_statutory_category"
+    if _is_party_header_leaked_name(payer) and new_amt is not None:
+        new_flags = _append_flag(new_flags, f"OUTLIER_HEADER_ROW_REJECTED:{int(new_amt)}")
+        new_amt = None
+        reason = reason or "header_row_leaked"
+    outlier_reason = _is_form07_impossible_amount(cat, rk, new_amt)
+    if outlier_reason is not None and new_amt is not None:
+        new_flags = _append_flag(new_flags, f"OUTLIER_IMPOSSIBLE_AMOUNT_REJECTED:{int(new_amt)}")
+        new_amt = None
+        reason = reason or outlier_reason
+    return new_amt, new_flags, reason
+
+
+def sanitize_form11_12_rows(
+    t_conn: sqlite3.Connection,
+    report_uid: int,
+) -> List[Dict[str, Any]]:
+    """Normalize form_11/12 statutory categories and clear leaked headers / impossible amounts."""
+    actions: List[Dict[str, Any]] = []
+    for tbl, cat_col, name_col in (
+        ("form_11_party_payments", "payer_category", "payer_name_raw"),
+        ("form_12_party_mediation", "mediator_category", "mediator_name_raw"),
+    ):
+        rows = t_conn.execute(
+            f"SELECT id, job_id, row_kind, {cat_col} AS cat_val, {name_col} AS name_val, amount, entity_id, confidence_flags "
+            f"FROM {tbl} WHERE report_uid = ?",
+            (report_uid,),
+        ).fetchall()
+        for r in rows:
+            raw_cat = _clean_val(r["cat_val"])
+            rk = str(r["row_kind"] or "detail")
+            amt = _clean_val(r["amount"])
+            norm_cat, bad_cat = _resolve_statutory_category_from_row((raw_cat,), rk, _clean_val(r["entity_id"]))
+            new_amt, new_flags, reason = _apply_party_row_guards(
+                norm_cat, bad_cat, _clean_val(r["name_val"]), rk, amt, r["confidence_flags"]
+            )
+            cat_changed = norm_cat != raw_cat
+            amt_changed = new_amt != amt
+            if not cat_changed and not amt_changed:
+                continue
+            t_conn.execute(
+                f"UPDATE {tbl} SET {cat_col} = ?, amount = ?, confidence_flags = ? WHERE id = ?",
+                (norm_cat, new_amt, new_flags, int(r["id"])),
+            )
+            if amt_changed and r["job_id"] is not None:
+                t_conn.execute("UPDATE page_jobs SET needs_review = 1 WHERE job_id = ?", (int(r["job_id"]),))
+            actions.append({
+                "report_uid": report_uid,
+                "table_name": tbl,
+                "column_name": f"{cat_col},amount" if amt_changed else cat_col,
+                "old_value": {"cat": raw_cat, "amount": amt},
+                "new_value": {"cat": norm_cat, "amount": new_amt},
+                "reason": reason or "statutory_category_normalized",
+            })
+    return actions
+
+
+def repair_form02_summary_identities(
+    t_conn: sqlite3.Connection,
+    report_uid: int,
+) -> List[Dict[str, Any]]:
+    """Repair deterministic OCR errors on form_02_summary core 5 fields.
+
+    - Pattern A: spurious leading border digit '1' on income_current_year
+      (e.g. 12822 -> 2822 when carry_over_prev + 2822 == total_income).
+    - Pattern B: total_expense mistakenly copied from carry_over_next/total_income
+      when total_expense == total_income == carry_over_next > 0 and zero expenses
+      exist in form_13/14/15/16.
+    """
+    f2_row = t_conn.execute("SELECT * FROM form_02_summary WHERE report_uid = ?", (report_uid,)).fetchone()
+    if f2_row is None:
+        return []
+    f2 = dict(f2_row)
+    actions: List[Dict[str, Any]] = []
+    added_flags: List[str] = []
+    tot_inc = _clean_val(f2.get("total_income"))
+    prev_co = _clean_val(f2.get("carry_over_prev"))
+    cur_inc = _clean_val(f2.get("income_current_year"))
+    tot_exp = _clean_val(f2.get("total_expense"))
+    next_co = _clean_val(f2.get("carry_over_next"))
+
+    # Pattern A: spurious leading '1' from vertical border line on income_current_year
+    if (
+        tot_inc is not None
+        and prev_co is not None
+        and cur_inc is not None
+        and int(prev_co) + int(cur_inc) != int(tot_inc)
+    ):
+        expected = int(tot_inc) - int(prev_co)
+        cs = str(int(cur_inc))
+        es = str(expected)
+        if expected > 0 and len(es) >= 2 and len(cs) == len(es) + 1 and cs.startswith("1") and cs[1:] == es:
+            f2["income_current_year"] = expected
+            added_flags.append(f"AUTO_REPAIRED_LEADING_DIGIT_INCOME:{int(cur_inc)}->{expected}")
+            actions.append({
+                "report_uid": report_uid,
+                "table_name": "form_02_summary",
+                "column_name": "income_current_year",
+                "old_value": int(cur_inc),
+                "new_value": expected,
+                "reason": "leading_border_digit_1_with_exact_total_income_identity",
+            })
+
+    # Pattern B: zero-expense report where carry_over_next leaked into total_expense
+    if (
+        tot_inc is not None
+        and int(tot_inc) > 0
+        and tot_exp is not None
+        and next_co is not None
+        and int(tot_exp) == int(tot_inc)
+        and int(next_co) == int(tot_inc)
+        and int(_clean_val(f2.get("ordinary_expense_total")) or 0) == 0
+        and int(_clean_val(f2.get("political_expense_total")) or 0) == 0
+    ):
+        f13_row = t_conn.execute(
+            "SELECT ordinary_expense_total, political_expense_total, expense_grand_total FROM form_13_expense_summary WHERE report_uid = ?",
+            (report_uid,),
+        ).fetchone()
+        has_f13_exp = bool(
+            f13_row is not None
+            and any(
+                int(_clean_val(f13_row[c]) or 0) > 0
+                for c in ("ordinary_expense_total", "political_expense_total", "expense_grand_total")
+            )
+        )
+        has_detail_exp = False
+        for tbl_exp in ("form_14_ordinary_expenses", "form_15_political_expenses", "form_16_grants_detail"):
+            s_row = t_conn.execute(
+                f"SELECT COALESCE(SUM(COALESCE(amount, 0)), 0) AS s FROM {tbl_exp} WHERE report_uid = ?",
+                (report_uid,),
+            ).fetchone()
+            if s_row and int(s_row["s"] or 0) > 0:
+                has_detail_exp = True
+                break
+        if not has_f13_exp and not has_detail_exp:
+            f2["total_expense"] = 0
+            added_flags.append(f"AUTO_REPAIRED_ZERO_EXPENSE_CARRYOVER:{int(tot_exp)}->0")
+            actions.append({
+                "report_uid": report_uid,
+                "table_name": "form_02_summary",
+                "column_name": "total_expense",
+                "old_value": int(tot_exp),
+                "new_value": 0,
+                "reason": "zero_expense_carryover_equals_total_income_no_expense_rows",
+            })
+
+    # Pattern C: spurious prefix on F2 total_expense (e.g. '13' + '174486025') when form_13 ord + pol is consistent
+    if tot_exp is not None and int(tot_exp) >= 1_000_000_000:
+        f13_chk = t_conn.execute(
+            "SELECT ordinary_expense_total, political_expense_total, expense_grand_total FROM form_13_expense_summary WHERE report_uid = ?",
+            (report_uid,),
+        ).fetchone()
+        if f13_chk is not None:
+            o13 = _clean_val(f13_chk["ordinary_expense_total"])
+            p13 = _clean_val(f13_chk["political_expense_total"])
+            g13 = _clean_val(f13_chk["expense_grand_total"])
+            if o13 is not None and p13 is not None:
+                s13 = int(o13) + int(p13)
+                if (
+                    0 < s13 < 1_000_000_000
+                    and str(int(tot_exp)).endswith(str(s13))
+                    and (g13 is None or int(g13) == s13 or str(int(g13)).endswith(str(s13)))
+                ):
+                    f2["total_expense"] = s13
+                    if (
+                        (tot_inc is None or int(tot_inc) == 0)
+                        and prev_co is not None
+                        and cur_inc is not None
+                        and next_co is not None
+                        and int(prev_co) + int(cur_inc) - s13 == int(next_co)
+                    ):
+                        f2["total_income"] = int(prev_co) + int(cur_inc)
+                    added_flags.append(f"AUTO_REPAIRED_PREFIX_TOTAL_EXPENSE:{int(tot_exp)}->{s13}")
+                    actions.append({
+                        "report_uid": report_uid,
+                        "table_name": "form_02_summary",
+                        "column_name": "total_expense",
+                        "old_value": int(tot_exp),
+                        "new_value": s13,
+                        "reason": "spurious_prefix_on_total_expense_with_consistent_form13",
+                    })
+
+    # Pattern D: total_expense corrupted (>= 500M or >= 100M exceeding sub-500M total_income) while form_13 / carry-over satisfies prev + cur - exp == next
+    cur_tot_exp = _clean_val(f2.get("total_expense"))
+    tot_inc_cur_d = _clean_val(f2.get("total_income"))
+    is_exp_outlier_d = cur_tot_exp is not None and (
+        int(cur_tot_exp) >= 500_000_000
+        or (tot_inc_cur_d is not None and 0 < int(tot_inc_cur_d) < 500_000_000 and int(cur_tot_exp) >= 100_000_000 and int(cur_tot_exp) > int(tot_inc_cur_d))
+    )
+    if is_exp_outlier_d and prev_co is not None and cur_inc is not None and next_co is not None:
+        f13_chk_d = t_conn.execute(
+            "SELECT ordinary_expense_total, political_expense_total, expense_grand_total FROM form_13_expense_summary WHERE report_uid = ?",
+            (report_uid,),
+        ).fetchone()
+        f13_cands_d: List[int] = []
+        if f13_chk_d is not None:
+            if f13_chk_d["ordinary_expense_total"] is not None and f13_chk_d["political_expense_total"] is not None:
+                cand_s13 = int(f13_chk_d["ordinary_expense_total"]) + int(f13_chk_d["political_expense_total"])
+                if 0 <= cand_s13 < 500_000_000:
+                    f13_cands_d.append(cand_s13)
+            if f13_chk_d["expense_grand_total"] is not None:
+                cand_g13 = int(f13_chk_d["expense_grand_total"])
+                if 0 <= cand_g13 < 500_000_000 and cand_g13 not in f13_cands_d:
+                    f13_cands_d.append(cand_g13)
+        f13_match_d = next((cv for cv in f13_cands_d if int(prev_co) + int(cur_inc) - cv == int(next_co)), None)
+        if f13_match_d is not None:
+            old_e_d = int(cur_tot_exp)
+            f2["total_expense"] = f13_match_d
+            if tot_inc_cur_d is None or int(tot_inc_cur_d) != int(prev_co) + int(cur_inc):
+                f2["total_income"] = int(prev_co) + int(cur_inc)
+            added_flags.append(f"AUTO_REPAIRED_TOTAL_EXPENSE_FROM_CARRYOVER_F13:{old_e_d}->{f13_match_d}")
+            actions.append({
+                "report_uid": report_uid,
+                "table_name": "form_02_summary",
+                "column_name": "total_expense",
+                "old_value": old_e_d,
+                "new_value": f13_match_d,
+                "reason": "carryover_equation_and_form13_sum_exact",
+            })
+        elif (
+            tot_inc_cur_d is not None
+            and 0 < int(tot_inc_cur_d) < 500_000_000
+            and int(prev_co) + int(cur_inc) == int(tot_inc_cur_d)
+            and 0 <= int(next_co) <= int(tot_inc_cur_d)
+        ):
+            solved_exp_d = int(tot_inc_cur_d) - int(next_co)
+            old_e_d = int(cur_tot_exp)
+            f2["total_expense"] = solved_exp_d
+            added_flags.append(f"AUTO_REPAIRED_TOTAL_EXPENSE_FROM_TI_MINUS_CN:{old_e_d}->{solved_exp_d}")
+            actions.append({
+                "report_uid": report_uid,
+                "table_name": "form_02_summary",
+                "column_name": "total_expense",
+                "old_value": old_e_d,
+                "new_value": solved_exp_d,
+                "reason": "total_income_verified_solve_expense",
+            })
+
+    if actions:
+        identity_prefixes = (
+            "SUMMARY_INCOME_MISMATCH",
+            "SUMMARY_EXPENSE_MISMATCH",
+            "CARRY_OVER_MISMATCH",
+            "TOTAL_EXPENSE_OVER_INCOME",
+            "DONATION_SUBTOTAL_MISMATCH",
+            "DONATION_TOTAL_MISMATCH",
+            "EXPENSE_SUMMARY_MISMATCH",
+            "DONATION_SPECIFIED_EXCEEDS_IND",
+        )
+        cur_flags_json = _strip_flags_by_prefix(f2.get("confidence_flags"), identity_prefixes)
+        for nf in validate_form02_consistency(f2):
+            cur_flags_json = _append_flag(cur_flags_json, nf)
+        for af in added_flags:
+            cur_flags_json = _append_flag(cur_flags_json, af)
+        t_conn.execute(
+            "UPDATE form_02_summary SET income_current_year = ?, total_income = ?, total_expense = ?, confidence_flags = ? WHERE report_uid = ?",
+            (f2.get("income_current_year"), f2.get("total_income"), f2.get("total_expense"), cur_flags_json, report_uid),
+        )
+    return actions
+
+
+def _compute_income_form_total(t_conn: sqlite3.Connection, table_name: str, report_uid: int) -> Tuple[int, bool]:
+    """Compute income form total (use detail+other_aggregate sum unless an authoritative valid total > detail sum)."""
+    rows = t_conn.execute(
+        f"SELECT row_kind, amount FROM {table_name} WHERE report_uid = ?",
+        (report_uid,),
+    ).fetchall()
+    if not rows:
+        return 0, False
+    det_sum = sum(
+        int(r["amount"])
+        for r in rows
+        if r["row_kind"] in ("detail", "other_aggregate") and r["amount"] is not None
+    )
+    tot_vals = [
+        int(r["amount"])
+        for r in rows
+        if r["row_kind"] == "total" and r["amount"] is not None and 0 <= int(r["amount"]) < 100_000_000_000
+    ]
+    if tot_vals:
+        tot_max = max(tot_vals)
+        if det_sum == 0 or tot_max > det_sum:
+            return tot_max, True
+    if det_sum > 0:
+        return det_sum, True
+    sub_vals = [int(r["amount"]) for r in rows if r["row_kind"] == "page_subtotal" and r["amount"] is not None]
+    if sub_vals:
+        return sum(sub_vals), True
+    return 0, True
+
+
+def repair_income_detail_forms_from_raw(
+    t_conn: sqlite3.Connection,
+    report_uid: int,
+) -> int:
+    """Recover misclassified total rows and NULL-amount detail rows in form_03..06 from stored raw_text."""
+    from .forms import (
+        extract_row_amount_candidates,
+        join_split_amount_cells,
+        parse_form_detail_grid,
+    )
+
+    repaired = 0
+    f2_inc_row = t_conn.execute(
+        "SELECT income_current_year FROM form_02_summary WHERE report_uid = ?",
+        (report_uid,),
+    ).fetchone()
+    cur_inc_val = _clean_val(f2_inc_row["income_current_year"]) if f2_inc_row is not None else None
+    specs = (
+        (3, "form_03_business_income", "business_type"),
+        (4, "form_04_loans", "lender_name_raw"),
+        (5, "form_05_grant_income", "grantor_name_raw"),
+        (6, "form_06_other_income", "summary_text"),
+    )
+    for form_no, tbl_name, name_col in specs:
+        date_sel = "date_str" if form_no == 5 else "NULL AS date_str"
+        rows = t_conn.execute(
+            f"SELECT id, row_kind, {name_col} AS nm, amount, {date_sel}, raw_text FROM {tbl_name} WHERE report_uid = ? ORDER BY page_no, row_index, id",
+            (report_uid,),
+        ).fetchall()
+        for r in rows:
+            rid = int(r["id"])
+            rk = str(r["row_kind"] or "detail")
+            nm_comp = re.sub(r"[\s\|｜\(\)（）\[\]]+", "", unicodedata.normalize("NFKC", str(r["nm"] or "")))
+            raw_t = str(r["raw_text"] or "").strip()
+
+            # 1) Remove leaked column/section header rows (e.g. '号番行 | 借 入 先 | ...', '(5)本部又は支部から供与された交付')
+            if nm_comp in ("号番行", "行番号", "項目", "事業の種類", "借入先", "摘要") or (
+                re.match(r"^(?:[3-6]|\([3-6]\))", unicodedata.normalize("NFKC", str(r["nm"] or "")).strip())
+                and any(kw in nm_comp for kw in ("機関紙誌", "借入金", "本部又は支部", "その他の収入"))
+            ):
+                t_conn.execute(f"DELETE FROM {tbl_name} WHERE id = ?", (rid,))
+                repaired += 1
+                continue
+
+            if not raw_t:
+                continue
+
+            # 2) Reclassify leaked 合計/小計 rows stored as detail, and re-parse truncated total amount
+            first_tok = re.sub(r"[\s\|｜\(\)（）\[\]]+", "", unicodedata.normalize("NFKC", raw_t.split(" | ")[0]))
+            if rk == "detail" and (
+                nm_comp in ("合計", "総計", "計", "合")
+                or first_tok in ("合計", "総計", "合")
+            ):
+                cells = [p.strip() for p in raw_t.split(" | ") if p.strip()]
+                new_tot = join_split_amount_cells(cells[1:], allow_zero=True) if len(cells) > 1 else r["amount"]
+                if new_tot is None and len(cells) > 1:
+                    c_tot = extract_row_amount_candidates(cells[1:], allow_zero=True, include_summary_trims=False)
+                    new_tot = c_tot[0] if c_tot else r["amount"]
+                t_conn.execute(
+                    f"UPDATE {tbl_name} SET row_kind = 'total', amount = ? WHERE id = ?",
+                    (new_tot if new_tot is not None else r["amount"], rid),
+                )
+                repaired += 1
+                continue
+
+            if rk == "detail" and (
+                nm_comp in ("この頁の小計", "この頁計", "この計", "小計")
+                or first_tok in ("この頁の小計", "この頁計", "この計", "小計")
+            ):
+                t_conn.execute(f"UPDATE {tbl_name} SET row_kind = 'page_subtotal' WHERE id = ?", (rid,))
+                repaired += 1
+                continue
+
+            # 2b) Separate split-box amount+date concatenation on form_05_grant_income & western YYYY/MM/DD leading '20'
+            if form_no == 5 and rk == "detail" and "|" in raw_t:
+                rec_s = _extract_split_amount_date_from_raw(
+                    raw_t,
+                    _clean_val(r["amount"]),
+                    None,
+                    None,
+                    existing_date_str=r["date_str"],
+                )
+                if rec_s is not None:
+                    true_amt_s, rec_dstr_s, rec_diso_s, _old_lbl_s = rec_s
+                    t_conn.execute(
+                        f"UPDATE {tbl_name} SET amount = ?, date_str = COALESCE(date_str, ?), date_iso = COALESCE(date_iso, ?) WHERE id = ?",
+                        (true_amt_s, rec_dstr_s, rec_diso_s, rid),
+                    )
+                    repaired += 1
+                    continue
+            if rk == "detail" and "|" in raw_t:
+                rec_w = _extract_western_date_split_from_raw(
+                    raw_t,
+                    _clean_val(r["amount"]),
+                    existing_date_str=r["date_str"],
+                )
+                if rec_w is not None:
+                    true_amt_w, rec_dstr_w, rec_diso_w = rec_w
+                    if form_no == 5:
+                        t_conn.execute(
+                            f"UPDATE {tbl_name} SET amount = ?, date_str = ?, date_iso = COALESCE(?, date_iso) WHERE id = ?",
+                            (true_amt_w, rec_dstr_w, rec_diso_w, rid),
+                        )
+                    else:
+                        t_conn.execute(
+                            f"UPDATE {tbl_name} SET amount = ? WHERE id = ?",
+                            (true_amt_w, rid),
+                        )
+                    repaired += 1
+                    continue
+
+            # 2c) Clear blank/strikethrough box noise rows inflating detail totals (>= 100M with zero meaningful name)
+            cur_r_amt_chk = _clean_val(r["amount"])
+            norm_rt_chk = unicodedata.normalize("NFKC", raw_t)
+            if (
+                rk in ("detail", "other_aggregate")
+                and cur_r_amt_chk is not None
+                and cur_r_amt_chk >= 100_000_000
+                and re.search(r"\b(?:19[89]|10\.00|20\.00)\b|\$1|一一", norm_rt_chk)
+            ):
+                nm_meaningful = re.sub(
+                    r"(?:\([3-6]\)|[0-9一二三四五六七八九十―\-ー\s\|｜\.・,、。]|その他の収入|事業の種類|借入先|交付者|摘要|備考|小計|合計)+",
+                    "",
+                    unicodedata.normalize("NFKC", str(r["nm"] or "")),
+                )
+                if not nm_meaningful:
+                    t_conn.execute(
+                        f"UPDATE {tbl_name} SET amount = NULL WHERE id = ?",
+                        (rid,),
+                    )
+                    repaired += 1
+                    continue
+
+            # 3) Recover NULL-amount or ratio-inflated/noisy detail rows via deterministic parser
+            norm_rt_row = unicodedata.normalize("NFKC", raw_t)
+            cur_r_amt = _clean_val(r["amount"])
+            is_corrupted_nonnull = (
+                rk in ("detail", "other_aggregate", "total")
+                and cur_r_amt is not None
+                and (
+                    cur_r_amt == 100_100_100
+                    or (cur_inc_val is not None and cur_inc_val > 0 and cur_r_amt > cur_inc_val and cur_r_amt >= 1_000_000)
+                    or bool(re.search(r"(\d{3}),\s*\1,\s*\d{2,3}|\b(?:0|1|10),\s*00\b|\b10\.00\b", norm_rt_row))
+                )
+            )
+            if rk in ("detail", "other_aggregate") and cur_r_amt is None:
+                if (
+                    not nm_comp
+                    or re.fullmatch(r"\(\d+\)[^0-9]*", nm_comp)
+                    or nm_comp in ("該当なし", "該当無し")
+                ):
+                    continue
+                grid = [[(p.strip(), 0.9) for p in raw_t.split(" | ") if p.strip()]]
+                parsed, _ = parse_form_detail_grid(form_no, grid)
+                cand_val: Optional[int] = None
+                if parsed and parsed[0].get("amount_candidates"):
+                    cand_val = int(parsed[0]["amount_candidates"][0])
+                elif len(grid[0]) >= 2:
+                    c_row = extract_row_amount_candidates([c[0] for c in grid[0][1:]], allow_zero=(rk == "other_aggregate"), include_summary_trims=False)
+                    if c_row:
+                        cand_val = int(c_row[0])
+                if cand_val is not None and 0 < cand_val < 10_000_000_000:
+                    t_conn.execute(f"UPDATE {tbl_name} SET amount = ? WHERE id = ?", (cand_val, rid))
+                    repaired += 1
+            elif is_corrupted_nonnull and cur_r_amt is not None:
+                cells_raw = [p.strip() for p in norm_rt_row.split(" | ") if p.strip()]
+                if cur_r_amt == 100_100_100 and re.search(r"100\s*\|\s*100\s*\|\s*100", norm_rt_row):
+                    t_conn.execute(f"UPDATE {tbl_name} SET amount = NULL WHERE id = ?", (rid,))
+                    repaired += 1
+                    continue
+                if form_no == 6 and len(cells_raw) >= 2 and re.fullmatch(r"(1[0-2]|0?[1-9])/(3[01]|[12]\d|0?[1-9])", cells_raw[-1]):
+                    cells_raw = cells_raw[:-1]
+                tail_cells = cells_raw[1:] if len(cells_raw) >= 2 else cells_raw
+                j_clean = join_split_amount_cells(tail_cells, allow_zero=(rk == "other_aggregate"))
+                c_all = extract_row_amount_candidates(tail_cells, allow_zero=(rk == "other_aggregate"), include_summary_trims=False)
+                # Prefer candidates strictly smaller than cur_r_amt (and <= cur_inc_val when positive)
+                if j_clean is not None and j_clean < cur_r_amt and (cur_inc_val is None or cur_inc_val <= 0 or j_clean <= cur_inc_val):
+                    best_v: Optional[int] = int(j_clean)
+                else:
+                    smaller = [
+                        int(v) for v in c_all
+                        if 0 <= int(v) < cur_r_amt and (cur_inc_val is None or cur_inc_val <= 0 or int(v) <= cur_inc_val)
+                    ]
+                    best_v = smaller[0] if smaller else None
+                if best_v is not None and best_v != cur_r_amt:
+                    t_conn.execute(f"UPDATE {tbl_name} SET amount = ? WHERE id = ?", (best_v, rid))
+                    repaired += 1
+    return repaired
+
+
+def validate_income_breakdown_consistency(
+    t_conn: sqlite3.Connection,
+    report_uid: int,
+) -> List[Dict[str, Any]]:
+    """Backfill form_02 income category totals from forms 03/04/05/06 and verify sum == income_current_year."""
+    f2_row = t_conn.execute("SELECT * FROM form_02_summary WHERE report_uid = ?", (report_uid,)).fetchone()
+    if f2_row is None:
+        return []
+    f2 = dict(f2_row)
+    actions: List[Dict[str, Any]] = []
+    cur_inc = _clean_val(f2.get("income_current_year"))
+    has_any_income_detail_form = False
+    updated_cols: Dict[str, int] = {}
+
+    for col_name, tbl_name in (
+        ("business_income_total", "form_03_business_income"),
+        ("loan_income_total", "form_04_loans"),
+        ("grant_income_total", "form_05_grant_income"),
+        ("other_income_total", "form_06_other_income"),
+    ):
+        tbl_sum, has_rows = _compute_income_form_total(t_conn, tbl_name, report_uid)
+        if has_rows:
+            has_any_income_detail_form = True
+        cur_val = _clean_val(f2.get(col_name))
+        if cur_val is None and has_rows:
+            # Never backfill corrupted OCR detail sums (e.g. 163B/400B concatenations) that exceed impossible bounds
+            if tbl_sum >= 100_000_000_000:
+                continue
+            if cur_inc is not None and (
+                (int(cur_inc) < 1_000_000_000 and tbl_sum >= 1_000_000_000)
+                or (tbl_sum >= 10_000_000_000 and tbl_sum > max(int(cur_inc), 0))
+            ):
+                continue
+            f2[col_name] = tbl_sum
+            updated_cols[col_name] = tbl_sum
+            actions.append({
+                "report_uid": report_uid,
+                "table_name": "form_02_summary",
+                "column_name": col_name,
+                "old_value": None,
+                "new_value": tbl_sum,
+                "reason": f"synced_from_{tbl_name}",
+            })
+        elif cur_val is not None and cur_val != tbl_sum and has_rows and int(cur_val) >= 1_000_000_000 and 0 <= tbl_sum < 1_000_000_000:
+            f2[col_name] = tbl_sum
+            updated_cols[col_name] = tbl_sum
+            actions.append({
+                "report_uid": report_uid,
+                "table_name": "form_02_summary",
+                "column_name": col_name,
+                "old_value": cur_val,
+                "new_value": tbl_sum,
+                "reason": f"repaired_outlier_from_{tbl_name}",
+            })
+        elif (
+            cur_val is not None
+            and cur_val != tbl_sum
+            and has_rows
+            and cur_inc is not None
+            and int(cur_inc) > 0
+            and int(cur_val) > int(cur_inc)
+            and 0 <= tbl_sum <= int(cur_inc)
+        ):
+            f2[col_name] = tbl_sum
+            updated_cols[col_name] = tbl_sum
+            actions.append({
+                "report_uid": report_uid,
+                "table_name": "form_02_summary",
+                "column_name": col_name,
+                "old_value": cur_val,
+                "new_value": tbl_sum,
+                "reason": f"repaired_ratio_outlier_from_{tbl_name}",
+            })
+        elif cur_val is not None and cur_val != tbl_sum and tbl_sum > 0 and cur_inc is not None:
+            other_known = (
+                int(_clean_val(f2.get("dues_amount")) or 0)
+                + int(_clean_val(f2.get("donation_total")) or _clean_val(f2.get("donation_subtotal")) or 0)
+                + sum(
+                    int(_clean_val(f2.get(c)) or 0)
+                    for c in ("business_income_total", "loan_income_total", "grant_income_total", "other_income_total")
+                    if c != col_name
+                )
+            )
+            if (other_known + tbl_sum) == int(cur_inc) or (
+                cur_val == 0 and abs((other_known + tbl_sum) - int(cur_inc)) < abs(other_known - int(cur_inc))
+            ):
+                f2[col_name] = tbl_sum
+                updated_cols[col_name] = tbl_sum
+                actions.append({
+                    "report_uid": report_uid,
+                    "table_name": "form_02_summary",
+                    "column_name": col_name,
+                    "old_value": cur_val,
+                    "new_value": tbl_sum,
+                    "reason": f"repaired_from_{tbl_name}",
+                })
+
+    if not has_any_income_detail_form:
+        f7_has = t_conn.execute("SELECT 1 FROM form_07_donations WHERE report_uid = ? LIMIT 1", (report_uid,)).fetchone()
+        if f7_has is not None:
+            has_any_income_detail_form = True
+
+    don_tot = _clean_val(f2.get("donation_total"))
+    if don_tot is None:
+        don_sub = _clean_val(f2.get("donation_subtotal"))
+        don_anon = _clean_val(f2.get("donation_anonymous"))
+        if don_sub is not None:
+            don_tot = int(don_sub) + int(don_anon or 0)
+        elif any(_clean_val(f2.get(k)) is not None for k in ("donation_individual", "donation_corp", "donation_political_org")):
+            don_tot = (
+                sum(int(_clean_val(f2.get(k)) or 0) for k in ("donation_individual", "donation_corp", "donation_political_org"))
+                + int(don_anon or 0)
+            )
+
+    breakdown_vals = [
+        _clean_val(f2.get("dues_amount")),
+        _clean_val(f2.get("business_income_total")),
+        _clean_val(f2.get("loan_income_total")),
+        _clean_val(f2.get("grant_income_total")),
+        _clean_val(f2.get("other_income_total")),
+        don_tot,
+    ]
+    any_comp_known = any(v is not None for v in breakdown_vals)
+    calc_income = sum(int(v or 0) for v in breakdown_vals)
+
+    flags_json = _strip_flags_by_prefix(f2.get("confidence_flags"), ("INCOME_BREAKDOWN_MISMATCH",))
+    if cur_inc is not None and calc_income != int(cur_inc):
+        dues_v = _clean_val(f2.get("dues_amount"))
+        prev_co = _clean_val(f2.get("carry_over_prev"))
+        tot_inc_v = _clean_val(f2.get("total_income"))
+        carryover_verified = (
+            prev_co is None
+            or tot_inc_v is None
+            or (int(prev_co) + int(cur_inc) == int(tot_inc_v))
+        )
+        if (
+            dues_v is not None
+            and 0 < int(dues_v) < 1000
+            and int(_clean_val(f2.get("dues_member_count")) or 0) == 0
+            and carryover_verified
+            and (calc_income - int(dues_v)) == int(cur_inc)
+        ):
+            f2["dues_amount"] = 0
+            updated_cols["dues_amount"] = 0
+            calc_income = int(cur_inc)
+            flags_json = _append_flag(flags_json, f"AUTO_REPAIRED_NOISE_DUES_ZEROED:{int(dues_v)}->0")
+            actions.append({
+                "report_uid": report_uid,
+                "table_name": "form_02_summary",
+                "column_name": "dues_amount",
+                "old_value": int(dues_v),
+                "new_value": 0,
+                "reason": "spurious_lt1000_dues_cleared_by_exact_income_breakdown",
+            })
+
+    if cur_inc is not None and (any_comp_known or (int(cur_inc) > 0 and has_any_income_detail_form)):
+        if calc_income != int(cur_inc):
+            mismatch_flag = f"INCOME_BREAKDOWN_MISMATCH:calc={calc_income},income={int(cur_inc)},diff={calc_income - int(cur_inc)}"
+            flags_json = _append_flag(flags_json, mismatch_flag)
+            if f2.get("job_id") is not None:
+                t_conn.execute("UPDATE page_jobs SET needs_review = 1 WHERE job_id = ?", (int(f2["job_id"]),))
+
+    if updated_cols or flags_json != f2_row["confidence_flags"]:
+        set_parts = [f"{col} = ?" for col in updated_cols] + ["confidence_flags = ?"]
+        params: List[Any] = list(updated_cols.values()) + [flags_json, report_uid]
+        t_conn.execute(f"UPDATE form_02_summary SET {', '.join(set_parts)} WHERE report_uid = ?", params)
+    return actions
+
+
+_DETAIL_DATE_STOP_RE = re.compile(
+    r"^(?:R\.?\s*[5-8](?:[/\.\-\s]+\d{1,2}(?:[/\.\-\s]+\d{1,2})?)?|令和|H\.?\d{1,2}[/\.\-]|[5-8]\.\s*\d{1,2}\.\s*\d{1,2}|202\d[/\.\-]\d{1,2}[/\.\-]\d{1,2}|\d{1,2}\s*/\s*\d{1,2}|〃+)$",
+    re.IGNORECASE,
+)
+
+
+def _recover_corrupted_detail_amount_from_raw(
+    raw_text: Optional[str],
+    cur_amt: int,
+    eff_max: int,
+) -> Optional[int]:
+    """Deterministically recover true detail amount from raw_text for split-date, PARSEQ-stutter, or doubled-token outliers."""
+    amt_str = str(int(cur_amt))
+    if not raw_text:
+        return None
+    norm_rt = unicodedata.normalize("NFKC", str(raw_text))
+
+    # 1) PARSEQ 3-digit comma group stutter (e.g. '953,839,839' -> 953839, '1,288,413,413' -> 1288413, '11,536,536,883' -> 11536883)
+    for m_c in re.finditer(r"(\d{1,3}(?:,\s*\d{3}){2,4})", norm_rt):
+        grps = [re.sub(r"\s+", "", g) for g in m_c.group(1).split(",")]
+        for i in range(len(grps) - 1):
+            if grps[i] == grps[i + 1] and len(grps[i]) == 3 and grps[i] != "000":
+                collapsed = "".join(grps[:i] + grps[i + 1 :]).lstrip("0")
+                if collapsed.isdigit():
+                    cv = int(collapsed)
+                    if 0 < cv < cur_amt and cv <= eff_max:
+                        return cv
+
+    # 2) Exact doubled token in cell or digits (e.g. '260745 260745' -> 260745, '260745260745' -> 260745)
+    if len(amt_str) >= 8 and len(amt_str) % 2 == 0:
+        half_k = len(amt_str) // 2
+        if amt_str[:half_k] == amt_str[half_k:]:
+            hv = int(amt_str[:half_k])
+            if 0 < hv < cur_amt and hv <= eff_max:
+                return hv
+
+    # 3) Cell-split pre-date digit-box extraction (stop before explicit date / '〃', or strip trailing (era, mo, dy) / (era, mmdd) / (mo, dy) boxes)
+    cells = [c.strip() for c in norm_rt.split("|") if c.strip()]
+    if len(cells) >= 2:
+        box_runs: List[List[str]] = []
+        cur_run: List[str] = []
+        for idx_c, cell in enumerate(cells):
+            if idx_c == 0 and len(cells) >= 2 and re.search(r"[\u3040-\u9fffA-Za-z]", cells[1]) and re.fullmatch(r"\d{1,3}", cell):
+                continue
+            if cell in ("十億", "百万", "千円", "千", "万", "円"):
+                continue
+            if _DETAIL_DATE_STOP_RE.match(cell):
+                if cur_run:
+                    box_runs.append(cur_run)
+                break
+            if (
+                len(cur_run) >= 2
+                and re.fullmatch(r"[5678]\s+(1[0-2]|0?[1-9])\s+(3[01]|[12]\d|0?[1-9])", cell)
+                and idx_c + 1 < len(cells)
+                and re.search(r"[\u4e00-\u9fff]", cells[idx_c + 1])
+            ):
+                box_runs.append(cur_run)
+                break
+            c_clean = re.sub(r"[\s+$¥￥]+", "", cell)
+            c_clean = re.sub(r"[\.,]+$", "", c_clean)
+            if re.fullmatch(r"\d{1,3}", c_clean):
+                cur_run.append(c_clean)
+            else:
+                if cur_run:
+                    box_runs.append(cur_run)
+                    cur_run = []
+        if cur_run:
+            box_runs.append(cur_run)
+
+        for run in box_runs:
+            if not run:
+                continue
+            joined_all = "".join(run).lstrip("0")
+            # Case 3a: explicit stop at date / ditto cell already isolated pure amount boxes (e.g. '8 1 6 | 4 4 0. | 7. 7. 3' -> ['816', '440'])
+            if len(run) >= 2 and joined_all and amt_str.startswith(joined_all):
+                jv = int(joined_all)
+                if 100 <= jv < cur_amt and jv <= eff_max and len(amt_str) - len(joined_all) >= 2:
+                    return jv
+            # Case 3b: trailing 3-cell date (era 5..8, mo 1..12, dy 1..31) or 2-cell (era 5..8, mo|mmdd) or 2-cell (mo, dy)
+            for trim_k in (3, 2):
+                if len(run) <= trim_k + 1:
+                    continue
+                tail = run[-trim_k:]
+                is_dt_tail = False
+                if trim_k == 3 and tail[0] in ("5", "6", "7", "8") and 1 <= int(tail[1]) <= 12 and 1 <= int(tail[2]) <= 31:
+                    is_dt_tail = True
+                elif trim_k == 2 and tail[0] in ("5", "6", "7", "8") and 1 <= int(tail[1]) <= 1231:
+                    is_dt_tail = True
+                elif trim_k == 2 and 1 <= int(tail[0]) <= 12 and 1 <= int(tail[1]) <= 31:
+                    is_dt_tail = True
+                if is_dt_tail:
+                    pref_digits = "".join(run[:-trim_k]).lstrip("0")
+                    if pref_digits and amt_str.startswith(pref_digits):
+                        pv = int(pref_digits)
+                        if 100 <= pv < cur_amt and pv <= eff_max:
+                            return pv
+    return None
+
+
+def repair_and_sanitize_detail_outliers(
+    t_conn: sqlite3.Connection,
+    report_uid: int,
+) -> List[Dict[str, Any]]:
+    """Repair recoverable split-date/stutter detail outliers or NULL out physically impossible amounts (> cap)."""
+    f2_row = t_conn.execute("SELECT income_current_year, total_expense FROM form_02_summary WHERE report_uid = ?", (report_uid,)).fetchone()
+    f13_row = t_conn.execute("SELECT expense_grand_total FROM form_13_expense_summary WHERE report_uid = ?", (report_uid,)).fetchone()
+    br_row = t_conn.execute("SELECT report_group_key FROM base_reports WHERE report_uid = ?", (report_uid,)).fetchone()
+    pref_code = "00"
+    if br_row is not None and br_row["report_group_key"] and "|" in str(br_row["report_group_key"]):
+        pref_code = str(br_row["report_group_key"]).split("|")[1]
+    is_pref = (pref_code != "00")
+
+    inc_cap = _clean_val(f2_row["income_current_year"]) if f2_row is not None else None
+    exp_cap = _clean_val(f2_row["total_expense"]) if f2_row is not None else None
+    if exp_cap is None and f13_row is not None:
+        exp_cap = _clean_val(f13_row["expense_grand_total"])
+
+    table_specs: Tuple[Tuple[str, bool], ...] = (
+        ("form_03_business_income", True),
+        ("form_04_loans", True),
+        ("form_05_grant_income", True),
+        ("form_06_other_income", True),
+        ("form_07_donations", True),
+        ("form_11_party_payments", True),
+        ("form_12_party_mediation", True),
+        ("form_14_ordinary_expenses", False),
+        ("form_15_political_expenses", False),
+        ("form_16_grants_detail", False),
+    )
+
+    actions: List[Dict[str, Any]] = []
+    for tbl_name, is_inc in table_specs:
+        cap = inc_cap if is_inc else exp_cap
+        eff_max = int(cap) if (cap is not None and int(cap) > 0) else (100_000_000 if is_pref else 1_000_000_000)
+        rows = t_conn.execute(
+            f"""
+            SELECT id, job_id, row_kind, amount, raw_text, confidence_flags
+            FROM {tbl_name}
+            WHERE report_uid = ?
+              AND row_kind IN ('detail', 'other_aggregate')
+              AND amount IS NOT NULL
+              AND (
+                  amount >= 10000000000
+                  OR (? IS NOT NULL AND amount > ? AND amount >= 10000000)
+                  OR (? = 1 AND (? IS NULL OR ? <= 0) AND amount >= 300000000)
+                  OR (? IS NULL AND amount >= 100000000 AND raw_text LIKE '(%)%' AND raw_text NOT LIKE '%R[5-8]%' AND raw_text NOT LIKE '%202%')
+              )
+            """,
+            (report_uid, cap, cap if cap is not None else 0, 1 if is_pref else 0, cap, cap if cap is not None else 0, cap),
+        ).fetchall()
+        for r in rows:
+            cur_amt = int(r["amount"])
+            is_leaked_f13_hdr = bool(
+                cap is None
+                and cur_amt >= 100_000_000
+                and tbl_name in ("form_14_ordinary_expenses", "form_15_political_expenses")
+                and re.match(r"^\(\d+\)\s*(?:人件費|光熱水費|備品|事務所費|組織活動|選挙関係|機関紙誌|調査研究|寄附|その他)", unicodedata.normalize("NFKC", str(r["raw_text"] or "")).strip())
+            )
+            if not is_leaked_f13_hdr:
+                if cur_amt <= eff_max and cur_amt < 10_000_000_000:
+                    continue
+                if cap is not None and int(cap) > 0 and cur_amt <= int(cap):
+                    continue
+            rec_val = None if is_leaked_f13_hdr else _recover_corrupted_detail_amount_from_raw(r["raw_text"], cur_amt, eff_max)
+            if rec_val is not None and rec_val != cur_amt:
+                new_flags = _append_flag(r["confidence_flags"], f"AUTO_REPAIRED_DETAIL_OUTLIER:{cur_amt}->{rec_val}")
+                t_conn.execute(
+                    f"UPDATE {tbl_name} SET amount = ?, confidence_flags = ? WHERE id = ?",
+                    (rec_val, new_flags, int(r["id"])),
+                )
+                actions.append({
+                    "report_uid": report_uid,
+                    "table_name": tbl_name,
+                    "column_name": "amount(detail_outlier_repaired)",
+                    "old_value": cur_amt,
+                    "new_value": rec_val,
+                    "reason": "detail_outlier_recovered_from_raw",
+                })
+            else:
+                new_flags = _append_flag(r["confidence_flags"], f"OUTLIER_DETAIL_IMPOSSIBLE_CLEARED:{cur_amt}")
+                t_conn.execute(
+                    f"UPDATE {tbl_name} SET amount = NULL, confidence_flags = ? WHERE id = ?",
+                    (new_flags, int(r["id"])),
+                )
+                if r["job_id"] is not None:
+                    t_conn.execute("UPDATE page_jobs SET needs_review = 1 WHERE job_id = ?", (int(r["job_id"]),))
+                actions.append({
+                    "report_uid": report_uid,
+                    "table_name": tbl_name,
+                    "column_name": "amount(detail_outlier_cleared)",
+                    "old_value": cur_amt,
+                    "new_value": None,
+                    "reason": "detail_outlier_exceeds_cap_unrecoverable",
+                })
+    return actions
+
+
 def sanitize_form02_impossible_amounts(
     t_conn: sqlite3.Connection,
     report_uid: int,
 ) -> List[Dict[str, Any]]:
     """Null out physically/accountingly impossible OCR amounts in form_02_summary and flag for review."""
     f2_row = t_conn.execute("SELECT * FROM form_02_summary WHERE report_uid = ?", (report_uid,)).fetchone()
-    if f2_row is None:
-        return []
-    f2 = dict(f2_row)
-    cur_inc = _clean_val(f2.get("income_current_year"))
-    cur_inc_lt_1b = cur_inc is not None and 0 <= int(cur_inc) < 1_000_000_000
-    target_cols = (
-        "donation_individual",
-        "donation_corp",
-        "donation_political_org",
-        "donation_subtotal",
-        "donation_anonymous",
-        "donation_total",
-    )
+    f2 = dict(f2_row) if f2_row is not None else {}
+    br_row = t_conn.execute("SELECT report_group_key FROM base_reports WHERE report_uid = ?", (report_uid,)).fetchone()
+    pref_code: Optional[str] = None
+    if br_row is not None and br_row["report_group_key"]:
+        parts_gk = str(br_row["report_group_key"]).split("|")
+        if len(parts_gk) >= 2:
+            pref_code = parts_gk[1]
+    is_pref = (pref_code is not None and pref_code != "00")
     actions: List[Dict[str, Any]] = []
-    upd_cols: Dict[str, Any] = {}
-    flags = f2.get("confidence_flags")
-    for col in target_cols:
-        val = _clean_val(f2.get(col))
-        if val is None:
-            continue
-        iv = int(val)
-        reason = None
-        if iv >= 10_000_000_000:
-            reason = "f02_field_ge_10B_yen"
-        elif iv >= 1_000_000_000 and cur_inc_lt_1b:
-            reason = "f02_field_ge_1B_exceeds_sub1B_income"
-        if reason is not None:
-            upd_cols[col] = None
-            flags = _append_flag(flags, f"OUTLIER_F02_IMPOSSIBLE_AMOUNT_CLEARED:{col}:{iv}")
-            actions.append({
-                "report_uid": report_uid,
-                "table_name": "form_02_summary",
-                "column_name": f"{col}(outlier_cleared)",
-                "old_value": iv,
-                "new_value": None,
-                "reason": reason,
-            })
+    tot_exp = _clean_val(f2.get("total_expense"))
+    if f2_row is not None:
+        cur_inc = _clean_val(f2.get("income_current_year"))
+        tot_inc_v = _clean_val(f2.get("total_income"))
+        prev_co_v = _clean_val(f2.get("carry_over_prev"))
+        next_co_v = _clean_val(f2.get("carry_over_next"))
+        identities_valid = (
+            tot_inc_v is not None
+            and prev_co_v is not None
+            and cur_inc is not None
+            and tot_exp is not None
+            and next_co_v is not None
+            and int(tot_inc_v) >= 0
+            and int(prev_co_v) >= 0
+            and int(cur_inc) >= 0
+            and int(tot_exp) >= 0
+            and int(next_co_v) >= 0
+            and (int(prev_co_v) + int(cur_inc) == int(tot_inc_v))
+            and (int(tot_inc_v) - int(tot_exp) == int(next_co_v))
+        )
+        cur_inc_lt_1b = (cur_inc is not None and 0 <= int(cur_inc) < 1_000_000_000) or (is_pref and cur_inc is None)
+        cur_inc_lt_500m_known = is_pref and (cur_inc is not None and 0 <= int(cur_inc) < 500_000_000)
+        tot_exp_lt_1b = (tot_exp is not None and 0 <= int(tot_exp) < 1_000_000_000) or (is_pref and tot_exp is None)
+        tot_exp_lt_500m_known = is_pref and (tot_exp is not None and 0 <= int(tot_exp) < 500_000_000)
+        donation_cols = (
+            "donation_individual",
+            "donation_corp",
+            "donation_political_org",
+            "donation_subtotal",
+            "donation_anonymous",
+            "donation_total",
+        )
+        other_income_cols = (
+            "dues_amount",
+            "business_income_total",
+            "loan_income_total",
+            "grant_income_total",
+            "other_income_total",
+        )
+        expense_cols = (
+            "ordinary_expense_total",
+            "political_expense_total",
+        )
+        core5_cols = (
+            "total_income",
+            "carry_over_prev",
+            "income_current_year",
+            "total_expense",
+            "carry_over_next",
+        )
+        target_cols = donation_cols + other_income_cols + expense_cols + core5_cols
+        upd_cols: Dict[str, Any] = {}
+        flags = f2.get("confidence_flags")
+        for col in target_cols:
+            val = _clean_val(f2.get(col))
+            if val is None:
+                continue
+            iv = int(val)
+            reason = None
+            if col in donation_cols:
+                if iv >= 10_000_000_000:
+                    reason = "f02_field_ge_10B_yen"
+                elif iv >= 1_000_000_000 and cur_inc_lt_1b:
+                    reason = "f02_field_ge_1B_exceeds_sub1B_income"
+                elif iv >= 500_000_000 and (cur_inc_lt_500m_known or (is_pref and cur_inc is None and not identities_valid)):
+                    reason = "f02_pref_field_ge_500M_exceeds_income"
+            elif col in other_income_cols:
+                if iv >= 100_000_000_000:
+                    reason = "f02_field_ge_100B_yen"
+                elif iv >= 10_000_000_000 and (cur_inc is None or iv > int(cur_inc)):
+                    reason = "f02_field_ge_10B_exceeds_income"
+                elif iv >= 1_000_000_000 and cur_inc_lt_1b:
+                    reason = "f02_field_ge_1B_exceeds_sub1B_income"
+                elif iv >= 500_000_000 and (cur_inc_lt_500m_known or (is_pref and cur_inc is None and not identities_valid)):
+                    reason = "f02_pref_field_ge_500M_exceeds_income"
+            elif col in expense_cols:
+                if iv >= 100_000_000_000:
+                    reason = "f02_expense_ge_100B_yen"
+                elif iv >= 1_000_000_000 and tot_exp_lt_1b:
+                    reason = "f02_expense_ge_1B_exceeds_sub1B_expense"
+                elif iv >= 500_000_000 and (tot_exp_lt_500m_known or (is_pref and tot_exp is None and not identities_valid)):
+                    reason = "f02_pref_expense_ge_500M_exceeds_expense"
+            elif col in core5_cols:
+                if iv >= 100_000_000_000:
+                    reason = "f02_core5_ge_100B_yen"
+                elif is_pref and iv >= 1_000_000_000 and not identities_valid:
+                    reason = "f02_pref_core5_ge_1B_unverified"
+            if reason is not None:
+                upd_cols[col] = None
+                flags = _append_flag(flags, f"OUTLIER_F02_IMPOSSIBLE_AMOUNT_CLEARED:{col}:{iv}")
+                actions.append({
+                    "report_uid": report_uid,
+                    "table_name": "form_02_summary",
+                    "column_name": f"{col}(outlier_cleared)",
+                    "old_value": iv,
+                    "new_value": None,
+                    "reason": reason,
+                })
 
-    if upd_cols:
-        set_sql = ", ".join(f"{c} = NULL" for c in upd_cols) + ", confidence_flags = ?"
-        t_conn.execute(f"UPDATE form_02_summary SET {set_sql} WHERE report_uid = ?", (flags, report_uid))
-        if f2.get("job_id") is not None:
-            t_conn.execute("UPDATE page_jobs SET needs_review = 1 WHERE job_id = ?", (int(f2["job_id"]),))
+        if upd_cols:
+            set_sql = ", ".join(f"{c} = NULL" for c in upd_cols) + ", confidence_flags = ?"
+            t_conn.execute(f"UPDATE form_02_summary SET {set_sql} WHERE report_uid = ?", (flags, report_uid))
+            if f2.get("job_id") is not None:
+                t_conn.execute("UPDATE page_jobs SET needs_review = 1 WHERE job_id = ?", (int(f2["job_id"]),))
+
+    # Sanitize form_13_expense_summary impossible outliers as well (>= 100B yen or >= 1B when f2 total_expense < 1B)
+    f13_row = t_conn.execute("SELECT * FROM form_13_expense_summary WHERE report_uid = ?", (report_uid,)).fetchone()
+    if f13_row is not None:
+        f13 = dict(f13_row)
+        f13_upd: Dict[str, Any] = {}
+        f13_flags = f13.get("confidence_flags")
+        f13_tot_raw = _clean_val(f13.get("expense_grand_total"))
+        f2_tot_clean = None if (f2_row is not None and "total_expense" in upd_cols) else tot_exp
+        eff_tot_exp = f2_tot_clean if (f2_tot_clean is not None and int(f2_tot_clean) < 100_000_000_000) else f13_tot_raw
+        eff_tot_exp_lt_1b = (eff_tot_exp is not None and 0 <= int(eff_tot_exp) < 1_000_000_000) or (is_pref and eff_tot_exp is None)
+        eff_tot_exp_lt_500m = is_pref and (eff_tot_exp is None or 0 <= int(eff_tot_exp) < 500_000_000)
+        f2_identities_ok = bool(f2_row is not None and identities_valid and "total_expense" not in upd_cols)
+        for col13 in ("ordinary_expense_total", "political_expense_total", "expense_grand_total"):
+            val13 = _clean_val(f13.get(col13))
+            if val13 is None:
+                continue
+            iv13 = int(val13)
+            r13 = None
+            if iv13 >= 100_000_000_000:
+                r13 = "f13_ge_100B_yen"
+            elif col13 in ("ordinary_expense_total", "political_expense_total") and eff_tot_exp_lt_1b and iv13 >= 1_000_000_000:
+                r13 = "f13_sub_ge_1B_exceeds_sub1B_expense"
+            elif col13 in ("ordinary_expense_total", "political_expense_total") and eff_tot_exp_lt_500m and iv13 >= 500_000_000:
+                r13 = "f13_pref_sub_ge_500M_exceeds_expense"
+            elif col13 == "expense_grand_total" and ((tot_exp is not None and 0 <= int(tot_exp) < 1_000_000_000) or (is_pref and tot_exp is None)) and iv13 >= 1_000_000_000:
+                r13 = "f13_grand_ge_1B_exceeds_sub1B_f2_expense"
+            elif is_pref and iv13 >= 1_000_000_000 and not f2_identities_ok:
+                r13 = "f13_pref_ge_1B_unverified"
+            if r13 is not None:
+                f13_upd[col13] = None
+                f13_flags = _append_flag(f13_flags, f"OUTLIER_F13_IMPOSSIBLE_AMOUNT_CLEARED:{col13}:{iv13}")
+                actions.append({
+                    "report_uid": report_uid,
+                    "table_name": "form_13_expense_summary",
+                    "column_name": f"{col13}(outlier_cleared)",
+                    "old_value": iv13,
+                    "new_value": None,
+                    "reason": r13,
+                })
+        if f13_upd:
+            set_sql13 = ", ".join(f"{c} = NULL" for c in f13_upd) + ", confidence_flags = ?"
+            t_conn.execute(f"UPDATE form_13_expense_summary SET {set_sql13} WHERE report_uid = ?", (f13_flags, report_uid))
     return actions
 
 
@@ -3372,6 +4624,10 @@ def _reconcile_report_cross_forms(
     politician_map: Optional[Dict[str, str]] = None,
 ) -> None:
     """Reconcile その2/その13 summary totals with その7/その15 details using deterministic identities."""
+    repair_form02_summary_identities(t_conn, report_uid)
+    sanitize_form02_impossible_amounts(t_conn, report_uid)
+    repair_and_sanitize_detail_outliers(t_conn, report_uid)
+    sanitize_form11_12_rows(t_conn, report_uid)
     f2_row = t_conn.execute("SELECT * FROM form_02_summary WHERE report_uid = ?", (report_uid,)).fetchone()
     f13_row = t_conn.execute("SELECT * FROM form_13_expense_summary WHERE report_uid = ?", (report_uid,)).fetchone()
     f7_rows = t_conn.execute(
@@ -3875,6 +5131,7 @@ def _reconcile_report_cross_forms(
         )
 
     reconcile_form02_and_form07_by_category(t_conn, report_uid)
+    validate_income_breakdown_consistency(t_conn, report_uid)
     verify_and_repair_diet_candidate_name(t_conn, report_uid, politician_map=politician_map)
 
     exp_src = f13_cur if f13_cur is not None else f2_cur
@@ -3912,6 +5169,8 @@ def sync_batch_db_to_base_db(
     forms_mode: str = "all",
     skip_zero_activity: bool = False,
     commit_batch_size: int = 50,
+    only_forms: Optional[Sequence[int]] = None,
+    allow_pdf_fallback: bool = True,
 ) -> Dict[str, Any]:
     """Populate/update normalized Base DB (all 22 form tables + v_base_report_summary) from batch DB."""
     commit_batch_size = int(commit_batch_size)
@@ -3919,6 +5178,12 @@ def sync_batch_db_to_base_db(
         raise ValueError(f"commit_batch_size must be >= 1, got {commit_batch_size}")
 
     is_fundmesh_mode = (forms_mode or "all").strip().lower() == "fundmesh"
+    only_forms_set: Optional[Set[int]] = {int(x) for x in only_forms} if only_forms is not None else None
+    target_tables: Tuple[str, ...] = (
+        tuple(FORM_NO_TO_TABLE[fn] for fn in sorted(only_forms_set) if fn in FORM_NO_TO_TABLE)
+        if only_forms_set is not None
+        else BASE_FORM_TABLES
+    )
     b_conn = sqlite3.connect(batch_db_path, timeout=30.0)
     b_conn.row_factory = sqlite3.Row
     t_conn = connect_base_db(base_db_path)
@@ -3952,20 +5217,30 @@ def sync_batch_db_to_base_db(
         sibling_stems = [Path(pf["file_path"]).stem for pf in pdf_rows]
 
         # Group batch files by logical report_uid (supporting multi-part PDFs ordered by part_no, file_id)
+        existing_reports_by_key = {
+            str(r[0]): int(r[1])
+            for r in t_conn.execute("SELECT report_group_key, report_uid FROM base_reports").fetchall()
+        }
+        existing_pfs_by_path = {
+            str(r[0]): int(r[1])
+            for r in t_conn.execute("SELECT file_path, file_id FROM pdf_files").fetchall()
+        }
+        existing_pfs_by_report_hash: Dict[Tuple[int, str], int] = {}
+        for r_uid_val, f_hash_val, f_id_val in t_conn.execute(
+            "SELECT report_uid, file_hash, file_id FROM pdf_files WHERE COALESCE(file_hash, '') <> '' ORDER BY file_id ASC"
+        ).fetchall():
+            existing_pfs_by_report_hash[(int(r_uid_val), str(f_hash_val).strip())] = int(f_id_val)
         grouped_files: Dict[int, Tuple[Dict[str, Any], List[Tuple[Dict[str, Any], Dict[str, Any]]]]] = {}
         for p_idx, pf in enumerate(pdf_rows, start=1):
             fname = pf.get("file_name") or Path(pf["file_path"]).name
             meta = _parse_pdf_metadata(fname, sibling_stems=sibling_stems)
-            row_rep = t_conn.execute(
-                "SELECT report_uid FROM base_reports WHERE report_group_key = ?",
-                (meta["report_group_key"],),
-            ).fetchone()
-            if row_rep:
-                report_uid = int(row_rep["report_uid"])
-                t_conn.execute(
-                    "UPDATE base_reports SET updated_at = ? WHERE report_uid = ?",
-                    (now, report_uid),
-                )
+            report_uid = existing_reports_by_key.get(meta["report_group_key"])
+            if report_uid is not None:
+                if only_forms_set is None:
+                    t_conn.execute(
+                        "UPDATE base_reports SET updated_at = ? WHERE report_uid = ?",
+                        (now, report_uid),
+                    )
             else:
                 cur = t_conn.execute(
                     """
@@ -3981,16 +5256,20 @@ def sync_batch_db_to_base_db(
                     ),
                 )
                 report_uid = int(cur.lastrowid)
+                existing_reports_by_key[meta["report_group_key"]] = report_uid
                 stats["reports"] += 1
 
-            existing_pf = t_conn.execute("SELECT file_id FROM pdf_files WHERE file_path = ?", (pf["file_path"],)).fetchone()
+            pf_hash = str(pf.get("file_hash") or "").strip()
+            base_file_id = existing_pfs_by_path.get(pf["file_path"])
+            if base_file_id is None and pf_hash:
+                base_file_id = existing_pfs_by_report_hash.get((report_uid, pf_hash))
             src_url = meta.get("source_url")
-            if existing_pf:
-                base_file_id = int(existing_pf["file_id"])
-                t_conn.execute(
-                    "UPDATE pdf_files SET part_no = ?, total_parts = ?, part_label = ?, file_hash = ?, total_pages = ?, source_pdf_url = COALESCE(?, source_pdf_url) WHERE file_id = ?",
-                    (meta["part_no"], meta["total_parts"], meta["part_label"], pf["file_hash"], int(pf["total_pages"]), src_url, base_file_id),
-                )
+            if base_file_id is not None:
+                if only_forms_set is None:
+                    t_conn.execute(
+                        "UPDATE pdf_files SET part_no = ?, total_parts = ?, part_label = ?, file_hash = ?, total_pages = ?, source_pdf_url = COALESCE(?, source_pdf_url) WHERE file_id = ?",
+                        (meta["part_no"], meta["total_parts"], meta["part_label"], pf["file_hash"], int(pf["total_pages"]), src_url, base_file_id),
+                    )
             else:
                 cur_pf = t_conn.execute(
                     """
@@ -4004,6 +5283,9 @@ def sync_batch_db_to_base_db(
                     ),
                 )
                 base_file_id = int(cur_pf.lastrowid)
+                existing_pfs_by_path[pf["file_path"]] = base_file_id
+                if pf_hash:
+                    existing_pfs_by_report_hash[(report_uid, pf_hash)] = base_file_id
             stats["files"] += 1
             pf_entry = dict(pf)
             pf_entry["_base_file_id"] = base_file_id
@@ -4042,15 +5324,23 @@ def sync_batch_db_to_base_db(
                         (batch_file_id,),
                     ).fetchall()
                 ]
+                if only_forms_set is not None:
+                    need_rows_for_file = any(
+                        jb.get("detected_form_no") is None or int(jb["detected_form_no"]) in only_forms_set
+                        for jb in jobs
+                    )
+                else:
+                    need_rows_for_file = True
                 rows_by_page: Dict[int, List[Dict[str, Any]]] = {}
-                for er in b_conn.execute(
-                    "SELECT * FROM extracted_rows WHERE file_id = ? ORDER BY page_no, row_id",
-                    (batch_file_id,),
-                ).fetchall():
-                    d = dict(er)
-                    rows_by_page.setdefault(int(d["page_no"]), []).append(d)
+                if need_rows_for_file:
+                    for er in b_conn.execute(
+                        "SELECT * FROM extracted_rows WHERE file_id = ? ORDER BY page_no, row_id",
+                        (batch_file_id,),
+                    ).fetchall():
+                        d = dict(er)
+                        rows_by_page.setdefault(int(d["page_no"]), []).append(d)
 
-                pdf_exists = os.path.exists(pf["file_path"])
+                pdf_exists = bool(allow_pdf_fallback) and os.path.exists(pf["file_path"])
                 plumber_doc = None
                 pdfium_doc = None
                 try:
@@ -4137,7 +5427,32 @@ def sync_batch_db_to_base_db(
             resolved_forms = resolve_report_page_forms(flat_pages)
             s2_total_expense_for_report: Optional[int] = None
 
-            for page_entry, form_no in zip(flat_pages, resolved_forms):
+            if only_forms_set is not None:
+                if 2 not in only_forms_set:
+                    for page_entry, form_no in zip(flat_pages, resolved_forms):
+                        if form_no == 2 and page_entry["jb"].get("structured_json"):
+                            try:
+                                sj2 = json.loads(page_entry["jb"]["structured_json"])
+                                if isinstance(sj2, dict) and sj2.get("dues_amount") is not None:
+                                    t_conn.execute(
+                                        "UPDATE form_02_summary SET dues_amount = COALESCE(dues_amount, ?), dues_member_count = COALESCE(dues_member_count, ?) WHERE report_uid = ?",
+                                        (int(sj2["dues_amount"]), _clean_val(sj2.get("dues_member_count")), report_uid),
+                                    )
+                            except Exception:
+                                pass
+                pages_to_sync = [
+                    (pe, fn) for pe, fn in zip(flat_pages, resolved_forms)
+                    if fn is not None and int(fn) in only_forms_set
+                ]
+                if pages_to_sync:
+                    for tbl in target_tables:
+                        t_conn.execute(f"DELETE FROM {tbl} WHERE report_uid = ?", (report_uid,))
+            else:
+                for tbl in BASE_FORM_TABLES:
+                    t_conn.execute(f"DELETE FROM {tbl} WHERE report_uid = ?", (report_uid,))
+                pages_to_sync = list(zip(flat_pages, resolved_forms))
+
+            for page_entry, form_no in pages_to_sync:
                 meta = page_entry["meta"]
                 pf = page_entry["pf"]
                 base_file_id = page_entry["base_file_id"]
@@ -4173,9 +5488,6 @@ def sync_batch_db_to_base_db(
                     ).fetchone()["job_id"]
                 )
                 stats["pages"] += 1
-
-                for tbl in BASE_FORM_TABLES:
-                    t_conn.execute(f"DELETE FROM {tbl} WHERE job_id = ?", (base_job_id,))
 
                 jb_struct: Dict[str, Any] = {}
                 raw_sj = jb.get("structured_json")
@@ -4379,7 +5691,7 @@ def sync_batch_db_to_base_db(
                     )
                     stats["fixed_forms"] += 1
 
-                elif form_no is not None and form_no > 0 and p_rows and (not is_fundmesh_mode or form_no in (5, 7, 11, 14, 15, 16)):
+                elif form_no is not None and form_no > 0 and p_rows and (not is_fundmesh_mode or form_no in (3, 4, 5, 6, 7, 11, 12, 14, 15, 16)):
                     page_cat = next((str(pr.get("page_category") or "").strip() for pr in p_rows if pr.get("page_category")), None)
                     if not page_cat and form_no in (7, 8, 11, 12, 14, 15) and pdf_exists:
                         try:
@@ -4474,3 +5786,92 @@ def export_base_db_to_csv(base_db_path: str, out_dir: str) -> Dict[str, str]:
     finally:
         conn.close()
     return exported
+
+
+def deduplicate_pdf_files(
+    conn: sqlite3.Connection,
+    *,
+    dry_run: bool = False,
+    commit_batch_size: int = 50,
+) -> Dict[str, int]:
+    """
+    同一 (report_uid, file_hash) の重複 pdf_files レコードを検出し、
+    done 頁数と file_id が最大の行を残して旧行をカスケード削除する。
+    """
+    conn.execute("PRAGMA foreign_keys = ON")
+    rows = conn.execute(
+        """
+        SELECT pf.report_uid,
+               pf.file_hash,
+               pf.file_id,
+               COALESCE(pf.source_pdf_url, '') AS source_pdf_url,
+               (SELECT COUNT(*) FROM page_jobs pj WHERE pj.file_id = pf.file_id AND pj.status = 'done') AS done_pages
+        FROM pdf_files pf
+        WHERE (pf.report_uid, pf.file_hash) IN (
+            SELECT report_uid, file_hash
+            FROM pdf_files
+            WHERE COALESCE(file_hash, '') <> ''
+            GROUP BY report_uid, file_hash
+            HAVING COUNT(*) > 1
+        )
+        ORDER BY pf.report_uid ASC, pf.file_hash ASC, done_pages ASC, pf.file_id ASC
+        """
+    ).fetchall()
+
+    groups: Dict[Tuple[int, str], List[Tuple[int, str, int]]] = {}
+    for r_uid, f_hash, f_id, src_url, done_pages in rows:
+        groups.setdefault((int(r_uid), str(f_hash)), []).append(
+            (int(f_id), str(src_url or "").strip(), int(done_pages))
+        )
+
+    dup_groups = len(groups)
+    drop_ids: List[int] = []
+    url_updates: List[Tuple[str, int]] = []
+
+    for items in groups.values():
+        keep_id, keep_url, _ = items[-1]
+        drops = items[:-1]
+        if not keep_url.startswith(("http://", "https://")):
+            for _d_id, d_url, _ in reversed(drops):
+                if d_url.startswith(("http://", "https://")):
+                    url_updates.append((d_url, keep_id))
+                    break
+        for d_id, _d_url, _ in drops:
+            drop_ids.append(d_id)
+
+    stats: Dict[str, int] = {
+        "dup_groups": dup_groups,
+        "deleted_files": len(drop_ids) if not dry_run else 0,
+        "candidate_delete_files": len(drop_ids),
+        "urls_preserved": len(url_updates),
+        "index_created": 0,
+    }
+    if dry_run:
+        return stats
+
+    batch_size = max(1, int(commit_batch_size))
+    for d_url, keep_id in url_updates:
+        conn.execute(
+            "UPDATE pdf_files SET source_pdf_url = ? WHERE file_id = ?",
+            (d_url, keep_id),
+        )
+    if url_updates:
+        conn.commit()
+
+    for idx, drop_id in enumerate(drop_ids, start=1):
+        conn.execute("DELETE FROM pdf_files WHERE file_id = ?", (drop_id,))
+        if idx % batch_size == 0:
+            conn.commit()
+    if len(drop_ids) % batch_size != 0:
+        conn.commit()
+
+    conn.execute(
+        """
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_pdf_files_report_hash_unique
+        ON pdf_files(report_uid, file_hash)
+        WHERE COALESCE(file_hash, '') <> ''
+        """
+    )
+    conn.commit()
+    stats["index_created"] = 1
+    return stats

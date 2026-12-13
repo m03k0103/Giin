@@ -2,13 +2,27 @@
 """SSoT core_* tables and anonymizing v_public_* views inside base.db."""
 
 import sqlite3
-from typing import Dict
+from typing import Dict, Tuple
 
 from pipeline.domain import STD_7_ORG_CATEGORIES
 from pipeline.entity_id.registry import (
     ensure_entities_allow_party,
     init_cluster_schema,
     init_entity_schema,
+)
+
+CORE_REPORTS_BREAKDOWN_COLS: Tuple[str, ...] = (
+    "dues_amount",
+    "donation_individual",
+    "donation_corp",
+    "donation_political_org",
+    "donation_anonymous",
+    "business_income_total",
+    "loan_income_total",
+    "grant_income_total",
+    "other_income_total",
+    "ordinary_expense_total",
+    "political_expense_total",
 )
 
 CORE_DDL = """
@@ -114,7 +128,18 @@ CREATE TABLE IF NOT EXISTS core_reports (
     grant_expense_itemized_total INTEGER NOT NULL DEFAULT 0,
     grant_expense_other_total INTEGER NOT NULL DEFAULT 0,
     grant_reconcile_status TEXT,
-    expense_reconcile_status TEXT
+    expense_reconcile_status TEXT,
+    dues_amount INTEGER,
+    donation_individual INTEGER,
+    donation_corp INTEGER,
+    donation_political_org INTEGER,
+    donation_anonymous INTEGER,
+    business_income_total INTEGER,
+    loan_income_total INTEGER,
+    grant_income_total INTEGER,
+    other_income_total INTEGER,
+    ordinary_expense_total INTEGER,
+    political_expense_total INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS core_income_lines (
@@ -161,6 +186,35 @@ CREATE TABLE IF NOT EXISTS core_expense_lines (
     org_source_pdf_name TEXT NOT NULL DEFAULT ''
 );
 
+CREATE TABLE IF NOT EXISTS core_inter_org_reconciliation (
+    fiscal_year TEXT NOT NULL,
+    sender_unique_entity_id TEXT NOT NULL,
+    receiver_unique_entity_id TEXT NOT NULL,
+    sender_name TEXT NOT NULL DEFAULT '',
+    receiver_name TEXT NOT NULL DEFAULT '',
+    sender_report_uid INTEGER DEFAULT NULL,
+    receiver_report_uid INTEGER DEFAULT NULL,
+    sender_pdf_url TEXT DEFAULT NULL,
+    receiver_pdf_url TEXT DEFAULT NULL,
+    sender_parse_status TEXT DEFAULT NULL,
+    receiver_parse_status TEXT DEFAULT NULL,
+    sender_tx_count INTEGER NOT NULL DEFAULT 0,
+    sender_amount INTEGER NOT NULL DEFAULT 0,
+    receiver_tx_count INTEGER NOT NULL DEFAULT 0,
+    receiver_amount INTEGER NOT NULL DEFAULT 0,
+    diff_amount INTEGER NOT NULL DEFAULT 0,
+    match_status TEXT NOT NULL CHECK (match_status IN ('matched', 'amount_mismatch', 'sender_only', 'receiver_only')),
+    triage_category TEXT NOT NULL CHECK (triage_category IN (
+        'matched',
+        'below_50k_threshold',
+        'counterparty_report_missing',
+        'both_parsed_omission_or_ocr_suspect',
+        'both_parsed_amount_mismatch'
+    )),
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (fiscal_year, sender_unique_entity_id, receiver_unique_entity_id)
+);
+
 CREATE INDEX IF NOT EXISTS idx_core_reports_fy ON core_reports(fiscal_year, org_entity_id);
 CREATE INDEX IF NOT EXISTS idx_core_income_report ON core_income_lines(report_uid);
 CREATE INDEX IF NOT EXISTS idx_core_income_donor ON core_income_lines(donor_entity_id);
@@ -169,6 +223,8 @@ CREATE INDEX IF NOT EXISTS idx_core_expense_payee ON core_expense_lines(payee_en
 CREATE INDEX IF NOT EXISTS idx_core_expense_recorg ON core_expense_lines(recipient_org_entity_id);
 CREATE INDEX IF NOT EXISTS idx_core_pol_links_pol ON core_org_politician_links(politician_entity_id);
 CREATE INDEX IF NOT EXISTS idx_core_party_links_party ON core_org_party_links(party_entity_id);
+CREATE INDEX IF NOT EXISTS idx_core_ior_match ON core_inter_org_reconciliation(fiscal_year, match_status);
+CREATE INDEX IF NOT EXISTS idx_core_ior_triage ON core_inter_org_reconciliation(fiscal_year, triage_category);
 """
 
 PUBLIC_VIEW_NAMES = (
@@ -352,7 +408,18 @@ SELECT
     r.grant_expense_itemized_total,
     r.grant_expense_other_total,
     r.grant_reconcile_status,
-    r.expense_reconcile_status
+    r.expense_reconcile_status,
+    r.dues_amount,
+    r.donation_individual,
+    r.donation_corp,
+    r.donation_political_org,
+    r.donation_anonymous,
+    r.business_income_total,
+    r.loan_income_total,
+    r.grant_income_total,
+    r.other_income_total,
+    r.ordinary_expense_total,
+    r.political_expense_total
 FROM core_reports r
 JOIN entity_clusters ec_o ON ec_o.entity_id = r.org_entity_id;
 
@@ -526,7 +593,18 @@ CREATE TABLE reports (
     grant_expense_itemized_total INTEGER NOT NULL DEFAULT 0,
     grant_expense_other_total INTEGER NOT NULL DEFAULT 0,
     grant_reconcile_status TEXT,
-    expense_reconcile_status TEXT
+    expense_reconcile_status TEXT,
+    dues_amount INTEGER,
+    donation_individual INTEGER,
+    donation_corp INTEGER,
+    donation_political_org INTEGER,
+    donation_anonymous INTEGER,
+    business_income_total INTEGER,
+    loan_income_total INTEGER,
+    grant_income_total INTEGER,
+    other_income_total INTEGER,
+    ordinary_expense_total INTEGER,
+    political_expense_total INTEGER
 );
 
 CREATE TABLE income_lines (
@@ -580,12 +658,24 @@ CREATE INDEX idx_pub_expense_recorg ON expense_lines(recipient_org_unique_entity
 """
 
 
+def ensure_core_reports_columns(conn: sqlite3.Connection) -> int:
+    """Non-destructively add missing breakdown columns to an existing core_reports table."""
+    existing = {str(r[1]) for r in conn.execute("PRAGMA table_info(core_reports)").fetchall()}
+    added = 0
+    for col in CORE_REPORTS_BREAKDOWN_COLS:
+        if col not in existing:
+            conn.execute(f"ALTER TABLE core_reports ADD COLUMN {col} INTEGER")
+            added += 1
+    return added
+
+
 def init_core_schema(conn: sqlite3.Connection) -> Dict[str, int]:
     """Ensure entities, clusters, core_* tables, and latest v_public_* views exist in base.db."""
     init_entity_schema(conn, is_private=True)
     ensure_entities_allow_party(conn)
     init_cluster_schema(conn)
     conn.executescript(CORE_DDL)
+    ensure_core_reports_columns(conn)
     for vname in PUBLIC_VIEW_NAMES:
         conn.execute(f"DROP VIEW IF EXISTS {vname}")
     conn.executescript(PUBLIC_VIEWS_DDL)

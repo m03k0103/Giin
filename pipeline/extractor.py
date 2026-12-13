@@ -32,7 +32,7 @@ from .forms import (
 )
 from .validator import extract_amount_candidates, normalize_text
 
-FUNDMESH_FORM_NOS = frozenset({1, 2, 5, 7, 11, 13, 14, 15, 16})
+FUNDMESH_FORM_NOS = frozenset({1, 2, 3, 4, 5, 6, 7, 11, 12, 13, 14, 15, 16})
 
 
 class OcrEngineProtocol(Protocol):
@@ -1253,6 +1253,12 @@ def _is_non_form_attachment(text: str) -> bool:
     if ("(別紙)" in norm or re.search(r"別紙[1-9０-９]", norm)) and "第16号様式" not in norm:
         return True
     if "確認書" in norm and "宣誓書" not in norm and "国会議員関係政治団体" in norm and "収入総額" not in norm:
+        return True
+    # Errata / correction sheets listing multiple distinct そのX form sections (e.g. "上段が訂正後、下段が訂正前")
+    distinct_sono = set(re.findall(r"その(1?\d)", norm))
+    if "訂正後" in norm or "訂正前" in norm:
+        return True
+    if len(distinct_sono) >= 3 and "収入総額" not in norm and "経常経費" not in norm:
         return True
     return False
 

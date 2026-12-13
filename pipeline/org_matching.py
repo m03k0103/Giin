@@ -32,7 +32,7 @@ LOCAL_GOV_KEYWORDS: Tuple[str, ...] = (
 )
 
 _PART_SUFFIX_RE = re.compile(
-    r"(?:[（(]\s*[０-９\d]+\s*[／/]\s*[０-９\d]+\s*[）)]"
+    r"(?:[（(]\s*[０-９\d]+\s*[／/_]\s*[０-９\d]+\s*[）)]"
     r"|[（(]その\s*[０-９\d]+[）)]"
     r"|〔[^〕]*(?:収入|支出|表紙|総括)[^〕]*〕)\s*$"
 )
@@ -42,6 +42,39 @@ _PREF_PREFIX_SPLIT_RE = re.compile(
     r"新潟県|富山県|石川県|福井県|山梨県|長野県|岐阜県|静岡県|愛知県|三重県|滋賀県|京都府|大阪府|兵庫県|奈良県|和歌山県|"
     r"鳥取県|島根県|岡山県|広島県|山口県|徳島県|香川県|愛媛県|高知県|福岡県|佐賀県|長崎県|熊本県|大分県|宮崎県|鹿児島県|沖縄県|総務省)_"
 )
+_LEADING_MUNI_CODE_RE = re.compile(r"^\d{3,5}_(?=\S)")
+_DUPLICATE_LATIN_UNDERSCORE_RE = re.compile(r"^([a-zA-Z0-9]+)_\1$")
+_TRAILING_PDF_CODE_RES: Tuple[re.Pattern[str], ...] = (
+    re.compile(r"_\d+teiki\d+(?:_\d+)?$", re.IGNORECASE),
+    re.compile(r"_r\d+-\d+$", re.IGNORECASE),
+    re.compile(r"_file_\d+(?:_\d+)?$", re.IGNORECASE),
+    re.compile(r"_\d+-r\d+-[0-9a-zA-Z]+$", re.IGNORECASE),
+    re.compile(r"_(?=[0-9a-zA-Z]*\d)[0-9a-zA-Z]{4,}(?:_\d+)?$"),
+    re.compile(r"_unnamed$", re.IGNORECASE),
+    re.compile(r"_\d{1,3}$"),
+    re.compile(r"[（(]\d{5,6}[）)]\s*$"),
+)
+_TRAILING_OITA_MARKER_RE = re.compile(r"[（(]資[）)]\s*$")
+_JP_CHAR_CLS = r"\u3005\u3006\u3040-\u309f\u30a0-\u30ff\u31f0-\u31ff\u4e00-\u9fff"
+_JP_OCR_SPACE_RE_1 = re.compile(rf"(?<=[{_JP_CHAR_CLS}0-9])[\s\u3000]+(?=[{_JP_CHAR_CLS}])")
+_JP_OCR_SPACE_RE_2 = re.compile(r"(?<=第)[\s\u3000]+(?=\d)")
+_OCR_PARTY_KAKU_RE = re.compile(
+    r"(自由民主|立憲民主|国民民主|日本共産|社会民主|公明|参政|日本保守|自民|社民)覚"
+)
+_OCR_SENKYOKU_TYPO_RE = re.compile(r"選挙[又団]")
+_OCR_FU_TYPO_RE = re.compile(r"(京都|大阪)付")
+_OLD_KANJI_TRANS = str.maketrans({
+    "奧": "奥", "黑": "黒", "靑": "青", "戶": "戸", "齒": "歯",
+    "澤": "沢", "濱": "浜", "櫻": "桜", "淺": "浅", "德": "徳",
+    "國": "国", "學": "学", "齊": "斉", "齋": "斎", "廣": "広",
+    "餘": "余", "吳": "呉", "ヶ": "ケ", "ヵ": "カ",
+})
+_KANSUJI_OCR_1_RE = re.compile(r"([二三四五六七八九])一([一二三四五六七八九])")
+_KANSUJI_OCR_2_RE = re.compile(r"第一([二三四五六七八九])(?=(?:選挙|区|支|総|比))")
+_KANSUJI_OCR_3_RE = re.compile(r"第([二三四五六七八九])([一二三四五六七八九])(?=(?:選挙|区|支|総|比))")
+_KANSUJI_OCR_4_RE = re.compile(r"第([二三四五六七八九])一(?=(?:支部|総支部))")
+_RECONCILE_NOISE_RE = re.compile(r"[\s\u3000\u200b\u200c\u200d\ufeff、,\.。・\*」\)）\(（!]+")
+_RECONCILE_SENKYOKU_RE = re.compile(r"(?:選挙|連挙|選拳|選局|陸挙)(?=(?:区|支|総))")
 
 
 def normalize_compact_text(text: str) -> str:
@@ -93,16 +126,33 @@ def match_org_name_member_hint(org_name: str, unambig_tokens: Dict[str, str]) ->
     return None
 
 
-def load_seijishikin_overrides_map(overrides_dir: Optional[str] = None) -> Dict[Tuple[str, str], Dict[str, int]]:
-    """手動確認済みの収支総括 5 項目オーバーライドを (fiscal_year_tag, pdf_filename) キーで読み込む。"""
+_OVERRIDE_OPTIONAL_BREAKDOWN_COLS: Tuple[str, ...] = (
+    "dues_amount",
+    "donation_individual",
+    "donation_corp",
+    "donation_political_org",
+    "donation_anonymous",
+    "donation_subtotal",
+    "donation_total",
+    "business_income_total",
+    "loan_income_total",
+    "grant_income_total",
+    "other_income_total",
+    "ordinary_expense_total",
+    "political_expense_total",
+)
+
+
+def load_seijishikin_overrides_map(overrides_dir: Optional[str] = None) -> Dict[Tuple[str, str], Dict[str, Optional[int]]]:
+    """手動確認済みの収支総括 5 項目（＋任意の内訳列）オーバーライドを (fiscal_year_tag, key) で読み込む。"""
     target_dir = Path(overrides_dir) if overrides_dir else REPO_ROOT / "seijishikin_overrides"
-    out: Dict[Tuple[str, str], Dict[str, int]] = {}
+    out: Dict[Tuple[str, str], Dict[str, Optional[int]]] = {}
     if not target_dir.exists():
         return out
     for jpath in sorted(target_dir.glob("*.json")):
         try:
             stem_u = jpath.stem.upper()
-            fy_tag = "R6" if "SS2025" in stem_u else ("R7" if "SS2026" in stem_u else "")
+            fy_tag = "R6" if ("SS2025" in stem_u or stem_u.startswith("R6")) else ("R7" if ("SS2026" in stem_u or stem_u.startswith("R7")) else "")
             obj = json.loads(jpath.read_text(encoding="utf-8"))
             if not isinstance(obj, dict):
                 continue
@@ -114,14 +164,20 @@ def load_seijishikin_overrides_map(overrides_dir: Optional[str] = None) -> Dict[
                     for k in ("carried_over_prev", "income_current_year", "income_total", "expenditure_total", "carried_over_next")
                 ):
                     continue
-                norm_key = Path(str(pdf_key)).name
-                out[(fy_tag, norm_key)] = {
+                payload: Dict[str, Optional[int]] = {
                     "carry_over_prev": int(entry["carried_over_prev"]),
                     "income_current_year": int(entry["income_current_year"]),
                     "total_income": int(entry["income_total"]),
                     "total_expense": int(entry["expenditure_total"]),
                     "carry_over_next": int(entry["carried_over_next"]),
                 }
+                for opt_col in _OVERRIDE_OPTIONAL_BREAKDOWN_COLS:
+                    if opt_col in entry:
+                        payload[opt_col] = int(entry[opt_col]) if entry[opt_col] is not None else 0
+                norm_key = Path(str(pdf_key)).name
+                out[(fy_tag, norm_key)] = payload
+                if entry.get("report_uid") is not None:
+                    out[(fy_tag, f"uid:{int(entry['report_uid'])}")] = payload
         except Exception:
             continue
     return out
@@ -142,18 +198,77 @@ _strip_benchmark_suffix_filename = strip_benchmark_suffix_filename
 
 
 def clean_listed_org_name(raw_name: Optional[str]) -> str:
-    """ファイル名接頭辞・ベンチマーク __ID 接尾辞・分冊/PDF容量表記を除いた正規団体名を返す。"""
+    """ファイル名接頭辞・自治体連番・末尾PDFコード・分冊/PDF容量表記を除いた正規団体名を返す。"""
     s = unicodedata.normalize("NFKC", str(raw_name or "")).strip()
     if not s:
         return ""
     s = _STAGING_ID_SUFFIX_RE.sub("", s).strip()
     s = _PREF_PREFIX_SPLIT_RE.sub("", s).strip()
+    s = _LEADING_MUNI_CODE_RE.sub("", s).strip()
     s = strip_pdf_noise(s)
-    s = _PART_SUFFIX_RE.sub("", s).strip()
+    dup_m = _DUPLICATE_LATIN_UNDERSCORE_RE.match(s)
+    if dup_m:
+        s = dup_m.group(1)
+    for _ in range(4):
+        prev = s
+        s = _PART_SUFFIX_RE.sub("", s).strip()
+        for pat in _TRAILING_PDF_CODE_RES:
+            cand = pat.sub("", s).strip()
+            if cand:
+                s = cand
+        cand_oita = _TRAILING_OITA_MARKER_RE.sub("", s).strip()
+        if cand_oita:
+            s = cand_oita
+        if s == prev:
+            break
     return re.sub(r"\s+", " ", s).strip()
 
 
 _clean_listed_org_name = clean_listed_org_name
+
+
+def strip_japanese_ocr_spaces(text: Optional[str]) -> str:
+    """日本語文字間や「第 1」等に混入した OCR 分断空白のみを除去する（英単語間の空白は保持）。"""
+    s = unicodedata.normalize("NFKC", str(text or "")).strip()
+    if not s:
+        return ""
+    # Apply twice to collapse single-char runs like "選 挙 区"
+    s = _JP_OCR_SPACE_RE_1.sub("", s)
+    s = _JP_OCR_SPACE_RE_1.sub("", s)
+    s = _JP_OCR_SPACE_RE_2.sub("", s)
+    return re.sub(r"[\s\u3000]+", " ", s).strip()
+
+
+def normalize_political_org_ocr_name(text: Optional[str]) -> str:
+    """相手先政治団体名の OCR 空白・代表的な誤読文字（覚→党・自臼→自由・選挙又/団→選挙区等）を補正する。"""
+    s = strip_japanese_ocr_spaces(text)
+    if not s:
+        return ""
+    s = s.replace("自臼民主党", "自由民主党")
+    s = s.replace("目田民主", "自由民主")
+    s = s.replace("目田氏王", "自由民主")
+    s = _OCR_PARTY_KAKU_RE.sub(r"\1党", s)
+    s = _OCR_SENKYOKU_TYPO_RE.sub("選挙区", s)
+    s = _OCR_FU_TYPO_RE.sub(r"\1府", s)
+    return s
+
+
+def build_political_org_reconcile_key(text: Optional[str]) -> str:
+    """名寄せ照合用に OCR 誤読・旧字体・漢数字 OCR 誤読（「二一八」→「二十八」等）・句読点ノイズを正規化したキーを返す。"""
+    s = normalize_political_org_ocr_name(text)
+    if not s:
+        return ""
+    s = s.translate(_OLD_KANJI_TRANS)
+    s = _KANSUJI_OCR_1_RE.sub(r"\1十\2", s)
+    s = _KANSUJI_OCR_2_RE.sub(r"第十\1", s)
+    s = _KANSUJI_OCR_3_RE.sub(r"第\1十\2", s)
+    s = _KANSUJI_OCR_4_RE.sub(r"第\1十", s)
+    s = _RECONCILE_NOISE_RE.sub("", s)
+    s = _RECONCILE_SENKYOKU_RE.sub("選挙区", s)
+    s = s.replace("選挙区区", "選挙区")
+    s = s.replace("参議員", "参議院")
+    s = s.replace("支部連支部連合会", "支部連合会")
+    return s
 
 
 def infer_org_category_and_clause(

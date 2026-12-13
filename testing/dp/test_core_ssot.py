@@ -15,7 +15,7 @@ if str(_REPO_ROOT) not in sys.path:
 from pipeline.base_db import init_base_db_schema
 from pipeline.cleansing.abr_geocoder import ParsedAddressParts
 from pipeline.core_etl import build_core
-from pipeline.core_schema import init_core_schema
+from pipeline.core_schema import CORE_REPORTS_BREAKDOWN_COLS, init_core_schema
 from pipeline.entity_id.registry import (
     merge_entities_cluster,
     register_or_get_entity,
@@ -239,7 +239,16 @@ class TestCoreSsot(unittest.TestCase):
                     "INSERT INTO form_02_summary(report_uid, file_id, job_id, page_no, row_index, extracted_at, total_income, income_current_year, total_expense, carry_over_prev, carry_over_next) VALUES (1, 1, 1, 1, 0, 'now', 1000, 1000, 0, 0, 1000)"
                 )
                 conn.execute(
-                    "INSERT INTO form_02_summary(report_uid, file_id, job_id, page_no, row_index, extracted_at, total_income, income_current_year, total_expense, carry_over_prev, carry_over_next) VALUES (2, 2, 2, 1, 0, 'now', 200000, 200000, 120000, 0, 80000)"
+                    """
+                    INSERT INTO form_02_summary(
+                        report_uid, file_id, job_id, page_no, row_index, extracted_at,
+                        total_income, income_current_year, total_expense, carry_over_prev, carry_over_next,
+                        dues_amount, donation_individual, donation_corp, donation_political_org,
+                        donation_anonymous, business_income_total, loan_income_total,
+                        grant_income_total, other_income_total,
+                        ordinary_expense_total, political_expense_total
+                    ) VALUES (2, 2, 2, 1, 0, 'now', 200000, 200000, 120000, 0, 80000, 10000, 100000, 80000, 0, 0, 5000, NULL, 5000, 0, 0, 120000)
+                    """
                 )
                 # Known donor entity_id, empty entity_id with named donor, and unnamed donor
                 conn.execute(
@@ -303,6 +312,11 @@ class TestCoreSsot(unittest.TestCase):
             self.assertIsNotNone(hq_row)
             self.assertNotEqual(hq_row[0], hq_row[1])
             self.assertEqual(hq_row[2], 1)
+
+            rep2 = chk.execute(
+                "SELECT dues_amount, donation_individual, donation_corp, donation_political_org, donation_anonymous, business_income_total, loan_income_total, grant_income_total, other_income_total, ordinary_expense_total, political_expense_total FROM reports WHERE report_uid=2"
+            ).fetchone()
+            self.assertEqual(rep2, (10000, 100000, 80000, 0, 0, 5000, None, 5000, 0, 0, 120000))
             chk.close()
 
     def test_export_summary_js_excludes_party_hq_and_includes_prefecture(self) -> None:
@@ -396,6 +410,50 @@ class TestCoreSsot(unittest.TestCase):
             loaded_json = load_party_colors()
             loaded_js = load_party_colors(out_js)
             self.assertEqual(loaded_js, loaded_json)
+
+    def test_ensure_core_reports_columns_non_destructive_migration(self) -> None:
+        conn = sqlite3.connect(":memory:")
+        try:
+            init_base_db_schema(conn)
+            conn.execute(
+                """
+                CREATE TABLE core_reports (
+                    report_uid INTEGER PRIMARY KEY,
+                    org_entity_id TEXT NOT NULL,
+                    fiscal_year TEXT NOT NULL,
+                    fiscal_year_label TEXT NOT NULL,
+                    carry_over_prev INTEGER NOT NULL DEFAULT 0,
+                    income_current_year INTEGER NOT NULL DEFAULT 0,
+                    total_income INTEGER NOT NULL DEFAULT 0,
+                    total_expense INTEGER NOT NULL DEFAULT 0,
+                    carry_over_next INTEGER NOT NULL DEFAULT 0,
+                    pdf_url TEXT NOT NULL DEFAULT '',
+                    local_pdf_path TEXT NOT NULL DEFAULT '',
+                    source_pdf_name TEXT NOT NULL DEFAULT '',
+                    org_source_pdf_name TEXT NOT NULL DEFAULT '',
+                    parse_status TEXT NOT NULL DEFAULT 'parsed',
+                    verified_status TEXT NOT NULL DEFAULT '',
+                    page_used INTEGER,
+                    parsed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    grant_expense_total INTEGER,
+                    grant_expense_itemized_total INTEGER NOT NULL DEFAULT 0,
+                    grant_expense_other_total INTEGER NOT NULL DEFAULT 0,
+                    grant_reconcile_status TEXT,
+                    expense_reconcile_status TEXT
+                )
+                """
+            )
+            conn.execute(
+                "INSERT INTO core_reports(report_uid, org_entity_id, fiscal_year, fiscal_year_label, income_current_year) VALUES (99, 'D000000000001', 'R7', '令和7年', 5000)"
+            )
+            init_core_schema(conn)
+            cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(core_reports)").fetchall()}
+            for col in CORE_REPORTS_BREAKDOWN_COLS:
+                self.assertIn(col, cols)
+            row = conn.execute("SELECT income_current_year, dues_amount FROM core_reports WHERE report_uid=99").fetchone()
+            self.assertEqual(row, (5000, None))
+        finally:
+            conn.close()
 
 
 if __name__ == "__main__":
