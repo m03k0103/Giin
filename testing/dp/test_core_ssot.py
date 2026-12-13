@@ -22,7 +22,13 @@ from pipeline.entity_id.registry import (
     resolve_unique_entity_id,
     sync_clusters_from_entities,
 )
-from pipeline.exporters import audit_ssot_and_public_db, export_donors_js, export_public_db, export_summary_js
+from pipeline.exporters import (
+    audit_ssot_and_public_db,
+    export_donors_js,
+    export_party_colors_js,
+    export_public_db,
+    export_summary_js,
+)
 
 
 class _StubAddrResolver:
@@ -379,6 +385,17 @@ class TestCoreSsot(unittest.TestCase):
             self.assertEqual(m001["orgs"][0]["source_url"], "https://example.com/nat.pdf")
             # Non-http local path in pdf_url must be sanitized to ''
             self.assertEqual(m001["orgs"][1]["source_url"], "")
+
+    def test_export_party_colors_js_round_trip(self) -> None:
+        from pipeline.domain import load_party_colors
+
+        with tempfile.TemporaryDirectory() as td:
+            out_js = str(Path(td) / "party_colors.js")
+            res = export_party_colors_js(out_js)
+            self.assertGreaterEqual(res["party_key_count"], 15)
+            loaded_json = load_party_colors()
+            loaded_js = load_party_colors(out_js)
+            self.assertEqual(loaded_js, loaded_json)
 
 
 if __name__ == "__main__":

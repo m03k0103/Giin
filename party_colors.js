@@ -1,4 +1,4 @@
-// 政党別カラーパレット（Giin / FundMesh 共通・唯一の定義ファイル）
+// 政党別カラーパレット（Data Platform 管理 SSoT から自動生成 / Giin 向け出力）
 // Python (json.loads) および ブラウザ (<script> / file://) の双方から参照するため、
 // 右辺は厳密な JSON オブジェクト形式を維持すること。
 window.PARTY_COLOR_MAP = {

@@ -20,6 +20,7 @@ DEFAULT_DATA_JS = str(REPO_ROOT / "data.js")
 DEFAULT_DONORS_JS_PATH = str(REPO_ROOT / "seijishikin_donors.js")
 DEFAULT_SUMMARY_JS_PATH = str(REPO_ROOT / "seijishikin_summary.js")
 DEFAULT_PAGES_CSV = str(REPO_ROOT / "data" / "r7_pages.csv")
+DEFAULT_PARTY_COLORS_JSON = str(REPO_ROOT / "pipeline" / "cleansing" / "dictionaries" / "party_colors.json")
 DEFAULT_PARTY_COLORS_JS = str(REPO_ROOT / "party_colors.js")
 DEFAULT_PUBLIC_DB_PATH = str(REPO_ROOT / "data" / "political_funds_public.db")
 
@@ -215,18 +216,24 @@ OCCUPATION_CATEGORIES: Tuple[str, ...] = (
 
 
 def load_party_colors(palette_path: Optional[str] = None) -> Dict[str, str]:
-    """party_colors.js（唯一のカラーパレット定義）から政党別 HEX カラーを読み込む（不在・異常時は即停止）。"""
-    target = palette_path or DEFAULT_PARTY_COLORS_JS
+    """政党別 HEX カラー定義（デフォルト: pipeline/cleansing/dictionaries/party_colors.json SSoT）を読み込む（不在・異常時は即停止）。"""
+    target = palette_path or DEFAULT_PARTY_COLORS_JSON
     if not os.path.exists(target):
-        raise FileNotFoundError(f"[FAIL-FAST] Required party_colors.js not found: {target}")
+        raise FileNotFoundError(f"[FAIL-FAST] Required party_colors file not found: {target}")
     with open(target, "r", encoding="utf-8") as f:
         raw = f.read()
-    m = re.search(r"window\.PARTY_COLOR_MAP\s*=\s*(\{.*?\})\s*;", raw, re.DOTALL)
-    if not m:
-        raise RuntimeError(f"[FAIL-FAST] window.PARTY_COLOR_MAP not found in: {target}")
-    data = json.loads(m.group(1))
+    if str(target).lower().endswith(".js"):
+        m = re.search(r"window\.PARTY_COLOR_MAP\s*=\s*(\{.*?\})\s*;", raw, re.DOTALL)
+        if not m:
+            raise RuntimeError(f"[FAIL-FAST] window.PARTY_COLOR_MAP not found in: {target}")
+        data = json.loads(m.group(1))
+    else:
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise RuntimeError(f"[FAIL-FAST] Invalid JSON in party_colors file: {target}") from exc
     if not isinstance(data, dict) or not data:
-        raise RuntimeError(f"[FAIL-FAST] window.PARTY_COLOR_MAP is empty or invalid in: {target}")
+        raise RuntimeError(f"[FAIL-FAST] party_colors mapping is empty or invalid in: {target}")
     return {str(k): str(v) for k, v in data.items()}
 
 

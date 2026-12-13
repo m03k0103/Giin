@@ -13,6 +13,7 @@ from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 from . import keys
 from .core_schema import PUBLIC_DB_DDL, STD_7_ORG_CATEGORIES
+from .domain import DEFAULT_PARTY_COLORS_JSON, load_party_colors
 from .entity_id.validator import is_valid_entity_id
 from .io_utils import atomic_write_text as _atomic_write_text
 from .io_utils import safe_replace as _safe_replace
@@ -514,6 +515,28 @@ def audit_ssot_and_public_db(
         core.close()
 
 
+def export_party_colors_js(
+    out_js_path: str,
+    palette_path: Optional[str] = None,
+) -> Dict[str, Any]:
+    """[DP] 政党別カラー定義 JSON SSoT から [GI] 向け party_colors.js をアトミック生成する。"""
+    source_path = palette_path or DEFAULT_PARTY_COLORS_JSON
+    color_map = load_party_colors(source_path)
+    header = (
+        "// 政党別カラーパレット（Data Platform 管理 SSoT から自動生成 / Giin 向け出力）\n"
+        "// Python (json.loads) および ブラウザ (<script> / file://) の双方から参照するため、\n"
+        "// 右辺は厳密な JSON オブジェクト形式を維持すること。\n"
+    )
+    js_body = f"{header}window.PARTY_COLOR_MAP = {json.dumps(color_map, ensure_ascii=False, indent=4)};\n"
+    _atomic_write_text(out_js_path, js_body)
+    return {
+        "source_json": str(source_path),
+        "out_js_path": str(out_js_path),
+        "party_key_count": len(color_map),
+        "bytes": os.path.getsize(out_js_path),
+    }
+
+
 def _main(argv: Optional[Sequence[str]] = None) -> int:
     if sys.platform == "win32":
         if sys.stdout and hasattr(sys.stdout, "reconfigure"):
@@ -529,6 +552,7 @@ def _main(argv: Optional[Sequence[str]] = None) -> int:
     )
     parser.add_argument("--summary-js", default="", help="Output path for seijishikin_summary.js")
     parser.add_argument("--donors-js", default="", help="Output path for seijishikin_donors.js")
+    parser.add_argument("--party-colors-js", default="", help="Output path for party_colors.js")
     parser.add_argument("--public-db", default="", help="Output path for political_funds_public.db")
     parser.add_argument(
         "--fiscal-year",
@@ -539,8 +563,8 @@ def _main(argv: Optional[Sequence[str]] = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    if not any((args.summary_js, args.donors_js, args.public_db)):
-        parser.error("Specify at least one output: --summary-js, --donors-js, or --public-db")
+    if not any((args.summary_js, args.donors_js, args.party_colors_js, args.public_db)):
+        parser.error("Specify at least one output: --summary-js, --donors-js, --party-colors-js, or --public-db")
 
     results: Dict[str, Any] = {}
     if args.public_db:
@@ -550,6 +574,8 @@ def _main(argv: Optional[Sequence[str]] = None) -> int:
         results["donors_js"] = export_donors_js(args.base_db, args.donors_js, fiscal_year=fy_donors)
     if args.summary_js:
         results["summary_js"] = export_summary_js(args.base_db, args.summary_js, fiscal_years=args.fiscal_years)
+    if args.party_colors_js:
+        results["party_colors_js"] = export_party_colors_js(args.party_colors_js)
 
     print(json.dumps(results, ensure_ascii=False, indent=2))
     return 0

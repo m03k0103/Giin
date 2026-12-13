@@ -357,9 +357,17 @@ class AbrAndNtaWebApiTest(unittest.TestCase):
             finally:
                 empty_nta.close()
 
-            # 2. party_colors.js missing / invalid format
+            # 2. party_colors JSON SSoT & legacy .js missing / invalid format
+            default_colors = load_party_colors()
+            self.assertIn("自民", default_colors)
+            self.assertEqual(default_colors.get("無所属"), "#64748B")
             with self.assertRaises(FileNotFoundError):
-                load_party_colors("/nonexistent/party_colors.js")
+                load_party_colors("/nonexistent/party_colors.json")
+            bad_json_palette = os.path.join(tmp, "party_colors.json")
+            with open(bad_json_palette, "w", encoding="utf-8") as f:
+                f.write("{invalid json")
+            with self.assertRaises(RuntimeError):
+                load_party_colors(bad_json_palette)
             bad_palette = os.path.join(tmp, "party_colors.js")
             with open(bad_palette, "w", encoding="utf-8") as f:
                 f.write("// invalid")
