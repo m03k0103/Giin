@@ -33,7 +33,6 @@ DP_TEST_DIR = os.path.join(TESTING_DIR, 'dp')
 
 GIIN_ROOT_SCRIPTS = (
     'scraper.py',
-    'update_seijishikin_year.py',
     os.path.join('scripts', 'build_pages_dist.py'),
     os.path.join('scripts', 'generate_ogp_image.py'),
 )

@@ -137,7 +137,7 @@ function updateFiscalYearUI() {
     const noteEl = document.getElementById('members-source-note');
     if (noteEl) {
         noteEl.textContent =
-            `※ 「政治団体」「${shortLabel}収入額（本年の収入額）」「${shortLabel}支出額（支出総額）」は総務大臣届出の「${yearDisplay} 定期公表 国会議員関係政治団体」収支報告書に基づく表示です（都道府県選挙管理委員会届出分は対象外。複数団体を保有する議員は一覧に合算額を表示し、氏名クリックで団体別内訳を表示します）。`;
+            `※ 「政治団体」「${shortLabel}収入額（本年の収入額）」「${shortLabel}支出額（支出総額）」は総務省および都道府県選挙管理委員会公表の「${yearDisplay} 政治資金収支報告書」（政党本部を除く関係政治団体）に基づく表示です（複数団体を保有する議員は一覧に合算額を表示し、氏名クリックで団体別内訳を表示します）。`;
     }
     const donorNoteEl = document.getElementById('donor-analytics-note');
     if (donorNoteEl) {
@@ -1657,10 +1657,10 @@ function buildModalFinanceSection(member, requestedYear = null) {
             <section class="modal-finance-section">
                 <div class="modal-finance-header">
                     <span class="modal-finance-title">関係政治団体（${safeYearDisplay} 収支状況）</span>
-                    <span class="modal-finance-sub">出典: 総務省公表資料</span>
+                    <span class="modal-finance-sub">出典: 総務省・都道府県選管公表資料</span>
                 </div>
                 ${tabsHtml}
-                <p class="modal-finance-empty">総務大臣届出の国会議員関係政治団体（${safeYearDisplay}公表分）に該当記録はありません（都道府県選管届出分は対象外）。</p>
+                <p class="modal-finance-empty">総務省・都道府県選挙管理委員会公表の政治資金収支報告書（${safeYearDisplay}・政党本部を除く）に該当記録はありません。</p>
             </section>
         `;
     }
@@ -1668,7 +1668,7 @@ function buildModalFinanceSection(member, requestedYear = null) {
     const rowsHtml = orgs.map(org => {
         const rawUrl = org.source_url && /^https?:\/\//i.test(org.source_url) ? org.source_url : '';
         const pdfLink = rawUrl
-            ? `<a href="${escapeHtml(rawUrl)}" target="_blank" rel="noopener noreferrer" class="modal-finance-link" title="総務省 収支報告書PDFを開く">PDF 🔗</a>`
+            ? `<a href="${escapeHtml(rawUrl)}" target="_blank" rel="noopener noreferrer" class="modal-finance-link" title="収支報告書PDFを開く">PDF 🔗</a>`
             : '-';
         return `
             <tr>
@@ -1693,7 +1693,7 @@ function buildModalFinanceSection(member, requestedYear = null) {
         <section class="modal-finance-section">
             <div class="modal-finance-header">
                 <span class="modal-finance-title">関係政治団体（${safeYearDisplay} 収支状況）</span>
-                <span class="modal-finance-sub">出典: 総務省公表 政治資金収支報告書 (${orgCountText}団体)</span>
+                <span class="modal-finance-sub">出典: 総務省・都道府県選管公表 政治資金収支報告書 (${orgCountText}団体)</span>
             </div>
             ${tabsHtml}
             <table class="modal-finance-table">

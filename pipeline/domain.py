@@ -18,6 +18,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 DEFAULT_DATA_JS = str(REPO_ROOT / "data.js")
 DEFAULT_DONORS_JS_PATH = str(REPO_ROOT / "seijishikin_donors.js")
+DEFAULT_SUMMARY_JS_PATH = str(REPO_ROOT / "seijishikin_summary.js")
 DEFAULT_PAGES_CSV = str(REPO_ROOT / "data" / "r7_pages.csv")
 DEFAULT_PARTY_COLORS_JS = str(REPO_ROOT / "party_colors.js")
 DEFAULT_PUBLIC_DB_PATH = str(REPO_ROOT / "data" / "political_funds_public.db")

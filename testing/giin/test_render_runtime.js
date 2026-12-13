@@ -231,8 +231,8 @@ if (!firstRow.innerHTML.includes('class="member-name-btn"') || !firstRow.innerHT
 if (!firstRow.innerHTML.includes('class="org-name-list"') || !firstRow.innerHTML.includes('自由主義研究会') || !firstRow.innerHTML.includes('東京逢友会')) {
     throw new Error('First row (ID 001) should render stacked multi-org names in org-name-list');
 }
-if (!firstRow.innerHTML.includes('1,830,000円') || !firstRow.innerHTML.includes('11,632,145円')) {
-    throw new Error('First row (ID 001) should render summed R7 income and expenditure amounts on latest-year load');
+if (!firstRow.innerHTML.includes('66,703,860円') || !firstRow.innerHTML.includes('61,913,127円')) {
+    throw new Error('First row (ID 001) should render summed R7 income and expenditure amounts from base.db');
 }
 
 // 6. Member Detail Popup Modal (Drop 25 & Drop 27)
@@ -251,16 +251,16 @@ if (!modalName.includes('逢沢') || !modalFuri.includes('あいさわ')) {
 if (!modalBody.includes('工学部') || !modalBody.includes('慶應義塾大学')) {
     throw new Error('Modal body must display faculty (工学部) and school');
 }
-if (!modalBody.includes('関係政治団体') || !modalBody.includes('合計 (2団体)') || !modalBody.includes('102430_0022.pdf')) {
-    throw new Error('Modal body must display per-org finance table, total row, and PDF link for multi-org member 001');
+if (!modalBody.includes('関係政治団体') || !modalBody.includes('合計 (5団体)') || !modalBody.includes('自由民主党岡山県第一選挙区支部') || !modalBody.includes('102430_0022.pdf')) {
+    throw new Error('Modal body must display per-org finance table (national + pref), total row, and PDF link for multi-org member 001');
 }
 if (!modalFooter.includes('001.html') || !modalFooter.includes('🔗')) {
     throw new Error('Modal footer must include external profile link');
 }
-vm.runInContext("openMemberModal('002')", context);
+vm.runInContext("openMemberModal('007')", context);
 const modalBodyNoOrg = getElement('modal-member-body').innerHTML;
 if (!modalBodyNoOrg.includes('modal-finance-empty')) {
-    throw new Error('Member without registered MIC orgs (002) should display modal-finance-empty notice');
+    throw new Error('Member without registered political orgs (007) should display modal-finance-empty notice');
 }
 vm.runInContext('closeMemberModal()', context);
 if (modalEl.hidden !== true || modalEl.getAttribute('hidden') === null) {
@@ -292,31 +292,35 @@ if (!getElement('sort-expenditure').textContent.includes('▼')) {
 }
 console.log('7. R6 income & expenditure sort checks passed!');
 
-// 8. Multi-Year Switching & Modal Year Tabs (Drop 28)
+// 8. Multi-Year Switching & Modal Year Tabs (Drop 28 / Drop 77)
 const fySelect = getElement('filter-fiscal-year');
 if (fySelect.value !== '令和7年') {
     throw new Error(`Expected initial filter-fiscal-year value '令和7年', got '${fySelect.value}'`);
 }
-if (!getElement('members-source-note').textContent.includes('R7収入額')) {
-    throw new Error('Source note must mention R7収入額 for 令和7年');
+if (!getElement('members-source-note').textContent.includes('R7収入額') || !getElement('members-source-note').textContent.includes('都道府県選挙管理委員会')) {
+    throw new Error('Source note must mention R7収入額 and 都道府県選挙管理委員会 for 令和7年');
 }
 
 vm.runInContext(`
-    handleTableSort('id');
-    if (currentSort.direction !== 1) handleTableSort('id');
-`, context);
-vm.runInContext("handleFiscalYearChange('令和6年')", context);
-if (!getElement('sort-income').textContent.includes('R6収入額') || !tbody.children[0].innerHTML.includes('5,936,824円')) {
-    throw new Error('Switching filter-fiscal-year to 令和6年 must display R6 header and values');
-}
-vm.runInContext("openMemberModal('001', '令和6年')", context);
-const modalBodyRealY6Tab = getElement('modal-member-body').innerHTML;
-if (!modalBodyRealY6Tab.includes('102260_0026.pdf') || !modalBodyRealY6Tab.includes('5,936,824円')) {
-    throw new Error('Modal year tab switch to 令和6年 must display 令和6年 breakdown');
-}
-
-vm.runInContext(`
-    const mockY6 = window.SEIJISHIKIN_DATA.years ? window.SEIJISHIKIN_DATA.years['令和6年'] : window.SEIJISHIKIN_DATA;
+    const mockY6 = {
+        fiscal_year: '令和6年',
+        short_label: 'R6',
+        by_member_id: {
+            '001': {
+                total_income: 5936824,
+                total_expenditure: 3000000,
+                org_count: 1,
+                orgs: [{
+                    org_name: '自由主義研究会',
+                    income: 5936824,
+                    expenditure: 3000000,
+                    verified: 'exact',
+                    pdf_filename: '102260_0026.pdf',
+                    source_url: 'https://www.soumu.go.jp/102260_0026.pdf'
+                }]
+            }
+        }
+    };
     initSeijishikinYears({
         default_year: '令和7年',
         available_years: ['令和7年', '令和6年'],

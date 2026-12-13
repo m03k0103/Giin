@@ -7,9 +7,8 @@
 ## 構成ファイル（`[GI]` Giin / `[DP]` 政治資金データ基盤）
 - `start.bat`: ローカルWebサーバーを自動起動し、既定ブラウザでダッシュボードを開く起動スクリプトです（デフォルトポート `8007`、フォールバックポート `8057`、二重起動防止・ポート状態記録機能付き）。
 - `scraper.py`: 衆議院・参議院の公式ウェブサイトから基本情報および生年月（日）をスクレイピングし、`data.js` を生成する CLI です。**年齢そのものはデータとして保持せず、生年月（日）のみを保存します。** 公式サイト障害時や欠損時は Wikipedia / Wikidata へ自動フォールバックします。
-- `update_seijishikin_year.py`: 総務省公表「国会議員関係政治団体の収支報告書一覧」URL からダウンロード・OCR 名寄せ・収支総額抽出・複数年度統合 (`seijishikin_summary.js`) を一気通貫で実行する CLI です。
-- `giin/`: `[GI]` Giin ドメインモジュール群（`parsers.py`, `storage.py`, `wiki_client.py`, `soumu_crawler.py`, `member_mapper.py`, `finance_summary.py`, `member_name_db.py`）。
-- `data/giin/`: `[GI]` 名寄せ辞書・紐づけ結果 JSON/CSV（`member_name_db.json`, `seijishikin_member_map.json`, `seijishikin_member_map.csv`）。
+- `giin/`: `[GI]` Giin ドメインモジュール群（`parsers.py`, `storage.py`, `wiki_client.py`, `member_name_db.py`）。PDF ファイルへの直接参照は行いません。
+- `data/giin/`: `[GI]` 国会議員名寄せ辞書（`member_name_db.json`）。
 - `pipeline/`・`run_batch.py`: `[DP]` 政治資金収支報告書 PDF 収集・OpenVINO 2-Pass OCR・クレンジング・ABR/NTA 名寄せ・Single-SSoT (`base.db` `core_*` + `v_public_*`) 構築・公開 DB/JS 出力モジュール群。
 - `testing/giin/`・`testing/dp/`・`testing/run_test_suite.py`: 領域別回帰テストスイートおよび Design Quality Gate（`--scope {all,giin,dp}`）。
 - `docs/ssot_architecture_and_er.md`: 3リポジトリ責務分離・Single-SSoT データフロー図・ER図。
@@ -115,34 +114,24 @@ python -m http.server 8007
   - Wikidata（https://www.wikidata.org/）
 - **日本国民年齢データ（参考情報）**:
   - 国立社会保障・人口問題研究所「人口統計資料集(2024)」表12-8「都道府県別人口の平均年齢，中位数年齢および年齢構造指数：2022年」（https://www.ipss.go.jp/syoushika/tohkei/Popular/P_Detail2024.asp?fname=T12-08.htm）に基づく
-- **国会議員関係政治団体 政治資金収支報告書データ（総務省公表資料）**:
-  - 出典：総務省ホームページ「定期公表 総務大臣届出の国会議員関係政治団体の収支報告書」（令和6年分：https://www.soumu.go.jp/senkyo/seiji_s/seijishikin/reports/SS20251128/SG/index.html）
-  - 公共データ利用規約（第1.0版）に基づき出典を記載のうえ、PDF 1枚目の「公職の候補者の氏名」による名寄せ ID 紐づけデータ（`data/giin/seijishikin_member_map.json` / `data/giin/seijishikin_member_map.csv`）および 2ページ目「収支の総括表」から抽出した年度別集計データ（複数年度対応 `seijishikin_summary.js`）を収録しています（都道府県選挙管理委員会届出分は対象外。PDF 本体格納先 `seijishikin_reports/` は `.gitignore` 対象）。
+- **政治資金収支報告書データ（総務省・47都道府県選挙管理委員会公表資料）**:
+  - 出典：総務省ホームページ（令和7年分：https://www.soumu.go.jp/senkyo/seiji_s/seijishikin/reports/SS20261127/index.html ）および47都道府県選挙管理委員会公表資料
+  - 公共データ利用規約（第1.0版）に基づき出典を記載のうえ、`[DP]` 基本DB（`base.db` `v_public_*`）から匿名化エクスポートされた議員別団体収支集計（`seijishikin_summary.js`、政党本部除外）および寄附集計（`seijishikin_donors.js`）を収録しています。
 
-## 政治資金収支報告書 PDF 取得・名寄せ DB・次年度データ更新
+## 政治資金収支報告書データの更新・再エクスポート（`[DP]` Single-SSoT 経由）
 
-次年度の収支報告書一覧 URL が公開された際は、ワンストップ CLI `update_seijishikin_year.py` により過去年度を保持したまま一括反映できます（詳細手順は [docs/seijishikin-annual-update.md](docs/seijishikin-annual-update.md) を参照）。
+Giin の表示用政治資金データ（`seijishikin_summary.js`・`seijishikin_donors.js`）は、すべて `[DP]` の基本DB（`base.db`）を唯一の正本として `pipeline/exporters.py` から生成します（詳細アーキテクチャは [docs/ssot_architecture_and_er.md](docs/ssot_architecture_and_er.md) を参照）。
 
-1. **次年度データの一括取得〜OCR〜複数年度反映（推奨）**
-   ```bash
-   python update_seijishikin_year.py \
-     --url "https://www.soumu.go.jp/senkyo/seiji_s/seijishikin/reports/SS20261127/SG/index.html" \
-     --fiscal-year "令和7年"
-   ```
-   - `giin/soumu_crawler.py` → `giin/member_mapper.py` → `giin/finance_summary.py` を一気通貫で実行し、既存年度を保持したまま `seijishikin_summary.js` を更新します。
-   - 自動検算未確定 PDF がある場合は `seijishikin_reports/<公開ID>/review_pending.json` と `review_sheet_*.png` を自動出力するため、年度別補正ファイル（`seijishikin_overrides/<公開ID>.json`）へ確定値を追記後に `--rebuild-only` を実行してください。
+```bash
+# 国会議員名寄せマスター DB (data/giin/member_name_db.json) の更新
+python -m giin.member_name_db
 
-2. **個別スクリプトによる段階実行・保守**
-   ```bash
-   # 名寄せマスター DB 更新
-   python -m giin.member_name_db
-   # 指定 URL の PDF ダウンロード
-   python -m giin.soumu_crawler --url "<SG_INDEX_URL>" --delay 0.7
-   # PDF 1枚目 OCR & ID 紐づけ
-   python -m giin.member_mapper --reports-dir seijishikin_reports/<公開ID> --fiscal-year "<令和○年>"
-   # 2ページ目 収支抽出 & キャッシュ・オーバーライドからの再構築
-   python -m giin.finance_summary --rebuild-only
-   ```
+# base.db から公開DB・seijishikin_summary.js・seijishikin_donors.js を一括更新 (Stage 4)
+python scripts/run_phase1_refresh.py --production --stage4-only
+
+# 既存 base.db から seijishikin_summary.js のみを単体再生成する場合
+python -m pipeline.exporters --base-db data/private/phase1_r7_refresh/base.db --summary-js seijishikin_summary.js
+```
 
 ## セキュリティスキャン (OWASP ZAP DAST)
 
