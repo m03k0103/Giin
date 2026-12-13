@@ -14,6 +14,7 @@ import unicodedata
 from . import keys
 from .cleansing.address import clean_address
 from .cleansing.name import clean_name
+from .diet_members_db import init_diet_members_schema
 from .domain import PREF_NAME_TO_CODE, strip_pdf_noise
 from .entity_id.registry import init_entity_schema, register_or_get_entity
 from .extractor import OcrEngineProtocol, _is_non_form_attachment, _looks_like_usable_text, extract_structured_form_page
@@ -60,6 +61,9 @@ ALL_BASE_EXPORT_OBJECTS: Tuple[str, ...] = (
     "base_reports",
     "pdf_files",
     "page_jobs",
+    "base_diet_members",
+    "base_diet_member_aliases",
+    "base_diet_meta",
     "entities",
     "entity_id_aliases",
     "entity_sequences",
@@ -260,6 +264,22 @@ COLUMN_LOGICAL_NAMES: Dict[str, str] = {
     "pending_page_count": "未完了ページ数",
     "form02_consistency_flags": "その2検算不整合フラグ",
     "form13_consistency_flags": "その13検算不整合フラグ",
+    "diet_member_id": "国会議員ID",
+    "furigana": "ふりがな",
+    "house": "議院",
+    "party": "会派",
+    "gender": "性別",
+    "elections": "当選回数",
+    "birthdate": "生年月日",
+    "birthplace": "出身地",
+    "school": "出身校",
+    "faculty": "学部",
+    "profile_url": "公式プロフィールURL",
+    "secondary_source": "二次情報源",
+    "secondary_fields_json": "二次補完項目一覧JSON",
+    "alias_name": "通称・別表記名",
+    "meta_key": "メタキー",
+    "meta_value": "メタ値",
 }
 
 
@@ -300,8 +320,9 @@ def connect_base_db(db_path: str) -> sqlite3.Connection:
 
 
 def init_base_db_schema(conn: sqlite3.Connection) -> None:
-    """Initialize all 28 Base DB tables and v_base_report_summary view."""
+    """Initialize all Base DB tables (including Diet member SSoT) and v_base_report_summary view."""
     init_entity_schema(conn, is_private=True)
+    init_diet_members_schema(conn)
 
     conn.executescript(
         f"""

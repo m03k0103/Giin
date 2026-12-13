@@ -28,10 +28,11 @@
 
 ---
 
-## 2. データリソース一本化（data.js 単一管理）・保護・アトミック保存原則
+## 2. 基本DB (base.db) 一元管理 & 配信 JS 一本化・保護・アトミック保存原則
 
-1. **`data.js` 単一リソースへの一本化**
-   - ローカル環境での `file://` 直接閲覧（ブラウザの CORS 制約回避）と、GitHub Pages（HTTP配信）の双方を完全両立するため、データリソースは **`data.js`（`window.DIET_DATA = ...;` 形式）の単一ファイル**で管理する（`data.json` は廃止・使用しない）。
+1. **基本DB (`base.db`) への元データ格納と `data.js` / `member_name_db.json` 片方向エクスポート**
+   - 衆議院・参議院公式・Wikipedia/Wikidata から取得・マージした国会議員マスタおよび名寄せ用エイリアスは、基本DB（`base.db` の `base_diet_members` / `base_diet_member_aliases` / `base_diet_meta`）を単一正本（SSoT）として管理する。
+   - ローカル `file://` 直接閲覧と Cloudflare Pages 配信を両立するため、[`pipeline/exporters.py`](file:///d:/dev/Giin/pipeline/exporters.py) の `export_data_js()` / `export_member_name_db_json()` により `base.db` から [`data.js`](file:///d:/dev/Giin/data.js)（`window.DIET_DATA = ...;` 形式、`data.json` は廃止）および [`data/giin/member_name_db.json`](file:///d:/dev/Giin/data/giin/member_name_db.json) をアトミック生成し、`Giin` 側はエクスポートされた成果物を参照する（`[DP]` → `[GI]` 片方向フロー）。
 
 2. **インテリジェントマージ・自動ガード原則（`manualLock` 完全撤廃）**
    - 特定議員に対する属人的な手動保護フラグ（`manualLock: true`）は全廃する。
@@ -89,7 +90,7 @@
    ```bash
    python scraper.py
    ```
-   - 衆参全議員（約710名超）のデータを完全走査・取得し `data.js` をアトミック更新する（インテリジェントマージにより二次ソース補完属性は継承、所要時間: 約15〜20分）。
+   - 衆参全議員（約710名超）のデータを完全走査・取得して基本DB（`base.db` `base_diet_members`）へ格納し、[`data.js`](file:///d:/dev/Giin/data.js) および [`data/giin/member_name_db.json`](file:///d:/dev/Giin/data/giin/member_name_db.json) をアトミック更新する（インテリジェントマージにより二次ソース補完属性・通称エイリアスは継承、所要時間: 約15〜20分）。
 2. **高速テストモード (`-t` / `--test` または `-l` / `--limit`)**:
    ```bash
    python scraper.py -t
