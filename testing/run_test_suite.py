@@ -94,7 +94,8 @@ def run_gate1_static_checks():
             ('https://sibw.dev', 'ポータル sibw.dev リンク'),
             ('https://github.com/m03k0103', '制作者ポートフォリオリンク'),
             ('https://pmhub.sibw.dev/', '姉妹ツール PMHub リンク'),
-            ('https://m03k0103.github.io/world-blocs/', '姉妹ツール World Blocs リンク'),
+            ('https://blocs.sibw.dev/', '姉妹ツール World Blocs リンク'),
+            ('https://fundmesh.sibw.dev/', '姉妹ツール FundMesh リンク'),
         ]
         for snippet, label in required_snippets:
             if snippet not in html:
