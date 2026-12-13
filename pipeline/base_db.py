@@ -2543,7 +2543,7 @@ def reclassify_form07_leaked_subtotals(
         nm = re.sub(r"[\s\|｜\[\]〔〕【】]+", "", unicodedata.normalize("NFKC", str(r["donor_name_raw"])))
         if not nm or any(kw in nm for kw in _LEAKED_ORG_SKIP_KW):
             continue
-        if any(k in nm for k in ("この頁", "小計", "合計", "ハ計", "ハ詳", "小筆", "小量")):
+        if any(k in nm for k in ("この頁", "この貝", "小計", "合計", "ハ計", "ハ詳", "小筆", "小量")):
             new_rk = "total" if "合計" in nm else "page_subtotal"
             new_flags = _append_flag(r["confidence_flags"], "RECLASSIFIED_LEAKED_SUBTOTAL")
             t_conn.execute(
@@ -3543,9 +3543,10 @@ def repair_and_sanitize_detail_outliers(
     for tbl_name, is_inc in table_specs:
         cap = inc_cap if is_inc else exp_cap
         eff_max = int(cap) if (cap is not None and int(cap) > 0) else (100_000_000 if is_pref else 1_000_000_000)
+        extra_sel = "donor_category, occupation_raw" if tbl_name == "form_07_donations" else "NULL AS donor_category, NULL AS occupation_raw"
         rows = t_conn.execute(
             f"""
-            SELECT id, job_id, row_kind, amount, raw_text, confidence_flags
+            SELECT id, job_id, row_kind, amount, raw_text, confidence_flags, {extra_sel}
             FROM {tbl_name}
             WHERE report_uid = ?
               AND row_kind IN ('detail', 'other_aggregate')
@@ -3555,24 +3556,34 @@ def repair_and_sanitize_detail_outliers(
                   OR (? IS NOT NULL AND amount > ? AND amount >= 10000000)
                   OR (? = 1 AND (? IS NULL OR ? <= 0) AND amount >= 300000000)
                   OR (? IS NULL AND amount >= 100000000 AND raw_text LIKE '(%)%' AND raw_text NOT LIKE '%R[5-8]%' AND raw_text NOT LIKE '%202%')
+                  OR (? = 'form_07_donations' AND amount >= 100000000)
               )
             """,
-            (report_uid, cap, cap if cap is not None else 0, 1 if is_pref else 0, cap, cap if cap is not None else 0, cap),
+            (report_uid, cap, cap if cap is not None else 0, 1 if is_pref else 0, cap, cap if cap is not None else 0, cap, tbl_name),
         ).fetchall()
         for r in rows:
             cur_amt = int(r["amount"])
+            is_ind_gt_limit = bool(
+                tbl_name == "form_07_donations"
+                and r["row_kind"] == "detail"
+                and cur_amt >= 100_000_000
+                and (r["donor_category"] == "個人" or bool(str(r["occupation_raw"] or "").strip()))
+            )
             is_leaked_f13_hdr = bool(
                 cap is None
                 and cur_amt >= 100_000_000
                 and tbl_name in ("form_14_ordinary_expenses", "form_15_political_expenses")
                 and re.match(r"^\(\d+\)\s*(?:人件費|光熱水費|備品|事務所費|組織活動|選挙関係|機関紙誌|調査研究|寄附|その他)", unicodedata.normalize("NFKC", str(r["raw_text"] or "")).strip())
             )
-            if not is_leaked_f13_hdr:
+            if not is_leaked_f13_hdr and not is_ind_gt_limit:
                 if cur_amt <= eff_max and cur_amt < 10_000_000_000:
                     continue
                 if cap is not None and int(cap) > 0 and cur_amt <= int(cap):
                     continue
-            rec_val = None if is_leaked_f13_hdr else _recover_corrupted_detail_amount_from_raw(r["raw_text"], cur_amt, eff_max)
+            row_eff_max = min(eff_max, 20_000_000) if is_ind_gt_limit else eff_max
+            rec_val = None if is_leaked_f13_hdr else _recover_corrupted_detail_amount_from_raw(r["raw_text"], cur_amt, row_eff_max)
+            if is_ind_gt_limit and rec_val is None:
+                continue
             if rec_val is not None and rec_val != cur_amt:
                 new_flags = _append_flag(r["confidence_flags"], f"AUTO_REPAIRED_DETAIL_OUTLIER:{cur_amt}->{rec_val}")
                 t_conn.execute(
@@ -3647,9 +3658,11 @@ def sanitize_form02_impossible_amounts(
         tot_exp_lt_500m_known = is_pref and (tot_exp is not None and 0 <= int(tot_exp) < 500_000_000)
         donation_cols = (
             "donation_individual",
+            "donation_specified",
             "donation_corp",
             "donation_political_org",
             "donation_subtotal",
+            "donation_mediated",
             "donation_anonymous",
             "donation_total",
         )
@@ -3662,7 +3675,21 @@ def sanitize_form02_impossible_amounts(
         )
         expense_cols = (
             "ordinary_expense_total",
+            "exp_personnel",
+            "exp_utility",
+            "exp_supplies",
+            "exp_office",
             "political_expense_total",
+            "exp_org_activity",
+            "exp_election",
+            "exp_business_total",
+            "exp_business_media",
+            "exp_business_pr",
+            "exp_business_party",
+            "exp_business_other",
+            "exp_research",
+            "exp_grants",
+            "exp_other",
         )
         core5_cols = (
             "total_income",
@@ -3699,6 +3726,8 @@ def sanitize_form02_impossible_amounts(
             elif col in expense_cols:
                 if iv >= 100_000_000_000:
                     reason = "f02_expense_ge_100B_yen"
+                elif iv >= 10_000_000_000 and (tot_exp is None or iv > int(tot_exp)):
+                    reason = "f02_expense_ge_10B_exceeds_expense"
                 elif iv >= 1_000_000_000 and tot_exp_lt_1b:
                     reason = "f02_expense_ge_1B_exceeds_sub1B_expense"
                 elif iv >= 500_000_000 and (tot_exp_lt_500m_known or (is_pref and tot_exp is None and not identities_valid)):
@@ -3738,7 +3767,13 @@ def sanitize_form02_impossible_amounts(
         eff_tot_exp_lt_1b = (eff_tot_exp is not None and 0 <= int(eff_tot_exp) < 1_000_000_000) or (is_pref and eff_tot_exp is None)
         eff_tot_exp_lt_500m = is_pref and (eff_tot_exp is None or 0 <= int(eff_tot_exp) < 500_000_000)
         f2_identities_ok = bool(f2_row is not None and identities_valid and "total_expense" not in upd_cols)
-        for col13 in ("ordinary_expense_total", "political_expense_total", "expense_grand_total"):
+        f13_sub_cols = (
+            "ordinary_expense_total", "exp_personnel", "exp_utility", "exp_supplies", "exp_office",
+            "political_expense_total", "exp_org_activity", "exp_election",
+            "exp_business_total", "exp_business_media", "exp_business_pr", "exp_business_party", "exp_business_other",
+            "exp_research", "exp_grants", "exp_other",
+        )
+        for col13 in f13_sub_cols + ("expense_grand_total",):
             val13 = _clean_val(f13.get(col13))
             if val13 is None:
                 continue
@@ -3746,9 +3781,11 @@ def sanitize_form02_impossible_amounts(
             r13 = None
             if iv13 >= 100_000_000_000:
                 r13 = "f13_ge_100B_yen"
-            elif col13 in ("ordinary_expense_total", "political_expense_total") and eff_tot_exp_lt_1b and iv13 >= 1_000_000_000:
+            elif col13 in f13_sub_cols and iv13 >= 10_000_000_000 and (eff_tot_exp is None or iv13 > int(eff_tot_exp)):
+                r13 = "f13_sub_ge_10B_exceeds_expense"
+            elif col13 in f13_sub_cols and eff_tot_exp_lt_1b and iv13 >= 1_000_000_000:
                 r13 = "f13_sub_ge_1B_exceeds_sub1B_expense"
-            elif col13 in ("ordinary_expense_total", "political_expense_total") and eff_tot_exp_lt_500m and iv13 >= 500_000_000:
+            elif col13 in f13_sub_cols and eff_tot_exp_lt_500m and iv13 >= 500_000_000:
                 r13 = "f13_pref_sub_ge_500M_exceeds_expense"
             elif col13 == "expense_grand_total" and ((tot_exp is not None and 0 <= int(tot_exp) < 1_000_000_000) or (is_pref and tot_exp is None)) and iv13 >= 1_000_000_000:
                 r13 = "f13_grand_ge_1B_exceeds_sub1B_f2_expense"

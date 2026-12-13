@@ -1255,5 +1255,28 @@
     "ordinary_expense_total": 468409,
     "political_expense_total": 456568,
     "note": "原本PDF(その2/13)目視確定・旧3億円誤読解消"
+  },
+  "2025_総務省_参政党（１／１１）〔表紙、収支の総括表、収入(1)〕.pdf": {
+    "report_uid": 9468,
+    "name": "参政党",
+    "carried_over_prev": 694004031,
+    "income_current_year": 2391432702,
+    "income_total": 3085436733,
+    "expenditure_total": 1353111315,
+    "carried_over_next": 1732325418,
+    "dues_amount": 368089387,
+    "donation_individual": 520176822,
+    "donation_corp": 0,
+    "donation_political_org": 0,
+    "donation_anonymous": 0,
+    "donation_subtotal": 520176822,
+    "donation_total": 520176822,
+    "business_income_total": 232881307,
+    "loan_income_total": 0,
+    "grant_income_total": 176751809,
+    "other_income_total": 1093533377,
+    "ordinary_expense_total": 314612567,
+    "political_expense_total": 1038498748,
+    "note": "原本PDF(その2/3/5/6/13・訂正記載)目視確定・1円完全一致"
   }
 }

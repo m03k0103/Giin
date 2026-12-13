@@ -158,10 +158,26 @@ def _compute_report_score(conn: sqlite3.Connection, report_uid: int) -> Tuple[in
 
     outlier_cnt = 0
     threshold = 500_000_000 if (is_pref and not id_ok) else 10_000_000_000
+    f2_exp_sub_cols = (
+        "exp_personnel", "exp_utility", "exp_supplies", "exp_office",
+        "exp_org_activity", "exp_election", "exp_business_total", "exp_business_media",
+        "exp_business_pr", "exp_business_party", "exp_business_other", "exp_research",
+        "exp_grants", "exp_other",
+    )
     if f2 is not None:
-        for c in INCOME_BD_COLS + ("income_current_year", "total_expense", "total_income", "carry_over_prev", "carry_over_next"):
+        for c in INCOME_BD_COLS + ("income_current_year", "total_expense", "total_income", "carry_over_prev", "carry_over_next", "donation_specified", "donation_mediated"):
             v = f2[c]
             if v is not None and int(v) >= threshold:
+                outlier_cnt += 1
+        for c in f2_exp_sub_cols:
+            v = f2[c]
+            if v is not None and ((int(v) >= 10_000_000_000 and (exp_tot <= 0 or int(v) > exp_tot)) or (is_pref and exp_tot < 500_000_000 and int(v) >= 500_000_000)):
+                outlier_cnt += 1
+    f13_r = conn.execute("SELECT * FROM form_13_expense_summary WHERE report_uid = ?", (report_uid,)).fetchone()
+    if f13_r is not None:
+        for c in ("ordinary_expense_total", "political_expense_total", "expense_grand_total") + f2_exp_sub_cols:
+            v = f13_r[c]
+            if v is not None and ((int(v) >= 10_000_000_000 and (exp_tot <= 0 or int(v) > exp_tot)) or (is_pref and exp_tot < 500_000_000 and int(v) >= 500_000_000)):
                 outlier_cnt += 1
     for c in ("ordinary_expense_total", "political_expense_total", "total_expense"):
         v = vs[c]
@@ -368,8 +384,10 @@ def reparse_report_summary(
             return True
         conn.execute("ROLLBACK TO SAVEPOINT sp_reparse")
         conn.execute("RELEASE SAVEPOINT sp_reparse")
-        acts_fb = repair_and_sanitize_detail_outliers(conn, report_uid)
-        return bool(acts_fb)
+        acts_s = sanitize_form02_impossible_amounts(conn, report_uid)
+        acts_d = repair_and_sanitize_detail_outliers(conn, report_uid)
+        acts_o = _apply_override_to_base_tables(conn, report_uid, ov) if ov is not None else False
+        return bool(acts_s or acts_d or acts_o)
     except sqlite3.OperationalError:
         conn.execute("ROLLBACK TO SAVEPOINT sp_reparse")
         conn.execute("RELEASE SAVEPOINT sp_reparse")
@@ -377,8 +395,10 @@ def reparse_report_summary(
     except Exception:
         conn.execute("ROLLBACK TO SAVEPOINT sp_reparse")
         conn.execute("RELEASE SAVEPOINT sp_reparse")
-        acts_fb = repair_and_sanitize_detail_outliers(conn, report_uid)
-        return bool(acts_fb)
+        acts_s = sanitize_form02_impossible_amounts(conn, report_uid)
+        acts_d = repair_and_sanitize_detail_outliers(conn, report_uid)
+        acts_o = _apply_override_to_base_tables(conn, report_uid, ov) if ov is not None else False
+        return bool(acts_s or acts_d or acts_o)
 
 
 def main() -> None:

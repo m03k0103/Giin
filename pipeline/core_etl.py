@@ -1479,7 +1479,7 @@ def build_core(
                     nonlocal grant_itemized_sum, grant_other_sum
                     if amount <= 0:
                         return
-                    if form_no in (14, 15, 16) and _is_impossible_detail_amt(int(amount), rep_exp_cap):
+                    if form_no in (13, 14, 15, 16) and _is_impossible_detail_amt(int(amount), rep_exp_cap):
                         stats["impossible_detail_lines_skipped"] += 1
                         return
 
