@@ -46,11 +46,14 @@ from pipeline.cleansing import AbrGeocoderResolver
 from pipeline.cleansing.loader import load_dictionary
 from pipeline.cleansing.name import clean_name
 from pipeline.core_etl import build_core
+from pipeline.diet_members_db import build_member_name_db_dict_from_db, count_diet_members
 from pipeline.domain import STD_7_ORG_CATEGORIES, strip_pdf_noise
 from pipeline.entity_id import LocalNtaCorporateResolver
 from pipeline.exporters import (
     audit_ssot_and_public_db,
+    export_data_js,
     export_donors_js,
+    export_member_name_db_json,
     export_party_colors_js,
     export_public_db,
     export_summary_js,
@@ -263,6 +266,7 @@ def select_pass1_core_pdfs(
     by_org_group: Dict[str, List[str]],
     *,
     giin_root: Path = _GIIN_ROOT,
+    base_db_path: Optional[str] = None,
     mixed_cover_triage: str = "skip",
     triage_cache_path: Optional[Path] = None,
     triage_limit: Optional[int] = None,
@@ -270,10 +274,19 @@ def select_pass1_core_pdfs(
     workers: int = 1,
 ) -> Dict[str, Any]:
     """Identify Stage-1 Core political org PDFs (parties, branches, Diet-member related) + all sibling parts."""
-    mdb_path = giin_root / "data" / "giin" / "member_name_db.json"
-    if not mdb_path.exists():
-        mdb_path = Path(mndb.DEFAULT_DB_PATH)
-    mdb = mndb.load_member_name_db(str(mdb_path))
+    mdb = None
+    if base_db_path and Path(base_db_path).exists():
+        bconn = sqlite3.connect(base_db_path, timeout=30.0)
+        try:
+            if count_diet_members(bconn) > 0:
+                mdb = build_member_name_db_dict_from_db(bconn)
+        finally:
+            bconn.close()
+    if mdb is None:
+        mdb_path = giin_root / "data" / "giin" / "member_name_db.json"
+        if not mdb_path.exists():
+            mdb_path = Path(mndb.DEFAULT_DB_PATH)
+        mdb = mndb.load_member_name_db(str(mdb_path))
     unambig_tokens = epr.build_unambiguous_member_tokens(mdb)
     party_kws = [re.sub(r"[\s\u3000]+", "", unicodedata.normalize("NFKC", kw)) for _, kws in pfdb.PARTY_MATCH_RULES for kw in kws]
 
@@ -566,9 +579,19 @@ def main() -> None:
         help="Optional override output path for party_colors.js",
     )
     parser.add_argument(
+        "--data-js",
+        default=None,
+        help="Optional override output path for data.js",
+    )
+    parser.add_argument(
+        "--member-name-db",
+        default=None,
+        help="Optional override output path for data/giin/member_name_db.json",
+    )
+    parser.add_argument(
         "--stage4-only",
         action="store_true",
-        help="Skip Stage 1-3 and re-run Stage 4 SSoT Core ETL + public DB / summary.js / donors.js exports + audit from existing base.db",
+        help="Skip Stage 1-3 and re-run Stage 4 SSoT Core ETL + public DB / summary.js / donors.js / data.js exports + audit from existing base.db",
     )
     args = parser.parse_args()
 
@@ -585,19 +608,32 @@ def main() -> None:
     )
     work_dir.mkdir(parents=True, exist_ok=True)
 
+    batch_db = str(work_dir / "batch.db")
+    base_db = str(work_dir / "base.db")
+    pass1_manifest = work_dir / "pass1_core_pdfs.json"
+    pass2_manifest = work_dir / "pass2_hop1_pdfs.json"
+
     # Stage 0: Fail-Fast preflight & backup
     if args.stage4_only:
-        print("[STAGE 0] Checking data.js (--stage4-only skips ABR/NTA server preflight)...", flush=True)
+        print("[STAGE 0] Checking base.db (base_diet_members) (--stage4-only skips ABR/NTA server preflight)...", flush=True)
     else:
-        print("[STAGE 0] Running Fail-Fast preflight checks (ABR / NTA / data.js / member_name_db)...", flush=True)
+        print("[STAGE 0] Running Fail-Fast preflight checks (ABR / NTA / base.db base_diet_members)...", flush=True)
         abr_res = AbrGeocoderResolver(mode="rest")
         abr_res.preflight_check()
         abr_res.close()
         nta_res = LocalNtaCorporateResolver()
         nta_res.preflight_check()
         nta_res.close()
-    if not Path(pfdb.DEFAULT_DATA_JS).exists():
-        raise FileNotFoundError(f"[FAIL-FAST] data.js not found: {pfdb.DEFAULT_DATA_JS}")
+    if not Path(base_db).exists():
+        raise FileNotFoundError(f"[FAIL-FAST] Required base.db not found: {base_db}")
+    chk_conn = sqlite3.connect(base_db, timeout=30.0)
+    try:
+        if count_diet_members(chk_conn) == 0:
+            raise RuntimeError(
+                f"[FAIL-FAST] base_diet_members is empty in {base_db}; run scraper.py first to populate base.db."
+            )
+    finally:
+        chk_conn.close()
 
     prod_pub = _GIIN_ROOT / "data" / "political_funds_public.db"
     backup_dir = _GIIN_ROOT / "data" / "private" / "backup_pre_ssot"
@@ -606,6 +642,8 @@ def main() -> None:
         donors_js = str(work_dir / "seijishikin_donors.js")
         summary_js = args.summary_js or str(work_dir / "seijishikin_summary.js")
         party_colors_js = args.party_colors_js or str(work_dir / "party_colors.js")
+        data_js_out = args.data_js or str(work_dir / "data.js")
+        member_db_out = args.member_name_db or str(work_dir / "member_name_db.json")
     else:
         backup_dir.mkdir(parents=True, exist_ok=True)
         for src in (prod_pub,):
@@ -617,15 +655,10 @@ def main() -> None:
         donors_js = pfdb.DEFAULT_DONORS_JS_PATH
         summary_js = args.summary_js or pfdb.DEFAULT_SUMMARY_JS_PATH
         party_colors_js = args.party_colors_js or pfdb.DEFAULT_PARTY_COLORS_JS
-
-    batch_db = str(work_dir / "batch.db")
-    base_db = str(work_dir / "base.db")
-    pass1_manifest = work_dir / "pass1_core_pdfs.json"
-    pass2_manifest = work_dir / "pass2_hop1_pdfs.json"
+        data_js_out = args.data_js or pfdb.DEFAULT_DATA_JS
+        member_db_out = args.member_name_db or pfdb.DEFAULT_MEMBER_NAME_DB_JSON
 
     if args.stage4_only:
-        if not Path(base_db).exists():
-            raise FileNotFoundError(f"[FAIL-FAST] Required base.db not found for --stage4-only: {base_db}")
         pass1_list = json.loads(pass1_manifest.read_text(encoding="utf-8")) if pass1_manifest.exists() else []
         pass2_run_list = json.loads(pass2_manifest.read_text(encoding="utf-8")) if pass2_manifest.exists() else []
         records_cnt = 54946
@@ -655,6 +688,7 @@ def main() -> None:
             records,
             by_org_group,
             giin_root=_GIIN_ROOT,
+            base_db_path=base_db,
             mixed_cover_triage=args.mixed_cover_triage,
             triage_cache_path=triage_cache_file,
             triage_limit=triage_cap,
@@ -736,6 +770,8 @@ def main() -> None:
     finally:
         core_conn.close()
     etl_stats["public_db"] = export_public_db(base_db, master_pub)
+    etl_stats["data_js"] = export_data_js(base_db, data_js_out)
+    etl_stats["member_name_db"] = export_member_name_db_json(base_db, member_db_out)
     etl_stats["party_colors_js"] = export_party_colors_js(party_colors_js)
     etl_stats["summary_js"] = export_summary_js(base_db, summary_js, fiscal_years=("R7",))
     etl_stats["donors_js"] = export_donors_js(base_db, donors_js, fiscal_year="R7")

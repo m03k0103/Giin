@@ -335,44 +335,24 @@ def _register_index_entry(index_dict, key, member_entry, match_type):
         }
 
 
-def build_member_name_db(
-    data_js_path=DEFAULT_DATA_JS_PATH,
-    db_path=DEFAULT_DB_PATH,
+def build_member_name_db_payload(
+    members_raw,
+    *,
+    existing_aliases_by_id=None,
     extra_aliases=None,
-    preserve_existing=True,
+    source_label='data.js',
+    last_updated=None,
 ):
-    """
-    data.js から全議員を読み込み、既存 member_name_db.json の aliases を非破壊で保持しつつ
-    member_name_db.json を構築・アトミック保存する。
-
-    Args:
-        data_js_path: data.js のパス
-        db_path: 出力 JSON パス
-        extra_aliases: {member_id: [alias1, ...]} 形式で追加する通称名辞書
-        preserve_existing: 既存の member_name_db.json にある aliases を引き継ぐか
-    """
-    members_raw = load_diet_members(data_js_path)
-
-    existing_aliases_by_id = {}
-    if preserve_existing and os.path.exists(db_path):
-        try:
-            with open(db_path, 'r', encoding='utf-8') as f:
-                old_db = json.load(f)
-            for rec in old_db.get('members', []):
-                mid = str(rec.get('id', ''))
-                if mid and rec.get('aliases'):
-                    existing_aliases_by_id[mid] = list(rec['aliases'])
-        except Exception as e:
-            print(f"[警告] 既存DB ({db_path}) の読み込みをスキップしました: {e}", file=sys.stderr)
-
+    """議員リストとエイリアス辞書から member_name_db 互換辞書（members + lookup_index）を構築する。"""
+    existing_aliases_by_id = existing_aliases_by_id or {}
     db_members = []
     lookup_index = {}
 
     for m in members_raw:
         mid = str(m.get('id', ''))
         house = m.get('house', '')
-        official_name = m.get('name', '').strip()
-        furigana = m.get('furigana', '').strip()
+        official_name = (m.get('name', '') or '').strip()
+        furigana = (m.get('furigana', '') or '').strip()
         norm_name = normalize_name(official_name)
         norm_furi = normalize_furigana(furigana)
         variants = generate_variant_names(norm_name)
@@ -429,15 +409,52 @@ def build_member_name_db(
             register_both(norm_furi, 'furigana')
 
     jst = timezone(timedelta(hours=9))
-    db_obj = {
+    return {
         'version': '1.0',
-        'last_updated': datetime.now(jst).isoformat(timespec='seconds'),
-        'source': os.path.basename(data_js_path),
+        'last_updated': last_updated or datetime.now(jst).isoformat(timespec='seconds'),
+        'source': source_label,
         'total_members': len(db_members),
         'members': db_members,
         'lookup_index': lookup_index,
     }
 
+
+def build_member_name_db(
+    data_js_path=DEFAULT_DATA_JS_PATH,
+    db_path=DEFAULT_DB_PATH,
+    extra_aliases=None,
+    preserve_existing=True,
+):
+    """
+    data.js から全議員を読み込み、既存 member_name_db.json の aliases を非破壊で保持しつつ
+    member_name_db.json を構築・アトミック保存する。
+
+    Args:
+        data_js_path: data.js のパス
+        db_path: 出力 JSON パス
+        extra_aliases: {member_id: [alias1, ...]} 形式で追加する通称名辞書
+        preserve_existing: 既存の member_name_db.json にある aliases を引き継ぐか
+    """
+    members_raw = load_diet_members(data_js_path)
+
+    existing_aliases_by_id = {}
+    if preserve_existing and os.path.exists(db_path):
+        try:
+            with open(db_path, 'r', encoding='utf-8') as f:
+                old_db = json.load(f)
+            for rec in old_db.get('members', []):
+                mid = str(rec.get('id', ''))
+                if mid and rec.get('aliases'):
+                    existing_aliases_by_id[mid] = list(rec['aliases'])
+        except Exception as e:
+            print(f"[警告] 既存DB ({db_path}) の読み込みをスキップしました: {e}", file=sys.stderr)
+
+    db_obj = build_member_name_db_payload(
+        members_raw,
+        existing_aliases_by_id=existing_aliases_by_id,
+        extra_aliases=extra_aliases,
+        source_label=os.path.basename(data_js_path),
+    )
     atomic_write_json(db_path, db_obj)
     return db_obj
 

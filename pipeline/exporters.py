@@ -13,7 +13,14 @@ from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 from . import keys
 from .core_schema import PUBLIC_DB_DDL, STD_7_ORG_CATEGORIES
-from .domain import DEFAULT_PARTY_COLORS_JSON, load_party_colors
+from .diet_members_db import build_member_name_db_dict_from_db, load_diet_members_from_db
+from .domain import (
+    DEFAULT_BASE_DB_PATH,
+    DEFAULT_DATA_JS,
+    DEFAULT_MEMBER_NAME_DB_JSON,
+    DEFAULT_PARTY_COLORS_JSON,
+    load_party_colors,
+)
 from .entity_id.validator import is_valid_entity_id
 from .io_utils import atomic_write_text as _atomic_write_text
 from .io_utils import safe_replace as _safe_replace
@@ -537,6 +544,51 @@ def export_party_colors_js(
     }
 
 
+def export_data_js(
+    base_db_path: str,
+    out_js_path: str,
+) -> Dict[str, Any]:
+    """[DP] Export window.DIET_DATA (data.js) atomically from base.db (base_diet_members + base_diet_meta)."""
+    if not base_db_path or not os.path.exists(base_db_path):
+        raise FileNotFoundError(f"[FAIL-FAST] Required base.db not found: {base_db_path}")
+    conn = sqlite3.connect(base_db_path, timeout=60.0)
+    try:
+        payload = load_diet_members_from_db(conn)
+    finally:
+        conn.close()
+    members = payload.get("members") or []
+    if not members:
+        raise RuntimeError(f"[FAIL-FAST] base_diet_members is empty in base.db: {base_db_path}")
+    js_body = f"window.DIET_DATA = {json.dumps(payload, ensure_ascii=False, indent=2)};\n"
+    _atomic_write_text(out_js_path, js_body)
+    return {
+        "out_js_path": str(out_js_path),
+        "member_count": len(members),
+        "bytes": os.path.getsize(out_js_path),
+    }
+
+
+def export_member_name_db_json(
+    base_db_path: str,
+    out_json_path: str,
+) -> Dict[str, Any]:
+    """[DP] Export member_name_db.json atomically from base.db (base_diet_members + base_diet_member_aliases)."""
+    if not base_db_path or not os.path.exists(base_db_path):
+        raise FileNotFoundError(f"[FAIL-FAST] Required base.db not found: {base_db_path}")
+    conn = sqlite3.connect(base_db_path, timeout=60.0)
+    try:
+        db_obj = build_member_name_db_dict_from_db(conn)
+    finally:
+        conn.close()
+    _atomic_write_text(out_json_path, json.dumps(db_obj, ensure_ascii=False, indent=2) + "\n")
+    return {
+        "out_json_path": str(out_json_path),
+        "total_members": int(db_obj.get("total_members", 0)),
+        "lookup_key_count": len(db_obj.get("lookup_index") or {}),
+        "bytes": os.path.getsize(out_json_path),
+    }
+
+
 def _main(argv: Optional[Sequence[str]] = None) -> int:
     if sys.platform == "win32":
         if sys.stdout and hasattr(sys.stdout, "reconfigure"):
@@ -547,12 +599,14 @@ def _main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Export SSoT outputs from base.db v_public_* views")
     parser.add_argument(
         "--base-db",
-        default=str(Path(__file__).resolve().parents[1] / "data" / "private" / "phase1_r7_refresh" / "base.db"),
+        default=DEFAULT_BASE_DB_PATH,
         help="Path to SSoT base.db",
     )
     parser.add_argument("--summary-js", default="", help="Output path for seijishikin_summary.js")
     parser.add_argument("--donors-js", default="", help="Output path for seijishikin_donors.js")
     parser.add_argument("--party-colors-js", default="", help="Output path for party_colors.js")
+    parser.add_argument("--data-js", default="", help="Output path for data.js (window.DIET_DATA)")
+    parser.add_argument("--member-name-db", default="", help="Output path for data/giin/member_name_db.json")
     parser.add_argument("--public-db", default="", help="Output path for political_funds_public.db")
     parser.add_argument(
         "--fiscal-year",
@@ -563,8 +617,10 @@ def _main(argv: Optional[Sequence[str]] = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    if not any((args.summary_js, args.donors_js, args.party_colors_js, args.public_db)):
-        parser.error("Specify at least one output: --summary-js, --donors-js, --party-colors-js, or --public-db")
+    if not any((args.summary_js, args.donors_js, args.party_colors_js, args.data_js, args.member_name_db, args.public_db)):
+        parser.error(
+            "Specify at least one output: --summary-js, --donors-js, --party-colors-js, --data-js, --member-name-db, or --public-db"
+        )
 
     results: Dict[str, Any] = {}
     if args.public_db:
@@ -576,6 +632,10 @@ def _main(argv: Optional[Sequence[str]] = None) -> int:
         results["summary_js"] = export_summary_js(args.base_db, args.summary_js, fiscal_years=args.fiscal_years)
     if args.party_colors_js:
         results["party_colors_js"] = export_party_colors_js(args.party_colors_js)
+    if args.data_js:
+        results["data_js"] = export_data_js(args.base_db, args.data_js)
+    if args.member_name_db:
+        results["member_name_db"] = export_member_name_db_json(args.base_db, args.member_name_db)
 
     print(json.dumps(results, ensure_ascii=False, indent=2))
     return 0

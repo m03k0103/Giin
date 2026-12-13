@@ -4,6 +4,7 @@
 import sqlite3
 from typing import Dict, Tuple
 
+from pipeline.diet_members_db import init_diet_members_schema
 from pipeline.domain import STD_7_ORG_CATEGORIES
 from pipeline.entity_id.registry import (
     ensure_entities_allow_party,
@@ -670,10 +671,11 @@ def ensure_core_reports_columns(conn: sqlite3.Connection) -> int:
 
 
 def init_core_schema(conn: sqlite3.Connection) -> Dict[str, int]:
-    """Ensure entities, clusters, core_* tables, and latest v_public_* views exist in base.db."""
+    """Ensure entities, clusters, Diet member SSoT, core_* tables, and latest v_public_* views exist in base.db."""
     init_entity_schema(conn, is_private=True)
     ensure_entities_allow_party(conn)
     init_cluster_schema(conn)
+    init_diet_members_schema(conn)
     conn.executescript(CORE_DDL)
     ensure_core_reports_columns(conn)
     for vname in PUBLIC_VIEW_NAMES:

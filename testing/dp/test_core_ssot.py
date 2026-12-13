@@ -24,7 +24,9 @@ from pipeline.entity_id.registry import (
 )
 from pipeline.exporters import (
     audit_ssot_and_public_db,
+    export_data_js,
     export_donors_js,
+    export_member_name_db_json,
     export_party_colors_js,
     export_public_db,
     export_summary_js,
@@ -454,6 +456,60 @@ class TestCoreSsot(unittest.TestCase):
             self.assertEqual(row, (5000, None))
         finally:
             conn.close()
+
+    def test_diet_members_base_db_ssot_and_exports_without_external_files(self) -> None:
+        from giin import member_name_db as mndb
+        from pipeline.diet_members_db import upsert_diet_member_aliases, upsert_diet_members
+
+        with tempfile.TemporaryDirectory() as td:
+            tdir = Path(td)
+            base_db = str(tdir / "base.db")
+            out_data_js = str(tdir / "data.js")
+            out_mdb_json = str(tdir / "member_name_db.json")
+            conn = sqlite3.connect(base_db)
+            try:
+                init_base_db_schema(conn)
+                init_core_schema(conn)
+                conn.execute("INSERT INTO core_prefectures VALUES ('00', '総務省（全国）', '全国'), ('13', '東京都', '関東')")
+                upsert_diet_members(
+                    conn,
+                    [
+                        {
+                            "id": "001",
+                            "name": "テスト 太郎",
+                            "furigana": "てすと たろう",
+                            "house": "衆議院",
+                            "party": "自民",
+                            "gender": "男性",
+                            "elections": 3,
+                            "birthdate": "1975年4月1日",
+                            "birthplace": "東京都",
+                            "school": "テスト大学",
+                            "faculty": "法学部",
+                            "profile_url": "https://www.shugiin.go.jp/001.html",
+                            "secondary_source": "wikipedia",
+                            "secondary_fields": ["gender"],
+                        }
+                    ],
+                )
+                upsert_diet_member_aliases(conn, {"001": ["試験太郎"]})
+                # Run build_core strictly from base.db (no external data.js / member_name_db.json paths)
+                stats = build_core(conn, pages_csv_path=None, address_resolver=_StubAddrResolver())
+                self.assertEqual(stats["politicians"], 1)
+            finally:
+                conn.close()
+
+            res_js = export_data_js(base_db, out_data_js)
+            res_mdb = export_member_name_db_json(base_db, out_mdb_json)
+            self.assertEqual(res_js["member_count"], 1)
+            self.assertEqual(res_mdb["total_members"], 1)
+            loaded_js = mndb.load_diet_members(out_data_js)
+            self.assertEqual(loaded_js[0]["id"], "001")
+            self.assertEqual(loaded_js[0]["birthdate"], "1975年4月1日")
+            loaded_mdb = mndb.load_member_name_db(out_mdb_json)
+            hit = mndb.lookup_member("試験太郎", house="衆議院", db=loaded_mdb)
+            self.assertIsNotNone(hit)
+            self.assertEqual(hit["id"], "001")
 
 
 if __name__ == "__main__":

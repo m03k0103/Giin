@@ -75,10 +75,10 @@ window.DIET_DATA = {
       "school": "慶應義塾大学",
       "faculty": "文学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/004.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "005",
@@ -111,10 +111,10 @@ window.DIET_DATA = {
       "school": "東京大学",
       "faculty": "法学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/006.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "007",
@@ -166,10 +166,10 @@ window.DIET_DATA = {
       "school": "中央大学",
       "faculty": "法学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/009.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "010",
@@ -183,10 +183,10 @@ window.DIET_DATA = {
       "school": "法政大学",
       "faculty": "大学院政策創造研究科",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/010.html",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "011",
@@ -333,10 +333,10 @@ window.DIET_DATA = {
       "school": "イリノイ大学",
       "faculty": "不明",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/018.html",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "019",
@@ -350,10 +350,10 @@ window.DIET_DATA = {
       "school": "熊本大学",
       "faculty": "医学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/019.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "020",
@@ -462,10 +462,10 @@ window.DIET_DATA = {
       "school": "岡山県立農業大学",
       "faculty": "不明",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/025.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "026",
@@ -479,12 +479,12 @@ window.DIET_DATA = {
       "school": "東京大学",
       "faculty": "不明",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/026.html",
-      "gender": "男性",
+      "secondary_source": "wikipedia",
       "secondary_fields": [
         "gender",
         "birthdate_day"
       ],
-      "secondary_source": "wikipedia"
+      "gender": "男性"
     },
     {
       "id": "027",
@@ -517,10 +517,10 @@ window.DIET_DATA = {
       "school": "立命館大学",
       "faculty": "法学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/028.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "029",
@@ -553,10 +553,10 @@ window.DIET_DATA = {
       "school": "神戸学院大学",
       "faculty": "法学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/030.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "031",
@@ -646,10 +646,10 @@ window.DIET_DATA = {
       "school": "慶應義塾大学",
       "faculty": "法学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/033.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "036",
@@ -663,10 +663,10 @@ window.DIET_DATA = {
       "school": "大阪外国語大学",
       "faculty": "外国語学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/034.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "037",
@@ -699,10 +699,10 @@ window.DIET_DATA = {
       "school": "関西医療学園専門学校",
       "faculty": "N/A",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/038.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "039",
@@ -716,10 +716,10 @@ window.DIET_DATA = {
       "school": "一橋大学",
       "faculty": "社会学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/039.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "040",
@@ -733,10 +733,10 @@ window.DIET_DATA = {
       "school": "東京大学",
       "faculty": "教育学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/040.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "041",
@@ -788,10 +788,10 @@ window.DIET_DATA = {
       "school": "慶應義塾大学",
       "faculty": "経済学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/044.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "044",
@@ -843,10 +843,10 @@ window.DIET_DATA = {
       "school": "神戸大学",
       "faculty": "医学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/047.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "047",
@@ -898,10 +898,10 @@ window.DIET_DATA = {
       "school": "早稲田大学",
       "faculty": "法学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/049.html",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "050",
@@ -934,10 +934,10 @@ window.DIET_DATA = {
       "school": "愛知大学",
       "faculty": "経営学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/051.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "052",
@@ -951,10 +951,10 @@ window.DIET_DATA = {
       "school": "明治大学",
       "faculty": "法学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/052.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "053",
@@ -1139,10 +1139,10 @@ window.DIET_DATA = {
       "school": "九州大学",
       "faculty": "法学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/062.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "063",
@@ -1175,10 +1175,10 @@ window.DIET_DATA = {
       "school": "早稲田大学",
       "faculty": "政治経済学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/064.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "065",
@@ -1287,10 +1287,10 @@ window.DIET_DATA = {
       "school": "東京立正高等学校",
       "faculty": "N/A",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/070.html",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "071",
@@ -1342,10 +1342,10 @@ window.DIET_DATA = {
       "school": "新潟大学",
       "faculty": "経済学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/073.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "074",
@@ -1435,10 +1435,10 @@ window.DIET_DATA = {
       "school": "成城大学",
       "faculty": "経済学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/078.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "079",
@@ -1490,10 +1490,10 @@ window.DIET_DATA = {
       "school": "大阪産業大学",
       "faculty": "不明",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/081.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "082",
@@ -1526,10 +1526,10 @@ window.DIET_DATA = {
       "school": "早稲田大学",
       "faculty": "政治経済学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/083.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "084",
@@ -1581,10 +1581,10 @@ window.DIET_DATA = {
       "school": "慶應義塾大学",
       "faculty": "総合政策学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/086.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "087",
@@ -1598,10 +1598,10 @@ window.DIET_DATA = {
       "school": "慶應義塾大学",
       "faculty": "法学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/087.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "088",
@@ -1691,10 +1691,10 @@ window.DIET_DATA = {
       "school": "創価大学",
       "faculty": "不明",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/093.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "093",
@@ -1803,10 +1803,10 @@ window.DIET_DATA = {
       "school": "東京大学",
       "faculty": "経済学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/097.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "099",
@@ -1839,10 +1839,10 @@ window.DIET_DATA = {
       "school": "国立石川工業高等専門学校",
       "faculty": "N/A",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/100.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "101",
@@ -1913,10 +1913,10 @@ window.DIET_DATA = {
       "school": "東京大学",
       "faculty": "大学院法学政治学研究科",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/104.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "105",
@@ -1968,10 +1968,10 @@ window.DIET_DATA = {
       "school": "東京大学",
       "faculty": "法学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/107.html",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "108",
@@ -1985,10 +1985,10 @@ window.DIET_DATA = {
       "school": "東京大学",
       "faculty": "工学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/108.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "109",
@@ -2040,10 +2040,10 @@ window.DIET_DATA = {
       "school": "日本大学",
       "faculty": "法学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/110.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "112",
@@ -2057,10 +2057,10 @@ window.DIET_DATA = {
       "school": "学習院大学",
       "faculty": "経済学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/112.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "113",
@@ -2074,12 +2074,12 @@ window.DIET_DATA = {
       "school": "東京大学",
       "faculty": "法学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/113.html",
-      "gender": "男性",
+      "secondary_source": "wikipedia",
       "secondary_fields": [
         "gender",
         "birthdate_day"
       ],
-      "secondary_source": "wikipedia"
+      "gender": "男性"
     },
     {
       "id": "114",
@@ -2093,10 +2093,10 @@ window.DIET_DATA = {
       "school": "慶應義塾大学",
       "faculty": "法学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/115.html",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "115",
@@ -2301,10 +2301,10 @@ window.DIET_DATA = {
       "school": "専修大学",
       "faculty": "法学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/125.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "126",
@@ -2318,12 +2318,12 @@ window.DIET_DATA = {
       "school": "東京大学",
       "faculty": "教養学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/126.html",
-      "gender": "女性",
+      "secondary_source": "wikipedia",
       "secondary_fields": [
         "gender",
         "birthdate_day"
       ],
-      "secondary_source": "wikipedia"
+      "gender": "女性"
     },
     {
       "id": "127",
@@ -2337,10 +2337,10 @@ window.DIET_DATA = {
       "school": "帝京大学",
       "faculty": "文学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/127.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "128",
@@ -2392,10 +2392,10 @@ window.DIET_DATA = {
       "school": "東京大学",
       "faculty": "文学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/130.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "131",
@@ -2485,10 +2485,10 @@ window.DIET_DATA = {
       "school": "一橋大学",
       "faculty": "商学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/135.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "136",
@@ -2521,12 +2521,12 @@ window.DIET_DATA = {
       "school": "東京大学",
       "faculty": "経済学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/137.html",
-      "gender": "男性",
+      "secondary_source": "wikipedia",
       "secondary_fields": [
         "gender",
         "birthdate_day"
       ],
-      "secondary_source": "wikipedia"
+      "gender": "男性"
     },
     {
       "id": "138",
@@ -2559,12 +2559,12 @@ window.DIET_DATA = {
       "school": "米国メリーランド大学",
       "faculty": "不明",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/139.html",
-      "gender": "男性",
+      "secondary_source": "wikipedia",
       "secondary_fields": [
         "gender",
         "birthdate_month_day"
       ],
-      "secondary_source": "wikipedia"
+      "gender": "男性"
     },
     {
       "id": "140",
@@ -2578,10 +2578,10 @@ window.DIET_DATA = {
       "school": "中国黒龍江大学",
       "faculty": "不明",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/140.html",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "141",
@@ -2633,10 +2633,10 @@ window.DIET_DATA = {
       "school": "専修大学",
       "faculty": "経営学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/143.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "144",
@@ -2688,10 +2688,10 @@ window.DIET_DATA = {
       "school": "東京大学",
       "faculty": "法学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/146.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "147",
@@ -2705,10 +2705,10 @@ window.DIET_DATA = {
       "school": "早稲田大学",
       "faculty": "教育学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/147.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "148",
@@ -2741,10 +2741,10 @@ window.DIET_DATA = {
       "school": "沖縄国際大学",
       "faculty": "法学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/149.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "150",
@@ -2853,12 +2853,12 @@ window.DIET_DATA = {
       "school": "長崎大学",
       "faculty": "医学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/155.html",
-      "gender": "女性",
+      "secondary_source": "wikipedia",
       "secondary_fields": [
         "gender",
         "birthdate_day"
       ],
-      "secondary_source": "wikipedia"
+      "gender": "女性"
     },
     {
       "id": "156",
@@ -2891,10 +2891,10 @@ window.DIET_DATA = {
       "school": "東京国際大学",
       "faculty": "教養学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/157.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "158",
@@ -3003,10 +3003,10 @@ window.DIET_DATA = {
       "school": "米国ジョージタウン大学",
       "faculty": "不明",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/163.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "164",
@@ -3039,10 +3039,10 @@ window.DIET_DATA = {
       "school": "早稲田大学",
       "faculty": "政治経済学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/165.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "166",
@@ -3227,10 +3227,10 @@ window.DIET_DATA = {
       "school": "東京大学",
       "faculty": "法学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/177.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "176",
@@ -3244,10 +3244,10 @@ window.DIET_DATA = {
       "school": "東京大学",
       "faculty": "工学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/178.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "177",
@@ -3299,10 +3299,10 @@ window.DIET_DATA = {
       "school": "東京大学",
       "faculty": "法学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/170.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "180",
@@ -3354,10 +3354,10 @@ window.DIET_DATA = {
       "school": "大東文化大学",
       "faculty": "経済学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/182.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "183",
@@ -3371,10 +3371,10 @@ window.DIET_DATA = {
       "school": "同志社大学",
       "faculty": "経済学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/183.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "184",
@@ -3426,10 +3426,10 @@ window.DIET_DATA = {
       "school": "学習院大学",
       "faculty": "法学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/186.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "187",
@@ -3500,10 +3500,10 @@ window.DIET_DATA = {
       "school": "中央大学",
       "faculty": "法学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/190.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "191",
@@ -3555,10 +3555,10 @@ window.DIET_DATA = {
       "school": "群馬県立女子大学",
       "faculty": "国際コミュニケーション学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/193.html",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "194",
@@ -3572,10 +3572,10 @@ window.DIET_DATA = {
       "school": "創価大学",
       "faculty": "大学院経済研究科",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/194.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "195",
@@ -3760,10 +3760,10 @@ window.DIET_DATA = {
       "school": "東海大学",
       "faculty": "不明",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/204.html",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "205",
@@ -3777,10 +3777,10 @@ window.DIET_DATA = {
       "school": "早稲田大学",
       "faculty": "教育学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/205.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "206",
@@ -3794,10 +3794,10 @@ window.DIET_DATA = {
       "school": "東北学院大学",
       "faculty": "経済学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/206.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "207",
@@ -3830,10 +3830,10 @@ window.DIET_DATA = {
       "school": "帝京大学",
       "faculty": "医学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/208.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "209",
@@ -3904,12 +3904,12 @@ window.DIET_DATA = {
       "school": "東京大学",
       "faculty": "法学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/212.html",
-      "gender": "男性",
+      "secondary_source": "wikipedia",
       "secondary_fields": [
         "gender",
         "birthdate_day"
       ],
-      "secondary_source": "wikipedia"
+      "gender": "男性"
     },
     {
       "id": "213",
@@ -3923,10 +3923,10 @@ window.DIET_DATA = {
       "school": "早稲田大学",
       "faculty": "教育学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/213.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "214",
@@ -3978,10 +3978,10 @@ window.DIET_DATA = {
       "school": "茨城キリスト教学園高等学校",
       "faculty": "N/A",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/216.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "217",
@@ -3995,10 +3995,10 @@ window.DIET_DATA = {
       "school": "東京大学",
       "faculty": "法学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/217.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "218",
@@ -4145,10 +4145,10 @@ window.DIET_DATA = {
       "school": "名古屋音楽大学",
       "faculty": "音楽学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/225.html",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "226",
@@ -4181,10 +4181,10 @@ window.DIET_DATA = {
       "school": "大阪府立大学",
       "faculty": "工学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/227.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "228",
@@ -4217,10 +4217,10 @@ window.DIET_DATA = {
       "school": "早稲田大学",
       "faculty": "法学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/229.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "230",
@@ -4234,10 +4234,10 @@ window.DIET_DATA = {
       "school": "神戸大学",
       "faculty": "経営学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/230.html",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "231",
@@ -4270,10 +4270,10 @@ window.DIET_DATA = {
       "school": "立教大学",
       "faculty": "社会学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/232.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "233",
@@ -4306,10 +4306,10 @@ window.DIET_DATA = {
       "school": "國學院大学",
       "faculty": "文学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/234.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "235",
@@ -4551,10 +4551,10 @@ window.DIET_DATA = {
       "school": "白鴎大学",
       "faculty": "不明",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/247.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "248",
@@ -4587,10 +4587,10 @@ window.DIET_DATA = {
       "school": "青山学院大学",
       "faculty": "経済学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/249.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "250",
@@ -4642,10 +4642,10 @@ window.DIET_DATA = {
       "school": "東京大学",
       "faculty": "法学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/252.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "253",
@@ -4773,10 +4773,10 @@ window.DIET_DATA = {
       "school": "東京大学",
       "faculty": "法学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/259.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "260",
@@ -4790,10 +4790,10 @@ window.DIET_DATA = {
       "school": "早稲田大学",
       "faculty": "第一文学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/260.html",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "261",
@@ -4845,10 +4845,10 @@ window.DIET_DATA = {
       "school": "名古屋大学",
       "faculty": "文学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/263.html",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "264",
@@ -4862,12 +4862,12 @@ window.DIET_DATA = {
       "school": "学習院大学",
       "faculty": "文学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/267.html",
-      "gender": "男性",
+      "secondary_source": "wikipedia",
       "secondary_fields": [
         "gender",
         "birthdate_day"
       ],
-      "secondary_source": "wikipedia"
+      "gender": "男性"
     },
     {
       "id": "265",
@@ -4938,10 +4938,10 @@ window.DIET_DATA = {
       "school": "京都大学",
       "faculty": "経済学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/268.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "269",
@@ -4974,10 +4974,10 @@ window.DIET_DATA = {
       "school": "創価大学",
       "faculty": "法学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/270.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "271",
@@ -5048,10 +5048,10 @@ window.DIET_DATA = {
       "school": "秋田経済法科大学",
       "faculty": "経済学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/274.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "275",
@@ -5065,12 +5065,12 @@ window.DIET_DATA = {
       "school": "東京大学",
       "faculty": "法学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/277.html",
-      "gender": "女性",
+      "secondary_source": "wikipedia",
       "secondary_fields": [
         "gender",
         "birthdate_day"
       ],
-      "secondary_source": "wikipedia"
+      "gender": "女性"
     },
     {
       "id": "276",
@@ -5122,10 +5122,10 @@ window.DIET_DATA = {
       "school": "早稲田大学",
       "faculty": "政治経済学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/279.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "279",
@@ -5215,10 +5215,10 @@ window.DIET_DATA = {
       "school": "防衛大学",
       "faculty": "不明",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/289.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "284",
@@ -5232,10 +5232,10 @@ window.DIET_DATA = {
       "school": "防衛大学",
       "faculty": "校理工学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/290.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "285",
@@ -5363,10 +5363,10 @@ window.DIET_DATA = {
       "school": "成蹊大学",
       "faculty": "法学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/299.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "292",
@@ -5399,10 +5399,10 @@ window.DIET_DATA = {
       "school": "愛知県立蟹江高等学校",
       "faculty": "N/A",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/301.html",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "294",
@@ -5435,10 +5435,10 @@ window.DIET_DATA = {
       "school": "ブリガムヤング大学",
       "faculty": "不明",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/303.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "296",
@@ -5471,10 +5471,10 @@ window.DIET_DATA = {
       "school": "青山学院大学",
       "faculty": "経済学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/283.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "298",
@@ -5602,10 +5602,10 @@ window.DIET_DATA = {
       "school": "青山学院大学",
       "faculty": "法学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/304.html",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "305",
@@ -5619,10 +5619,10 @@ window.DIET_DATA = {
       "school": "東京大学",
       "faculty": "教養学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/305.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "306",
@@ -5731,10 +5731,10 @@ window.DIET_DATA = {
       "school": "東京大学",
       "faculty": "法学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/311.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "312",
@@ -5767,10 +5767,10 @@ window.DIET_DATA = {
       "school": "新潟大学",
       "faculty": "大学院法学研究科",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/313.html",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "314",
@@ -5803,12 +5803,12 @@ window.DIET_DATA = {
       "school": "上智大学",
       "faculty": "経済学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/315.html",
-      "gender": "男性",
+      "secondary_source": "wikipedia",
       "secondary_fields": [
         "gender",
         "birthdate_day"
       ],
-      "secondary_source": "wikipedia"
+      "gender": "男性"
     },
     {
       "id": "316",
@@ -5879,10 +5879,10 @@ window.DIET_DATA = {
       "school": "早稲田大学",
       "faculty": "政治経済学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/319.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "320",
@@ -5915,10 +5915,10 @@ window.DIET_DATA = {
       "school": "東京大学",
       "faculty": "不明",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/321.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "322",
@@ -5932,10 +5932,10 @@ window.DIET_DATA = {
       "school": "一橋大学",
       "faculty": "経済学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/322.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "323",
@@ -5968,10 +5968,10 @@ window.DIET_DATA = {
       "school": "早稲田大学",
       "faculty": "政経学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/324.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "325",
@@ -6004,10 +6004,10 @@ window.DIET_DATA = {
       "school": "慶應義塾大学",
       "faculty": "法学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/326.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "327",
@@ -6116,10 +6116,10 @@ window.DIET_DATA = {
       "school": "東京大学",
       "faculty": "法学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/332.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "333",
@@ -6133,10 +6133,10 @@ window.DIET_DATA = {
       "school": "横浜国立大学",
       "faculty": "教育学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/333.html",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "334",
@@ -6169,10 +6169,10 @@ window.DIET_DATA = {
       "school": "東京大学",
       "faculty": "法学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/335.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "336",
@@ -6205,10 +6205,10 @@ window.DIET_DATA = {
       "school": "早稲田大学",
       "faculty": "法学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/338.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "338",
@@ -6222,10 +6222,10 @@ window.DIET_DATA = {
       "school": "北海道教育大学",
       "faculty": "札幌校教育学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/339.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "339",
@@ -6278,10 +6278,10 @@ window.DIET_DATA = {
       "school": "近畿大学",
       "faculty": "通信教育部法学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/342.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "342",
@@ -6390,10 +6390,10 @@ window.DIET_DATA = {
       "school": "東京大学",
       "faculty": "法学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/347.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "348",
@@ -6407,10 +6407,10 @@ window.DIET_DATA = {
       "school": "学習院大学",
       "faculty": "経済学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/348.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "349",
@@ -6462,12 +6462,12 @@ window.DIET_DATA = {
       "school": "成蹊大学",
       "faculty": "経済学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/351.html",
-      "gender": "男性",
+      "secondary_source": "wikipedia",
       "secondary_fields": [
         "gender",
         "birthdate_day"
       ],
-      "secondary_source": "wikipedia"
+      "gender": "男性"
     },
     {
       "id": "352",
@@ -6481,10 +6481,10 @@ window.DIET_DATA = {
       "school": "信州大学",
       "faculty": "工学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/352.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "353",
@@ -6555,10 +6555,10 @@ window.DIET_DATA = {
       "school": "ジョンズホプキンス大学",
       "faculty": "不明",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/356.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "357",
@@ -6629,10 +6629,10 @@ window.DIET_DATA = {
       "school": "一橋大学",
       "faculty": "社会学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/360.html",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "361",
@@ -6893,10 +6893,10 @@ window.DIET_DATA = {
       "school": "成蹊大学",
       "faculty": "経済学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/374.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "375",
@@ -6986,10 +6986,10 @@ window.DIET_DATA = {
       "school": "学習院大学",
       "faculty": "大学院人文科学研究科",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/379.html",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "380",
@@ -7098,10 +7098,10 @@ window.DIET_DATA = {
       "school": "慶應義塾大学",
       "faculty": "法学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/385.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "386",
@@ -7210,10 +7210,10 @@ window.DIET_DATA = {
       "school": "東京大学",
       "faculty": "経済学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/391.html",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "392",
@@ -7227,10 +7227,10 @@ window.DIET_DATA = {
       "school": "東京大学",
       "faculty": "経済学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/392.html",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "393",
@@ -7244,10 +7244,10 @@ window.DIET_DATA = {
       "school": "東京大学",
       "faculty": "経済学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/393.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "394",
@@ -7280,10 +7280,10 @@ window.DIET_DATA = {
       "school": "東京大学",
       "faculty": "法学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/395.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "396",
@@ -7297,10 +7297,10 @@ window.DIET_DATA = {
       "school": "早稲田大学",
       "faculty": "不明",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/396.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "397",
@@ -7352,10 +7352,10 @@ window.DIET_DATA = {
       "school": "東京大学",
       "faculty": "法学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/399.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "400",
@@ -7388,10 +7388,10 @@ window.DIET_DATA = {
       "school": "慶應義塾大学",
       "faculty": "法学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/401.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "402",
@@ -7405,10 +7405,10 @@ window.DIET_DATA = {
       "school": "東京大学",
       "faculty": "法学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/402.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "403",
@@ -7460,10 +7460,10 @@ window.DIET_DATA = {
       "school": "東京大学",
       "faculty": "経済学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/406.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "406",
@@ -7724,10 +7724,10 @@ window.DIET_DATA = {
       "school": "上智大学",
       "faculty": "経済学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/419.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "420",
@@ -7741,10 +7741,10 @@ window.DIET_DATA = {
       "school": "東北福祉大学",
       "faculty": "不明",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/420.html",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "421",
@@ -7758,10 +7758,10 @@ window.DIET_DATA = {
       "school": "早稲田大学",
       "faculty": "政治経済学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/421.html",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "422",
@@ -7775,10 +7775,10 @@ window.DIET_DATA = {
       "school": "旧鹿児島県立日新高校",
       "faculty": "N/A",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/422.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "423",
@@ -7792,10 +7792,10 @@ window.DIET_DATA = {
       "school": "東京大学",
       "faculty": "法学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/423.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "424",
@@ -7847,10 +7847,10 @@ window.DIET_DATA = {
       "school": "慶應義塾大学",
       "faculty": "経済学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/426.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "427",
@@ -7959,10 +7959,10 @@ window.DIET_DATA = {
       "school": "立命館大学",
       "faculty": "政策科学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/432.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "433",
@@ -8033,10 +8033,10 @@ window.DIET_DATA = {
       "school": "東京大学",
       "faculty": "法学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/436.html",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "437",
@@ -8069,10 +8069,10 @@ window.DIET_DATA = {
       "school": "京都大学",
       "faculty": "文学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/438.html",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "439",
@@ -8086,10 +8086,10 @@ window.DIET_DATA = {
       "school": "南山大学",
       "faculty": "総合政策学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/439.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "440",
@@ -8141,10 +8141,10 @@ window.DIET_DATA = {
       "school": "関西大学",
       "faculty": "法学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/442.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "443",
@@ -8158,10 +8158,10 @@ window.DIET_DATA = {
       "school": "立教大学",
       "faculty": "経済学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/443.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "444",
@@ -8308,10 +8308,10 @@ window.DIET_DATA = {
       "school": "慶應義塾大学",
       "faculty": "文学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/451.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "452",
@@ -8344,13 +8344,13 @@ window.DIET_DATA = {
       "school": "慶應義塾大学",
       "faculty": "経済学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/453.html",
-      "gender": "男性",
+      "secondary_source": "wikipedia",
       "secondary_fields": [
         "gender",
         "birthdate_day",
         "birthplace"
       ],
-      "secondary_source": "wikipedia"
+      "gender": "男性"
     },
     {
       "id": "454",
@@ -8402,10 +8402,10 @@ window.DIET_DATA = {
       "school": "東京大学",
       "faculty": "経済学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/456.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "457",
@@ -8419,10 +8419,10 @@ window.DIET_DATA = {
       "school": "早稲田大学",
       "faculty": "法学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/457.html",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "458",
@@ -8474,10 +8474,10 @@ window.DIET_DATA = {
       "school": "東日本学園大学",
       "faculty": "歯学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/462.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "461",
@@ -8567,10 +8567,10 @@ window.DIET_DATA = {
       "school": "早稲田大学",
       "faculty": "商学部",
       "profile_url": "https://www.shugiin.go.jp/internet/itdb_giinprof.nsf/html/profile/459.html",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "466",
@@ -8584,10 +8584,10 @@ window.DIET_DATA = {
       "school": "千葉大学",
       "faculty": "教育学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7007006.htm",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "467",
@@ -8601,10 +8601,10 @@ window.DIET_DATA = {
       "school": "早稲田大学",
       "faculty": "教育学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7010001.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "468",
@@ -8618,10 +8618,10 @@ window.DIET_DATA = {
       "school": "慶應義塾大学",
       "faculty": "法学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7022002.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "469",
@@ -8635,10 +8635,10 @@ window.DIET_DATA = {
       "school": "中央大学",
       "faculty": "文学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7022003.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "470",
@@ -8671,10 +8671,10 @@ window.DIET_DATA = {
       "school": "東京大学",
       "faculty": "法学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/5998003.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "472",
@@ -8707,12 +8707,12 @@ window.DIET_DATA = {
       "school": "法政大学",
       "faculty": "不明",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7016004.htm",
-      "gender": "男性",
+      "secondary_source": "wikipedia",
       "secondary_fields": [
         "gender",
         "birthdate_day"
       ],
-      "secondary_source": "wikipedia"
+      "gender": "男性"
     },
     {
       "id": "474",
@@ -8726,10 +8726,10 @@ window.DIET_DATA = {
       "school": "東京大学",
       "faculty": "法学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7014002.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "475",
@@ -8743,10 +8743,10 @@ window.DIET_DATA = {
       "school": "大阪府立茨木高校",
       "faculty": "N/A",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7025002.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "476",
@@ -8760,10 +8760,10 @@ window.DIET_DATA = {
       "school": "京都大学",
       "faculty": "法学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7025003.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "477",
@@ -8777,10 +8777,10 @@ window.DIET_DATA = {
       "school": "国際基督教大学",
       "faculty": "不明",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7001006.htm",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "478",
@@ -8794,10 +8794,10 @@ window.DIET_DATA = {
       "school": "慶應義塾大学",
       "faculty": "経済学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7025004.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "479",
@@ -8830,10 +8830,10 @@ window.DIET_DATA = {
       "school": "恵泉女学園短期大学",
       "faculty": "不明",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7022004.htm",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "481",
@@ -8847,10 +8847,10 @@ window.DIET_DATA = {
       "school": "千葉県立長生高等学校",
       "faculty": "N/A",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7007007.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "482",
@@ -8864,10 +8864,10 @@ window.DIET_DATA = {
       "school": "早稲田大学",
       "faculty": "第二文学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7010005.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "483",
@@ -8881,10 +8881,10 @@ window.DIET_DATA = {
       "school": "東京大学",
       "faculty": "医学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7016009.htm",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "484",
@@ -8898,10 +8898,10 @@ window.DIET_DATA = {
       "school": "聖徳大学",
       "faculty": "不明",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7025045.htm",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "485",
@@ -8915,10 +8915,10 @@ window.DIET_DATA = {
       "school": "創価大学",
       "faculty": "工学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7010006.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "486",
@@ -8951,10 +8951,10 @@ window.DIET_DATA = {
       "school": "東京大学",
       "faculty": "医学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7013010.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "488",
@@ -8968,10 +8968,10 @@ window.DIET_DATA = {
       "school": "中央大学",
       "faculty": "法学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7010007.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "489",
@@ -8985,10 +8985,10 @@ window.DIET_DATA = {
       "school": "東京大学",
       "faculty": "教育学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7025007.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "490",
@@ -9002,10 +9002,10 @@ window.DIET_DATA = {
       "school": "早稲田大学",
       "faculty": "大学院理工学研究科",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7025008.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "491",
@@ -9019,10 +9019,10 @@ window.DIET_DATA = {
       "school": "東京電機大学",
       "faculty": "工学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7013011.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "492",
@@ -9036,10 +9036,10 @@ window.DIET_DATA = {
       "school": "東京大学",
       "faculty": "法学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7010008.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "493",
@@ -9053,10 +9053,10 @@ window.DIET_DATA = {
       "school": "金城学院大学",
       "faculty": "文学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7016006.htm",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "494",
@@ -9070,10 +9070,10 @@ window.DIET_DATA = {
       "school": "関西大学",
       "faculty": "法学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7016005.htm",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "495",
@@ -9087,10 +9087,10 @@ window.DIET_DATA = {
       "school": "関西外国語大学",
       "faculty": "外国語学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7025009.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "496",
@@ -9104,10 +9104,10 @@ window.DIET_DATA = {
       "school": "日本大学",
       "faculty": "経済学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7013006.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "497",
@@ -9140,10 +9140,10 @@ window.DIET_DATA = {
       "school": "信州大学",
       "faculty": "人文学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7022005.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "499",
@@ -9157,10 +9157,10 @@ window.DIET_DATA = {
       "school": "琉球大学",
       "faculty": "理工学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7016007.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "500",
@@ -9174,10 +9174,10 @@ window.DIET_DATA = {
       "school": "八雲学園高等学校",
       "faculty": "N/A",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7016010.htm",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "501",
@@ -9191,10 +9191,10 @@ window.DIET_DATA = {
       "school": "福島大学",
       "faculty": "行政社会学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7016011.htm",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "502",
@@ -9208,10 +9208,10 @@ window.DIET_DATA = {
       "school": "淑徳大学",
       "faculty": "社会福祉学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7019005.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "503",
@@ -9225,10 +9225,10 @@ window.DIET_DATA = {
       "school": "東京女子医科大学",
       "faculty": "不明",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7025038.htm",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "504",
@@ -9242,10 +9242,10 @@ window.DIET_DATA = {
       "school": "東京大学",
       "faculty": "法学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7025010.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "505",
@@ -9259,10 +9259,10 @@ window.DIET_DATA = {
       "school": "東京大学",
       "faculty": "農学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7022006.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "506",
@@ -9295,10 +9295,10 @@ window.DIET_DATA = {
       "school": "富山県立富山高等学校",
       "faculty": "N/A",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7025064.htm",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "508",
@@ -9312,10 +9312,10 @@ window.DIET_DATA = {
       "school": "共立女子大学",
       "faculty": "文芸学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7010013.htm",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "509",
@@ -9329,10 +9329,10 @@ window.DIET_DATA = {
       "school": "大阪大学",
       "faculty": "医学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7025035.htm",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "510",
@@ -9346,10 +9346,10 @@ window.DIET_DATA = {
       "school": "日本大学",
       "faculty": "文理学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7022007.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "511",
@@ -9382,10 +9382,10 @@ window.DIET_DATA = {
       "school": "立命館大学",
       "faculty": "文学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7019007.htm",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "513",
@@ -9418,10 +9418,10 @@ window.DIET_DATA = {
       "school": "法政大学",
       "faculty": "大学院社会科学研究科",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7025011.htm",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "515",
@@ -9435,10 +9435,10 @@ window.DIET_DATA = {
       "school": "北九州大学",
       "faculty": "法学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7010018.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "516",
@@ -9452,10 +9452,10 @@ window.DIET_DATA = {
       "school": "日本大学",
       "faculty": "法学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7007017.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "517",
@@ -9469,10 +9469,10 @@ window.DIET_DATA = {
       "school": "駿河台大学",
       "faculty": "経済学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7025013.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "518",
@@ -9486,10 +9486,10 @@ window.DIET_DATA = {
       "school": "日本体育大学",
       "faculty": "不明",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7025014.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "519",
@@ -9503,10 +9503,10 @@ window.DIET_DATA = {
       "school": "東京大学",
       "faculty": "文学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7004012.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "520",
@@ -9520,10 +9520,10 @@ window.DIET_DATA = {
       "school": "労働福祉事業団九州リハビリテーション大学",
       "faculty": "不明",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7016012.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "521",
@@ -9537,10 +9537,10 @@ window.DIET_DATA = {
       "school": "武蔵野音楽大学",
       "faculty": "不明",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7025012.htm",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "522",
@@ -9554,10 +9554,10 @@ window.DIET_DATA = {
       "school": "早稲田大学",
       "faculty": "教育学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7025015.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "523",
@@ -9571,10 +9571,10 @@ window.DIET_DATA = {
       "school": "山梨県立甲府西高校",
       "faculty": "N/A",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7019008.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "524",
@@ -9588,10 +9588,10 @@ window.DIET_DATA = {
       "school": "法政大学",
       "faculty": "工学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7022008.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "525",
@@ -9605,10 +9605,10 @@ window.DIET_DATA = {
       "school": "早稲田大学",
       "faculty": "政治経済学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7025032.htm",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "526",
@@ -9622,10 +9622,10 @@ window.DIET_DATA = {
       "school": "福岡県立筑紫高校",
       "faculty": "N/A",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7022009.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "527",
@@ -9639,10 +9639,10 @@ window.DIET_DATA = {
       "school": "拓殖大学",
       "faculty": "政経学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7016013.htm",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "528",
@@ -9656,10 +9656,10 @@ window.DIET_DATA = {
       "school": "東京大学",
       "faculty": "大学院農学生命科学研究科",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7025016.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "529",
@@ -9673,10 +9673,10 @@ window.DIET_DATA = {
       "school": "国立高知工業高等専門学校",
       "faculty": "N/A",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7022012.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "530",
@@ -9709,10 +9709,10 @@ window.DIET_DATA = {
       "school": "慶應義塾大学",
       "faculty": "理工学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7016014.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "532",
@@ -9726,10 +9726,10 @@ window.DIET_DATA = {
       "school": "甲南大学",
       "faculty": "法学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7019011.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "533",
@@ -9743,10 +9743,10 @@ window.DIET_DATA = {
       "school": "京都大学",
       "faculty": "農学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7019012.htm",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "534",
@@ -9760,10 +9760,10 @@ window.DIET_DATA = {
       "school": "北海道教育大学",
       "faculty": "不明",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7019013.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "535",
@@ -9777,10 +9777,10 @@ window.DIET_DATA = {
       "school": "専修大学",
       "faculty": "商学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7022010.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "536",
@@ -9794,10 +9794,10 @@ window.DIET_DATA = {
       "school": "東京大学",
       "faculty": "法学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7022013.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "537",
@@ -9811,10 +9811,10 @@ window.DIET_DATA = {
       "school": "日本医科大学",
       "faculty": "医学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7025017.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "538",
@@ -9828,10 +9828,10 @@ window.DIET_DATA = {
       "school": "関西大学",
       "faculty": "文学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7022014.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "539",
@@ -9845,10 +9845,10 @@ window.DIET_DATA = {
       "school": "福山大学",
       "faculty": "薬学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7022015.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "540",
@@ -9862,10 +9862,10 @@ window.DIET_DATA = {
       "school": "立命館大学",
       "faculty": "法学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7007022.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "541",
@@ -9879,10 +9879,10 @@ window.DIET_DATA = {
       "school": "東京医科歯科大学",
       "faculty": "不明",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7025018.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "542",
@@ -9896,10 +9896,10 @@ window.DIET_DATA = {
       "school": "北海道岩見沢緑陵高等学校",
       "faculty": "N/A",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7019016.htm",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "543",
@@ -9913,10 +9913,10 @@ window.DIET_DATA = {
       "school": "中央大学",
       "faculty": "不明",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7013019.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "544",
@@ -9930,10 +9930,10 @@ window.DIET_DATA = {
       "school": "早稲田大学",
       "faculty": "法学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7025020.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "545",
@@ -9947,10 +9947,10 @@ window.DIET_DATA = {
       "school": "千葉大学",
       "faculty": "法経学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7016015.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "546",
@@ -9964,10 +9964,10 @@ window.DIET_DATA = {
       "school": "神奈川県立平塚養護学校高等部",
       "faculty": "N/A",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7019015.htm",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "547",
@@ -9981,10 +9981,10 @@ window.DIET_DATA = {
       "school": "中央大学",
       "faculty": "不明",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7013016.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "548",
@@ -10017,10 +10017,10 @@ window.DIET_DATA = {
       "school": "法政大学",
       "faculty": "法学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7022016.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "550",
@@ -10034,10 +10034,10 @@ window.DIET_DATA = {
       "school": "明治大学",
       "faculty": "法学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7022017.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "551",
@@ -10051,10 +10051,10 @@ window.DIET_DATA = {
       "school": "中央大学",
       "faculty": "商学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7019017.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "552",
@@ -10068,10 +10068,10 @@ window.DIET_DATA = {
       "school": "京都大学",
       "faculty": "工学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7025021.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "553",
@@ -10085,10 +10085,10 @@ window.DIET_DATA = {
       "school": "東北大学",
       "faculty": "医学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/5998022.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "554",
@@ -10102,10 +10102,10 @@ window.DIET_DATA = {
       "school": "東京大学",
       "faculty": "法学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7013022.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "555",
@@ -10119,10 +10119,10 @@ window.DIET_DATA = {
       "school": "熊本県立多良木高等学校",
       "faculty": "N/A",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7025022.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "556",
@@ -10136,10 +10136,10 @@ window.DIET_DATA = {
       "school": "熊本大学",
       "faculty": "教育学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7022019.htm",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "557",
@@ -10172,10 +10172,10 @@ window.DIET_DATA = {
       "school": "明治大学",
       "faculty": "政治経済学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7016018.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "559",
@@ -10189,10 +10189,10 @@ window.DIET_DATA = {
       "school": "早稲田大学",
       "faculty": "法学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7022020.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "560",
@@ -10206,10 +10206,10 @@ window.DIET_DATA = {
       "school": "南山大学",
       "faculty": "文学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7025023.htm",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "561",
@@ -10223,10 +10223,10 @@ window.DIET_DATA = {
       "school": "徳島大学",
       "faculty": "医学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7010024.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "562",
@@ -10240,10 +10240,10 @@ window.DIET_DATA = {
       "school": "東京大学",
       "faculty": "経済学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7022018.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "563",
@@ -10257,10 +10257,10 @@ window.DIET_DATA = {
       "school": "岡山大学",
       "faculty": "医学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7025026.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "564",
@@ -10274,10 +10274,10 @@ window.DIET_DATA = {
       "school": "東京大学",
       "faculty": "法学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7025041.htm",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "565",
@@ -10291,10 +10291,10 @@ window.DIET_DATA = {
       "school": "京都大学",
       "faculty": "不明",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7016017.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "566",
@@ -10308,10 +10308,10 @@ window.DIET_DATA = {
       "school": "早稲田大学",
       "faculty": "不明",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7025024.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "567",
@@ -10325,10 +10325,10 @@ window.DIET_DATA = {
       "school": "東北大学",
       "faculty": "経済学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7025025.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "568",
@@ -10342,10 +10342,10 @@ window.DIET_DATA = {
       "school": "奈良産業大学",
       "faculty": "法学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7023002.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "569",
@@ -10359,10 +10359,10 @@ window.DIET_DATA = {
       "school": "愛知教育大学",
       "faculty": "教育学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7010027.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "570",
@@ -10376,10 +10376,10 @@ window.DIET_DATA = {
       "school": "日本大学",
       "faculty": "芸術学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7013024.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "571",
@@ -10393,10 +10393,10 @@ window.DIET_DATA = {
       "school": "東北大学",
       "faculty": "理学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7025028.htm",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "572",
@@ -10429,10 +10429,10 @@ window.DIET_DATA = {
       "school": "東北大学",
       "faculty": "経済学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7025029.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "574",
@@ -10446,10 +10446,10 @@ window.DIET_DATA = {
       "school": "島根大学",
       "faculty": "総合理工学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7025040.htm",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "575",
@@ -10463,10 +10463,10 @@ window.DIET_DATA = {
       "school": "東京大学",
       "faculty": "経済学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7016019.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "576",
@@ -10480,10 +10480,10 @@ window.DIET_DATA = {
       "school": "東京大学",
       "faculty": "経済学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7016020.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "577",
@@ -10497,10 +10497,10 @@ window.DIET_DATA = {
       "school": "青山学院女子短期大学",
       "faculty": "不明",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7025030.htm",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "578",
@@ -10514,10 +10514,10 @@ window.DIET_DATA = {
       "school": "中央大学",
       "faculty": "法学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7019020.htm",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "579",
@@ -10531,10 +10531,10 @@ window.DIET_DATA = {
       "school": "神奈川県立柿生高校",
       "faculty": "N/A",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7022021.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "580",
@@ -10548,10 +10548,10 @@ window.DIET_DATA = {
       "school": "早稲田大学",
       "faculty": "社会科学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7010029.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "581",
@@ -10565,10 +10565,10 @@ window.DIET_DATA = {
       "school": "明治学院大学",
       "faculty": "経済学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7019018.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "582",
@@ -10582,10 +10582,10 @@ window.DIET_DATA = {
       "school": "島根大学",
       "faculty": "教育学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7019021.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "583",
@@ -10599,10 +10599,10 @@ window.DIET_DATA = {
       "school": "日本福祉大学",
       "faculty": "社会福祉学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7025031.htm",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "584",
@@ -10616,10 +10616,10 @@ window.DIET_DATA = {
       "school": "岩手大学",
       "faculty": "農学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7016022.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "585",
@@ -10633,10 +10633,10 @@ window.DIET_DATA = {
       "school": "米国オハイオ州オタバイン大学",
       "faculty": "政治学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7001027.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "586",
@@ -10650,10 +10650,10 @@ window.DIET_DATA = {
       "school": "東海大学",
       "faculty": "医学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7016021.htm",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "587",
@@ -10667,10 +10667,10 @@ window.DIET_DATA = {
       "school": "関西学院大学",
       "faculty": "法学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7004033.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "588",
@@ -10684,10 +10684,10 @@ window.DIET_DATA = {
       "school": "創価大学",
       "faculty": "経営学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7013028.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "589",
@@ -10701,10 +10701,10 @@ window.DIET_DATA = {
       "school": "東京大学",
       "faculty": "文学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7016023.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "590",
@@ -10718,10 +10718,10 @@ window.DIET_DATA = {
       "school": "愛知淑徳大学",
       "faculty": "文学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7025033.htm",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "591",
@@ -10735,13 +10735,13 @@ window.DIET_DATA = {
       "school": "順天堂大学",
       "faculty": "不明",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7025034.htm",
-      "gender": "男性",
+      "secondary_source": "wikipedia",
       "secondary_fields": [
         "gender",
         "birthdate",
         "school"
       ],
-      "secondary_source": "wikipedia"
+      "gender": "男性"
     },
     {
       "id": "592",
@@ -10755,10 +10755,10 @@ window.DIET_DATA = {
       "school": "拓殖大学",
       "faculty": "政経学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7019023.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "593",
@@ -10772,10 +10772,10 @@ window.DIET_DATA = {
       "school": "北京大学",
       "faculty": "哲学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7025019.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "594",
@@ -10789,10 +10789,10 @@ window.DIET_DATA = {
       "school": "城西歯科大学",
       "faculty": "歯学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7003005.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "595",
@@ -10806,10 +10806,10 @@ window.DIET_DATA = {
       "school": "大阪府立三国丘高等学校",
       "faculty": "N/A",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7016026.htm",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "596",
@@ -10823,10 +10823,10 @@ window.DIET_DATA = {
       "school": "東京大学",
       "faculty": "法学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7022023.htm",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "597",
@@ -10840,10 +10840,10 @@ window.DIET_DATA = {
       "school": "明治大学",
       "faculty": "法学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7013030.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "598",
@@ -10857,10 +10857,10 @@ window.DIET_DATA = {
       "school": "一橋大学",
       "faculty": "経済学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7019026.htm",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "599",
@@ -10874,10 +10874,10 @@ window.DIET_DATA = {
       "school": "中央大学",
       "faculty": "法学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7019027.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "600",
@@ -10891,10 +10891,10 @@ window.DIET_DATA = {
       "school": "北九州大学",
       "faculty": "法学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7025027.htm",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "601",
@@ -10908,10 +10908,10 @@ window.DIET_DATA = {
       "school": "東京大学",
       "faculty": "法学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7013032.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "602",
@@ -10925,10 +10925,10 @@ window.DIET_DATA = {
       "school": "早稲田大学",
       "faculty": "政治経済学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7017001.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "603",
@@ -10942,10 +10942,10 @@ window.DIET_DATA = {
       "school": "慶應義塾大学",
       "faculty": "経済学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7022024.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "604",
@@ -10978,10 +10978,10 @@ window.DIET_DATA = {
       "school": "青山学院大学",
       "faculty": "国際政治経済学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7019024.htm",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "606",
@@ -10995,10 +10995,10 @@ window.DIET_DATA = {
       "school": "玉川学園女子短期大学",
       "faculty": "不明",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7016025.htm",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "607",
@@ -11012,10 +11012,10 @@ window.DIET_DATA = {
       "school": "京都大学",
       "faculty": "不明",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7004036.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "608",
@@ -11029,10 +11029,10 @@ window.DIET_DATA = {
       "school": "同志社大学",
       "faculty": "神学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7019025.htm",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "609",
@@ -11046,10 +11046,10 @@ window.DIET_DATA = {
       "school": "神戸大学",
       "faculty": "不明",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7001001.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "610",
@@ -11063,10 +11063,10 @@ window.DIET_DATA = {
       "school": "京都工芸繊維大学",
       "faculty": "工芸学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7025036.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "611",
@@ -11080,10 +11080,10 @@ window.DIET_DATA = {
       "school": "早稲田大学",
       "faculty": "教育学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7022025.htm",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "612",
@@ -11097,10 +11097,10 @@ window.DIET_DATA = {
       "school": "東京大学",
       "faculty": "法学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/5998036.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "613",
@@ -11114,12 +11114,12 @@ window.DIET_DATA = {
       "school": "早稲田大学",
       "faculty": "不明",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7019030.htm",
-      "gender": "女性",
+      "secondary_source": "wikipedia",
       "secondary_fields": [
         "gender",
         "birthdate"
       ],
-      "secondary_source": "wikipedia"
+      "gender": "女性"
     },
     {
       "id": "614",
@@ -11133,10 +11133,10 @@ window.DIET_DATA = {
       "school": "ルーテル学院大学",
       "faculty": "総合人間学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7022026.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "615",
@@ -11150,10 +11150,10 @@ window.DIET_DATA = {
       "school": "成蹊大学",
       "faculty": "法学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7025037.htm",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "616",
@@ -11167,10 +11167,10 @@ window.DIET_DATA = {
       "school": "法政大学",
       "faculty": "法学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7010036.htm",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "617",
@@ -11184,10 +11184,10 @@ window.DIET_DATA = {
       "school": "東京医科歯科大学",
       "faculty": "医学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7022028.htm",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "618",
@@ -11201,10 +11201,10 @@ window.DIET_DATA = {
       "school": "流通経済大学",
       "faculty": "社会学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7022027.htm",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "619",
@@ -11218,10 +11218,10 @@ window.DIET_DATA = {
       "school": "岐阜東高等学校",
       "faculty": "N/A",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7022029.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "620",
@@ -11235,10 +11235,10 @@ window.DIET_DATA = {
       "school": "慶應義塾大学",
       "faculty": "不明",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/5986024.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "621",
@@ -11252,10 +11252,10 @@ window.DIET_DATA = {
       "school": "屋久島おおぞら高等学校",
       "faculty": "N/A",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7025039.htm",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "622",
@@ -11269,10 +11269,10 @@ window.DIET_DATA = {
       "school": "慶應義塾大学",
       "faculty": "法学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7010038.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "623",
@@ -11305,10 +11305,10 @@ window.DIET_DATA = {
       "school": "神戸大学",
       "faculty": "法学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7019031.htm",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "625",
@@ -11322,10 +11322,10 @@ window.DIET_DATA = {
       "school": "早稲田大学",
       "faculty": "政治経済学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7007041.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "626",
@@ -11339,10 +11339,10 @@ window.DIET_DATA = {
       "school": "京都大学",
       "faculty": "法学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7025042.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "627",
@@ -11356,10 +11356,10 @@ window.DIET_DATA = {
       "school": "早稲田大学",
       "faculty": "法学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7025043.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "628",
@@ -11373,10 +11373,10 @@ window.DIET_DATA = {
       "school": "滋賀大学",
       "faculty": "経済学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7007044.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "629",
@@ -11390,10 +11390,10 @@ window.DIET_DATA = {
       "school": "慶應義塾大学",
       "faculty": "経済学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7004043.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "630",
@@ -11407,10 +11407,10 @@ window.DIET_DATA = {
       "school": "京都大学",
       "faculty": "法学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7004045.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "631",
@@ -11424,10 +11424,10 @@ window.DIET_DATA = {
       "school": "富山大学",
       "faculty": "経済学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7025044.htm",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "632",
@@ -11441,10 +11441,10 @@ window.DIET_DATA = {
       "school": "慶應義塾大学",
       "faculty": "商学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7001037.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "633",
@@ -11458,10 +11458,10 @@ window.DIET_DATA = {
       "school": "ラ・サール高校",
       "faculty": "N/A",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7004046.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "634",
@@ -11475,10 +11475,10 @@ window.DIET_DATA = {
       "school": "日本大学",
       "faculty": "文理学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7019032.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "635",
@@ -11492,10 +11492,10 @@ window.DIET_DATA = {
       "school": "駒澤大学",
       "faculty": "不明",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/5995054.htm",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "636",
@@ -11509,10 +11509,10 @@ window.DIET_DATA = {
       "school": "東海大学",
       "faculty": "体育学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7025046.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "637",
@@ -11526,10 +11526,10 @@ window.DIET_DATA = {
       "school": "北海道大学",
       "faculty": "経済学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7010043.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "638",
@@ -11543,10 +11543,10 @@ window.DIET_DATA = {
       "school": "東北大学",
       "faculty": "経済学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7022031.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "639",
@@ -11560,10 +11560,10 @@ window.DIET_DATA = {
       "school": "ノースカロライナ州ウェイクフォレスト大学",
       "faculty": "不明",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7021002.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "640",
@@ -11577,10 +11577,10 @@ window.DIET_DATA = {
       "school": "筑波大学",
       "faculty": "不明",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7016032.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "641",
@@ -11594,10 +11594,10 @@ window.DIET_DATA = {
       "school": "神戸大学",
       "faculty": "経済学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7013045.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "642",
@@ -11611,10 +11611,10 @@ window.DIET_DATA = {
       "school": "愛媛大学",
       "faculty": "医学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7025047.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "643",
@@ -11628,10 +11628,10 @@ window.DIET_DATA = {
       "school": "岡山大学",
       "faculty": "法学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7025048.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "644",
@@ -11645,10 +11645,10 @@ window.DIET_DATA = {
       "school": "熊本県立熊本工業高校",
       "faculty": "N/A",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7013044.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "645",
@@ -11662,10 +11662,10 @@ window.DIET_DATA = {
       "school": "拓殖大学",
       "faculty": "不明",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7025049.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "646",
@@ -11679,10 +11679,10 @@ window.DIET_DATA = {
       "school": "同志社大学",
       "faculty": "法学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7025050.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "647",
@@ -11696,10 +11696,10 @@ window.DIET_DATA = {
       "school": "東京大学",
       "faculty": "法学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7013046.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "648",
@@ -11751,10 +11751,10 @@ window.DIET_DATA = {
       "school": "早稲田大学",
       "faculty": "社会科学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7004050.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "651",
@@ -11768,10 +11768,10 @@ window.DIET_DATA = {
       "school": "慶應義塾大学",
       "faculty": "法学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7010045.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "652",
@@ -11785,10 +11785,10 @@ window.DIET_DATA = {
       "school": "日本大学",
       "faculty": "法学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7025052.htm",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "653",
@@ -11802,10 +11802,10 @@ window.DIET_DATA = {
       "school": "東京大学",
       "faculty": "法学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/5998049.htm",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "654",
@@ -11819,10 +11819,10 @@ window.DIET_DATA = {
       "school": "同志社大学",
       "faculty": "法学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/5998050.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "655",
@@ -11836,10 +11836,10 @@ window.DIET_DATA = {
       "school": "麻布獣医科大学",
       "faculty": "不明",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7025053.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "656",
@@ -11853,10 +11853,10 @@ window.DIET_DATA = {
       "school": "鳥取大学",
       "faculty": "医学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7022033.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "657",
@@ -11870,10 +11870,10 @@ window.DIET_DATA = {
       "school": "南山大学",
       "faculty": "経営学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7010046.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "658",
@@ -11887,10 +11887,10 @@ window.DIET_DATA = {
       "school": "熊本農業高校",
       "faculty": "N/A",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7016034.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "659",
@@ -11904,10 +11904,10 @@ window.DIET_DATA = {
       "school": "北海学園大学",
       "faculty": "工学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7022034.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "660",
@@ -11921,10 +11921,10 @@ window.DIET_DATA = {
       "school": "北海道大学",
       "faculty": "農学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7007052.htm",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "661",
@@ -11938,10 +11938,10 @@ window.DIET_DATA = {
       "school": "慶應義塾大学",
       "faculty": "医学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7007053.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "662",
@@ -11955,10 +11955,10 @@ window.DIET_DATA = {
       "school": "東邦大学",
       "faculty": "医学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7022035.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "663",
@@ -11972,10 +11972,10 @@ window.DIET_DATA = {
       "school": "東京大学",
       "faculty": "経済学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7013048.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "664",
@@ -11989,10 +11989,10 @@ window.DIET_DATA = {
       "school": "星薬科大学",
       "faculty": "不明",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7019034.htm",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "665",
@@ -12006,10 +12006,10 @@ window.DIET_DATA = {
       "school": "東京大学",
       "faculty": "経済学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7013049.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "666",
@@ -12023,10 +12023,10 @@ window.DIET_DATA = {
       "school": "早稲田大学",
       "faculty": "法学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7007054.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "667",
@@ -12079,10 +12079,10 @@ window.DIET_DATA = {
       "school": "慶應義塾大学",
       "faculty": "法学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7013050.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "670",
@@ -12096,10 +12096,10 @@ window.DIET_DATA = {
       "school": "法政大学",
       "faculty": "第二法学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7004056.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "671",
@@ -12113,10 +12113,10 @@ window.DIET_DATA = {
       "school": "東京大学",
       "faculty": "経済学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7025054.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "672",
@@ -12130,10 +12130,10 @@ window.DIET_DATA = {
       "school": "熊本県立鹿本高等学校",
       "faculty": "N/A",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7022036.htm",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "673",
@@ -12147,10 +12147,10 @@ window.DIET_DATA = {
       "school": "専修大学",
       "faculty": "経営学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7004057.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "674",
@@ -12183,10 +12183,10 @@ window.DIET_DATA = {
       "school": "千葉工業大学",
       "faculty": "工学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7016036.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "676",
@@ -12219,10 +12219,10 @@ window.DIET_DATA = {
       "school": "奈良教育大学",
       "faculty": "不明",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7004058.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "678",
@@ -12236,10 +12236,10 @@ window.DIET_DATA = {
       "school": "名古屋大学",
       "faculty": "大学院経済学研究科",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7025055.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "679",
@@ -12253,10 +12253,10 @@ window.DIET_DATA = {
       "school": "明治大学",
       "faculty": "不明",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7010048.htm",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "680",
@@ -12270,10 +12270,10 @@ window.DIET_DATA = {
       "school": "埼玉大学",
       "faculty": "工学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7016037.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "681",
@@ -12306,10 +12306,10 @@ window.DIET_DATA = {
       "school": "大阪府立富田林高校",
       "faculty": "N/A",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7025056.htm",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "683",
@@ -12323,10 +12323,10 @@ window.DIET_DATA = {
       "school": "東京大学",
       "faculty": "工学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7025057.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "684",
@@ -12340,10 +12340,10 @@ window.DIET_DATA = {
       "school": "東京経済大学",
       "faculty": "不明",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7013053.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "685",
@@ -12357,10 +12357,10 @@ window.DIET_DATA = {
       "school": "鹿児島大学",
       "faculty": "教育学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7022039.htm",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "686",
@@ -12374,10 +12374,10 @@ window.DIET_DATA = {
       "school": "大阪市立大学",
       "faculty": "大学院創造都市研究科",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7025058.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "687",
@@ -12429,10 +12429,10 @@ window.DIET_DATA = {
       "school": "同志社大学",
       "faculty": "文学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7013054.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "690",
@@ -12446,10 +12446,10 @@ window.DIET_DATA = {
       "school": "東北大学",
       "faculty": "法学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7025059.htm",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "691",
@@ -12463,10 +12463,10 @@ window.DIET_DATA = {
       "school": "日本大学",
       "faculty": "法学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/5992051.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "692",
@@ -12480,10 +12480,10 @@ window.DIET_DATA = {
       "school": "慶應義塾大学",
       "faculty": "法学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7013060.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "693",
@@ -12497,10 +12497,10 @@ window.DIET_DATA = {
       "school": "東京大学",
       "faculty": "法学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7016042.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "694",
@@ -12514,10 +12514,10 @@ window.DIET_DATA = {
       "school": "聖心女子大学",
       "faculty": "文学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7004013.htm",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "695",
@@ -12531,10 +12531,10 @@ window.DIET_DATA = {
       "school": "慶應義塾大学",
       "faculty": "経済学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7012005.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "696",
@@ -12548,10 +12548,10 @@ window.DIET_DATA = {
       "school": "京都大学",
       "faculty": "法学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7016043.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "697",
@@ -12565,10 +12565,10 @@ window.DIET_DATA = {
       "school": "学習院大学",
       "faculty": "経済学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7025060.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "698",
@@ -12582,10 +12582,10 @@ window.DIET_DATA = {
       "school": "イリノイ大学",
       "faculty": "不明",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7025061.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "699",
@@ -12599,10 +12599,10 @@ window.DIET_DATA = {
       "school": "皇學館大学",
       "faculty": "文学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7022040.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "700",
@@ -12635,10 +12635,10 @@ window.DIET_DATA = {
       "school": "早稲田大学",
       "faculty": "政治経済学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7004062.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "702",
@@ -12652,10 +12652,10 @@ window.DIET_DATA = {
       "school": "岩手県立盛岡工業高等学校",
       "faculty": "N/A",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7019040.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "703",
@@ -12669,10 +12669,10 @@ window.DIET_DATA = {
       "school": "北海道大学",
       "faculty": "不明",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7010052.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "704",
@@ -12686,10 +12686,10 @@ window.DIET_DATA = {
       "school": "京都産業大学",
       "faculty": "不明",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7022042.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "705",
@@ -12722,10 +12722,10 @@ window.DIET_DATA = {
       "school": "九州大学",
       "faculty": "農学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7010053.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "707",
@@ -12758,10 +12758,10 @@ window.DIET_DATA = {
       "school": "青山学院大学",
       "faculty": "法学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7004060.htm",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "709",
@@ -12775,10 +12775,10 @@ window.DIET_DATA = {
       "school": "近畿大学",
       "faculty": "短期大学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7025062.htm",
-      "gender": "女性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "女性"
     },
     {
       "id": "710",
@@ -12792,10 +12792,10 @@ window.DIET_DATA = {
       "school": "埼玉大学",
       "faculty": "理学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7022043.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "711",
@@ -12809,10 +12809,10 @@ window.DIET_DATA = {
       "school": "京都大学",
       "faculty": "法学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7025063.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     },
     {
       "id": "712",
@@ -12826,10 +12826,10 @@ window.DIET_DATA = {
       "school": "名古屋大学",
       "faculty": "経済学部",
       "profile_url": "https://www.sangiin.go.jp/japanese/joho1/kousei/giin/profile/7010055.htm",
-      "gender": "男性",
       "secondary_fields": [
         "gender"
-      ]
+      ],
+      "gender": "男性"
     }
   ]
 };
