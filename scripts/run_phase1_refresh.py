@@ -48,7 +48,13 @@ from pipeline.cleansing.name import clean_name
 from pipeline.core_etl import build_core
 from pipeline.domain import STD_7_ORG_CATEGORIES, strip_pdf_noise
 from pipeline.entity_id import LocalNtaCorporateResolver
-from pipeline.exporters import audit_ssot_and_public_db, export_donors_js, export_public_db, export_summary_js
+from pipeline.exporters import (
+    audit_ssot_and_public_db,
+    export_donors_js,
+    export_party_colors_js,
+    export_public_db,
+    export_summary_js,
+)
 from pipeline.extractor import NdlOcrEngine, _looks_like_usable_text
 from pipeline.forms import parse_son1_cover_structured
 from pipeline.io_utils import atomic_write_json as _atomic_write_json
@@ -555,6 +561,11 @@ def main() -> None:
         help="Optional override output path for seijishikin_summary.js",
     )
     parser.add_argument(
+        "--party-colors-js",
+        default=None,
+        help="Optional override output path for party_colors.js",
+    )
+    parser.add_argument(
         "--stage4-only",
         action="store_true",
         help="Skip Stage 1-3 and re-run Stage 4 SSoT Core ETL + public DB / summary.js / donors.js exports + audit from existing base.db",
@@ -594,6 +605,7 @@ def main() -> None:
         master_pub = str(work_dir / "political_funds_public.db")
         donors_js = str(work_dir / "seijishikin_donors.js")
         summary_js = args.summary_js or str(work_dir / "seijishikin_summary.js")
+        party_colors_js = args.party_colors_js or str(work_dir / "party_colors.js")
     else:
         backup_dir.mkdir(parents=True, exist_ok=True)
         for src in (prod_pub,):
@@ -604,6 +616,7 @@ def main() -> None:
         master_pub = str(prod_pub)
         donors_js = pfdb.DEFAULT_DONORS_JS_PATH
         summary_js = args.summary_js or pfdb.DEFAULT_SUMMARY_JS_PATH
+        party_colors_js = args.party_colors_js or pfdb.DEFAULT_PARTY_COLORS_JS
 
     batch_db = str(work_dir / "batch.db")
     base_db = str(work_dir / "base.db")
@@ -723,6 +736,7 @@ def main() -> None:
     finally:
         core_conn.close()
     etl_stats["public_db"] = export_public_db(base_db, master_pub)
+    etl_stats["party_colors_js"] = export_party_colors_js(party_colors_js)
     etl_stats["summary_js"] = export_summary_js(base_db, summary_js, fiscal_years=("R7",))
     etl_stats["donors_js"] = export_donors_js(base_db, donors_js, fiscal_year="R7")
     audit = audit_ssot_and_public_db(base_db, master_pub, pre_entity_ids=pre_entity_ids)
