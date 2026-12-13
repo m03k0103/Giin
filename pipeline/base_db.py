@@ -517,6 +517,7 @@ def init_base_db_schema(conn: sqlite3.Connection) -> None:
             {_ENTITY_LINK_8_COLS_DDL}
         );
         CREATE INDEX IF NOT EXISTS idx_f07_job ON form_07_donations(job_id);
+        CREATE INDEX IF NOT EXISTS idx_f07_report_uid ON form_07_donations(report_uid);
 
         CREATE TABLE IF NOT EXISTS form_08_donation_mediation ({_COMMON_META_COLS_DDL},
             row_kind TEXT NOT NULL DEFAULT 'detail' CHECK (row_kind IN ('detail', 'page_subtotal', 'other_aggregate', 'total')),
@@ -544,6 +545,7 @@ def init_base_db_schema(conn: sqlite3.Connection) -> None:
             remarks TEXT DEFAULT NULL
         );
         CREATE INDEX IF NOT EXISTS idx_f09_job ON form_09_anonymous_donations(job_id);
+        CREATE INDEX IF NOT EXISTS idx_f09_report_uid ON form_09_anonymous_donations(report_uid);
 
         CREATE TABLE IF NOT EXISTS form_10_specified_parties ({_COMMON_META_COLS_DDL},
             row_kind TEXT NOT NULL DEFAULT 'detail' CHECK (row_kind IN ('detail', 'page_subtotal', 'total')),
@@ -1243,7 +1245,11 @@ def _classify_row_kind(row: Dict[str, Any], allowed: Sequence[str] = ("detail", 
         str(row.get(k) or "") for k in ("item_name", "payer_or_payee", "remarks", "raw_text")
     ))
     comp = re.sub(r"[\s\|｜]+", "", txt)
-    if any(k in comp for k in ("この頁の小計", "この頁計", "この小計", "この計", "頁の小計", "(小計)")) or comp == "小計":
+    if (
+        any(k in comp for k in ("この頁の小計", "この頁計", "この小計", "この計", "頁の小計", "(小計)"))
+        or comp == "小計"
+        or ("この頁" in comp and any(k in comp for k in ("ハ計", "ハ詳", "小筆", "小量")))
+    ):
         return "page_subtotal" if "page_subtotal" in allowed else "detail"
     if any(k in comp for k in ("その他の寄附", "の他の寄附", "そ他寄附", "その他寄附", "その他の支出", "の他の支出", "そ他支出", "その他支出", "1件10万円未満", "1件5万円未満")) and not row.get("date_str"):
         return "other_aggregate" if "other_aggregate" in allowed else "detail"
@@ -1526,6 +1532,45 @@ def _insert_expense_summary13_row(
     return flags
 
 
+_FORM07_VALID_CATS = ("個人", "法人その他の団体", "政治団体")
+
+
+def _normalize_form07_donor_category(raw: Optional[str]) -> Optional[str]:
+    """Normalize form_07 donor_category strictly to one of the 3 statutory categories or None."""
+    if raw is None:
+        return None
+    s = unicodedata.normalize("NFKC", str(raw)).strip()
+    if not s or "|" in s or len(s) > 25:
+        return None
+    sc = re.sub(r"\s+", "", s)
+    sc = re.sub(r"^(?:\d+[.．、\)]?|\([ア-ウa-cA-C1-3]\))", "", sc)
+    if sc.endswith("からの寄附"):
+        sc = sc[: -len("からの寄附")]
+    if sc == "個人":
+        return "個人"
+    if sc in ("法人その他の団体", "法人・その他の団体", "法人", "法人等"):
+        return "法人その他の団体"
+    if sc == "政治団体":
+        return "政治団体"
+    return None
+
+
+def _is_form07_impossible_amount(
+    donor_category: Optional[str],
+    row_kind: Optional[str],
+    amount: Optional[int],
+) -> Optional[str]:
+    """Return a reason code when a form_07 row amount is physically/legally impossible (OCR date/box concat)."""
+    if amount is None or row_kind not in ("detail", "other_aggregate"):
+        return None
+    v = int(amount)
+    if v >= 1_000_000_000:
+        return "single_row_ge_1B_yen"
+    if donor_category == "個人" and row_kind == "detail" and v > 20_000_000:
+        return "individual_detail_gt_20M_limit"
+    return None
+
+
 def _insert_detail_row(
     base_conn: sqlite3.Connection,
     form_no: int,
@@ -1607,7 +1652,11 @@ def _insert_detail_row(
         )
     elif form_no == 7:
         rk = _classify_row_kind(r, ("detail", "page_subtotal", "other_aggregate", "total"))
-        cat7 = _clean_val(r.get("donor_category")) or item or _clean_val(page_category)
+        cat7 = (
+            _normalize_form07_donor_category(_clean_val(r.get("donor_category")))
+            or _normalize_form07_donor_category(item)
+            or _normalize_form07_donor_category(_clean_val(page_category))
+        )
         if not cat7 and rk == "detail" and eid:
             eid_s = str(eid)
             if eid_s.startswith("D"):
@@ -1616,9 +1665,25 @@ def _insert_detail_row(
                 cat7 = "個人"
             elif eid_s.startswith("U") or eid_s.isdigit():
                 cat7 = "法人その他の団体"
+        cflags7 = cflags
+        if rk == "detail" and raw_t:
+            rec_split = _extract_split_amount_date_from_raw(raw_t, amt, cat7, cflags7, existing_date_str=dstr)
+            if rec_split is not None:
+                true_amt, rec_dstr, rec_diso, old_lbl = rec_split
+                amt = true_amt
+                if not dstr:
+                    dstr = rec_dstr
+                if not diso:
+                    diso = rec_diso
+                cflags7 = _append_flag(cflags7, f"RECOVERED_SPLIT_AMOUNT_DATE:{old_lbl}->{true_amt}")
+        outlier_reason = _is_form07_impossible_amount(cat7, rk, amt)
+        if outlier_reason is not None:
+            cflags7 = _append_flag(cflags7, f"OUTLIER_IMPOSSIBLE_AMOUNT_REJECTED:{int(amt)}")
+            amt = None
+        meta7 = [report_uid, file_id, job_id, page_no, row_index, conf, cflags7, raw_t, now]
         base_conn.execute(
             "INSERT INTO form_07_donations(report_uid,file_id,job_id,page_no,row_index,confidence,confidence_flags,raw_text,extracted_at,row_kind,donor_category,donor_name_raw,amount,date_str,date_iso,address_raw,occupation_raw,remarks,cleaned_name,name_entity_key,cleaned_address,address_entity_key,postal_code,prefecture,cleaned_occupation,entity_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            meta + [rk, cat7, payer, amt, dstr, diso, addr, occ, rem] + el8,
+            meta7 + [rk, cat7, payer, amt, dstr, diso, addr, occ, rem] + el8,
         )
     elif form_no == 8:
         rk = _classify_row_kind(r, ("detail", "page_subtotal", "other_aggregate", "total"))
@@ -1826,7 +1891,1504 @@ def _dedup_superseded_duplicate_pages(
     return True
 
 
-def _reconcile_report_cross_forms(t_conn: sqlite3.Connection, report_uid: int) -> None:
+_DONATION_FLAG_PREFIXES = (
+    "DONATION_SUBTOTAL_MISMATCH",
+    "DONATION_TOTAL_MISMATCH",
+    "DONATION_SPECIFIED_EXCEEDS_IND",
+    "CROSS_FORM_DONATION_MISMATCH",
+    "CROSS_FORM_DONATION_IND_MISMATCH",
+    "CROSS_FORM_DONATION_CORP_MISMATCH",
+    "CROSS_FORM_DONATION_POL_MISMATCH",
+    "SUMMARY_INCOME_MISMATCH",
+    "SUMMARY_CARRYOVER_MISMATCH",
+)
+
+
+def _replace_prefixed_flags(
+    flags_json: Optional[str],
+    replace_prefixes: Tuple[str, ...],
+    new_flags: Sequence[str],
+) -> Optional[str]:
+    """Replace flags matching replace_prefixes with new_flags while preserving unrelated audit flags."""
+    try:
+        arr = json.loads(flags_json) if flags_json else []
+        if not isinstance(arr, list):
+            arr = [str(arr)]
+    except Exception:
+        arr = []
+    kept = [
+        f for f in arr
+        if not any(str(f).startswith(p) for p in replace_prefixes)
+    ]
+    for nf in new_flags:
+        if nf not in kept:
+            kept.append(nf)
+    return json.dumps(kept, ensure_ascii=False) if kept else None
+
+
+def _load_s7_totals_by_category(t_conn: sqlite3.Connection, report_uid: int) -> Dict[str, Dict[str, int]]:
+    """Aggregate active form_07_donations amounts (detail / other_aggregate / total) by donor_category."""
+    res: Dict[str, Dict[str, int]] = {
+        cat: {"detail": 0, "other": 0, "total": 0}
+        for cat in _FORM07_VALID_CATS
+    }
+    rows = t_conn.execute(
+        """
+        SELECT donor_category, row_kind, COALESCE(SUM(COALESCE(amount, 0)), 0) AS s
+        FROM form_07_donations
+        WHERE report_uid = ?
+          AND row_kind IN ('detail', 'other_aggregate')
+          AND donor_category IN ('個人', '法人その他の団体', '政治団体')
+        GROUP BY donor_category, row_kind
+        """,
+        (report_uid,),
+    ).fetchall()
+    for r in rows:
+        cat = r["donor_category"]
+        amt = int(r["s"] or 0)
+        if r["row_kind"] == "detail":
+            res[cat]["detail"] += amt
+        else:
+            res[cat]["other"] += amt
+        res[cat]["total"] = res[cat]["detail"] + res[cat]["other"]
+    return res
+
+
+def evaluate_donation_5checks(f2: Dict[str, Any], s7_by_cat: Dict[str, Dict[str, int]]) -> Dict[str, Any]:
+    """Evaluate the 5 donation consistency checks across その2 (form_02_summary) and その7 (form_07_donations)."""
+    di = _clean_val(f2.get("donation_individual"))
+    dc = _clean_val(f2.get("donation_corp"))
+    dp = _clean_val(f2.get("donation_political_org"))
+    ds = _clean_val(f2.get("donation_subtotal"))
+    da = _clean_val(f2.get("donation_anonymous"))
+    dt = _clean_val(f2.get("donation_total"))
+
+    di0 = int(di) if di is not None else 0
+    dc0 = int(dc) if dc is not None else 0
+    dp0 = int(dp) if dp is not None else 0
+    ds0 = int(ds) if ds is not None else 0
+    da0 = int(da) if da is not None else 0
+    dt0 = int(dt) if dt is not None else 0
+
+    s7_ind = int(s7_by_cat.get("個人", {}).get("total", 0))
+    s7_corp = int(s7_by_cat.get("法人その他の団体", {}).get("total", 0))
+    s7_pol = int(s7_by_cat.get("政治団体", {}).get("total", 0))
+    s7_all = s7_ind + s7_corp + s7_pol
+
+    all_c1_none = all(v is None for v in (di, dc, dp, ds))
+    all_c2_none = all(v is None for v in (ds, da, dt))
+
+    diff1 = 0 if all_c1_none else (di0 + dc0 + dp0) - ds0
+    diff2 = 0 if all_c2_none else (ds0 + da0) - dt0
+    diff3 = di0 - s7_ind
+    diff4 = dc0 - s7_corp
+    diff5 = dp0 - s7_pol
+
+    ok1 = diff1 == 0
+    ok2 = diff2 == 0
+    ok3 = diff3 == 0
+    ok4 = diff4 == 0
+    ok5 = diff5 == 0
+    all_ok = ok1 and ok2 and ok3 and ok4 and ok5
+    max_abs_diff = max(abs(diff1), abs(diff2), abs(diff3), abs(diff4), abs(diff5))
+
+    if all_ok:
+        triage_class = "OK"
+    elif (s7_all > 0 and (s7_all == ds0 or s7_all == dt0)) or (s7_all == 0 and ds0 == 0 and dt0 == 0):
+        triage_class = "T1_s2_only_noise_fixable"
+    elif (ds is None or dt is None) and (di0 + dc0 + dp0 == s7_all):
+        triage_class = "T2_s2_null_subtotal_or_total"
+    elif ok1 and ok2:
+        triage_class = "T3_s2_internal_ok_s7_diff"
+    else:
+        triage_class = "T4_both_s2_and_s7_ng"
+
+    return {
+        "ok1": ok1,
+        "ok2": ok2,
+        "ok3": ok3,
+        "ok4": ok4,
+        "ok5": ok5,
+        "all_ok": all_ok,
+        "diff1": diff1,
+        "diff2": diff2,
+        "diff3": diff3,
+        "diff4": diff4,
+        "diff5": diff5,
+        "max_abs_diff": max_abs_diff,
+        "triage_class": triage_class,
+        "di0": di0,
+        "dc0": dc0,
+        "dp0": dp0,
+        "ds0": ds0,
+        "da0": da0,
+        "dt0": dt0,
+        "s7_ind": s7_ind,
+        "s7_corp": s7_corp,
+        "s7_pol": s7_pol,
+        "s7_all": s7_all,
+    }
+
+
+def sanitize_form07_impossible_amounts(
+    t_conn: sqlite3.Connection,
+    report_uid: int,
+) -> List[Dict[str, Any]]:
+    """Null out physically/legally impossible OCR amounts in form_07_donations and flag for review."""
+    rows = t_conn.execute(
+        """
+        SELECT id, job_id, donor_category, row_kind, amount, confidence_flags
+        FROM form_07_donations
+        WHERE report_uid = ?
+          AND row_kind IN ('detail', 'other_aggregate')
+          AND amount IS NOT NULL
+          AND (amount >= 1000000000 OR (donor_category = '個人' AND row_kind = 'detail' AND amount > 20000000))
+        """,
+        (report_uid,),
+    ).fetchall()
+    actions: List[Dict[str, Any]] = []
+    for r in rows:
+        old_amt = int(r["amount"])
+        reason = _is_form07_impossible_amount(r["donor_category"], r["row_kind"], old_amt) or "impossible_amount"
+        new_flags = _append_flag(r["confidence_flags"], f"OUTLIER_IMPOSSIBLE_AMOUNT_CLEARED:{old_amt}")
+        t_conn.execute(
+            "UPDATE form_07_donations SET amount = NULL, confidence_flags = ? WHERE id = ?",
+            (new_flags, int(r["id"])),
+        )
+        if r["job_id"] is not None:
+            t_conn.execute("UPDATE page_jobs SET needs_review = 1 WHERE job_id = ?", (int(r["job_id"]),))
+        actions.append({
+            "report_uid": report_uid,
+            "table_name": "form_07_donations",
+            "column_name": "amount(outlier_cleared)",
+            "old_value": old_amt,
+            "new_value": None,
+            "reason": reason,
+        })
+    return actions
+
+
+def cleanup_form07_nonstandard_categories(
+    t_conn: sqlite3.Connection,
+    report_uid: int,
+) -> List[Dict[str, Any]]:
+    """Normalize or clear non-statutory donor_category values in form_07_donations."""
+    rows = t_conn.execute(
+        """
+        SELECT id, donor_category, confidence_flags
+        FROM form_07_donations
+        WHERE report_uid = ?
+          AND donor_category IS NOT NULL
+          AND donor_category NOT IN ('個人', '法人その他の団体', '政治団体')
+        """,
+        (report_uid,),
+    ).fetchall()
+    actions: List[Dict[str, Any]] = []
+    for r in rows:
+        old_cat = str(r["donor_category"])
+        norm_cat = _normalize_form07_donor_category(old_cat)
+        if norm_cat is not None:
+            t_conn.execute(
+                "UPDATE form_07_donations SET donor_category = ? WHERE id = ?",
+                (norm_cat, int(r["id"])),
+            )
+            actions.append({
+                "report_uid": report_uid,
+                "table_name": "form_07_donations",
+                "column_name": "donor_category(normalized)",
+                "old_value": old_cat,
+                "new_value": norm_cat,
+                "reason": "nonstandard_category_normalized",
+            })
+        else:
+            new_flags = _append_flag(r["confidence_flags"], f"NONSTANDARD_CATEGORY_CLEARED:{old_cat}")
+            t_conn.execute(
+                "UPDATE form_07_donations SET donor_category = NULL, confidence_flags = ? WHERE id = ?",
+                (new_flags, int(r["id"])),
+            )
+            actions.append({
+                "report_uid": report_uid,
+                "table_name": "form_07_donations",
+                "column_name": "donor_category(garbage_cleared)",
+                "old_value": old_cat,
+                "new_value": None,
+                "reason": "nonstandard_category_cleared",
+            })
+    return actions
+
+
+_SPLIT_AMT_DATE_YMD_RE = re.compile(
+    r"((?:\|\s*[\d,\s]{1,12}\s*){1,10})\|\s*(?:R\s*)?([67])\s*\|\s*(1\s*[0-2]|0?\s*[1-9])\s*\|\s*(3\s*[01]|[12]\s*\d|0?\s*[1-9])\s*\|"
+)
+_SPLIT_AMT_DATE_YM_JOINED_RE = re.compile(
+    r"((?:\|\s*[\d,\s]{1,12}\s*){1,10})\|\s*(?:R\s*)?([67])\s*\|\s*(1[0-2]|0?[1-9])\s+(3[01]|[12]\d|0?[1-9])\s*\|"
+)
+_SPLIT_NEXT_CELL_DATE_RE = re.compile(
+    r"^(?:令和|R\s*[67]|[67]\s*[\./]|202[45]\s*[\./])",
+    re.IGNORECASE,
+)
+_PRE_DATE_TOKEN_RE = re.compile(r"^(?:R\.?|令和|[67]\.|202[45]\.)", re.IGNORECASE)
+_LEAKED_ORG_SKIP_KW = ("株式会社", "有限会社", "合同会社", "支部", "後援会", "連盟", "協会", "組合", "法人")
+
+
+def _extract_split_amount_date_from_raw(
+    raw_text: Optional[str],
+    cur_amt: Optional[int],
+    donor_category: Optional[str],
+    confidence_flags: Optional[str] = None,
+    existing_date_str: Optional[str] = None,
+) -> Optional[Tuple[int, str, Optional[str], str]]:
+    """Recover true amount and Japanese-era date when split-box OCR concatenated amount digits with era Y/M/D."""
+    if not raw_text or _clean_val(existing_date_str):
+        return None
+    norm_rt = unicodedata.normalize("NFKC", str(raw_text))
+    m = _SPLIT_AMT_DATE_YMD_RE.search(norm_rt) or _SPLIT_AMT_DATE_YM_JOINED_RE.search(norm_rt)
+    if not m:
+        return None
+    next_cell = norm_rt[m.end() :].split("|")[0].strip()
+    if next_cell and _SPLIT_NEXT_CELL_DATE_RE.match(next_cell):
+        return None
+    cells = [c.strip() for c in m.group(1).split("|") if c.strip()]
+    if not cells or not all(re.fullmatch(r"[\d,\s]+", c) for c in cells):
+        return None
+    amt_digits = re.sub(r"[^\d]", "", "".join(cells))
+    if not amt_digits or len(amt_digits) > 9:
+        return None
+    true_amt = int(amt_digits)
+    if true_amt < 1000 or true_amt >= 1_000_000_000:
+        return None
+    if donor_category == "個人" and true_amt > 20_000_000:
+        return None
+
+    yr = re.sub(r"\s+", "", m.group(2))
+    mo = re.sub(r"\s+", "", m.group(3))
+    dy = re.sub(r"\s+", "", m.group(4))
+    valid_suffixes = {yr + mo + dy, mo + dy, yr + mo[-1:] + dy, mo[-1:] + dy}
+
+    def _matches_concat(cand_str: str) -> bool:
+        if not cand_str.startswith(amt_digits):
+            return False
+        rem = cand_str[len(amt_digits) :]
+        return len(rem) >= 2 and rem in valid_suffixes
+
+    old_lbl: Optional[str] = None
+    if cur_amt is not None:
+        iv = int(cur_amt)
+        if iv > true_amt and _matches_concat(str(iv)):
+            old_lbl = str(iv)
+    elif confidence_flags and "OUTLIER_IMPOSSIBLE_AMOUNT_CLEARED:" in str(confidence_flags):
+        m_old = re.search(r"OUTLIER_IMPOSSIBLE_AMOUNT_CLEARED:(\d+)", str(confidence_flags))
+        if m_old and _matches_concat(m_old.group(1)):
+            old_lbl = m_old.group(1)
+
+    if old_lbl is None:
+        return None
+    rec_dstr = f"R{yr}/{mo}/{dy}"
+    rec_diso = _parse_era_to_iso(rec_dstr)
+    return true_amt, rec_dstr, rec_diso, old_lbl
+
+
+def recover_form07_split_amount_date(
+    t_conn: sqlite3.Connection,
+    report_uid: int,
+) -> List[Dict[str, Any]]:
+    """Separate split-box OCR amount+date concatenation bugs in form_07_donations."""
+    rows = t_conn.execute(
+        """
+        SELECT id, donor_category, amount, date_str, date_iso, raw_text, confidence_flags
+        FROM form_07_donations
+        WHERE report_uid = ?
+          AND row_kind = 'detail'
+          AND raw_text LIKE '%|%'
+        """,
+        (report_uid,),
+    ).fetchall()
+    actions: List[Dict[str, Any]] = []
+    for r in rows:
+        rec = _extract_split_amount_date_from_raw(
+            r["raw_text"],
+            _clean_val(r["amount"]),
+            r["donor_category"],
+            r["confidence_flags"],
+            existing_date_str=r["date_str"],
+        )
+        if rec is None:
+            continue
+        true_amt, rec_dstr, rec_diso, old_lbl = rec
+        upd_flags = _replace_prefixed_flags(
+            r["confidence_flags"],
+            ("OUTLIER_IMPOSSIBLE_AMOUNT_CLEARED",),
+            [f"RECOVERED_SPLIT_AMOUNT_DATE:{old_lbl}->{true_amt}"],
+        )
+        t_conn.execute(
+            """
+            UPDATE form_07_donations
+            SET amount = ?,
+                date_str = COALESCE(date_str, ?),
+                date_iso = COALESCE(date_iso, ?),
+                confidence_flags = ?
+            WHERE id = ?
+            """,
+            (true_amt, rec_dstr, rec_diso, upd_flags, int(r["id"])),
+        )
+        actions.append({
+            "report_uid": report_uid,
+            "table_name": "form_07_donations",
+            "column_name": "amount(split_amt_date_recovered)",
+            "old_value": int(old_lbl),
+            "new_value": true_amt,
+            "reason": "W4A_split_box_amount_date_separated",
+        })
+    return actions
+
+
+def reclassify_form07_leaked_subtotals(
+    t_conn: sqlite3.Connection,
+    report_uid: int,
+) -> List[Dict[str, Any]]:
+    """Reclassify page_subtotal/total footer lines that leaked into form_07_donations as detail."""
+    rows = t_conn.execute(
+        """
+        SELECT id, donor_name_raw, confidence_flags
+        FROM form_07_donations
+        WHERE report_uid = ?
+          AND row_kind = 'detail'
+          AND date_str IS NULL
+          AND donor_name_raw IS NOT NULL
+        """,
+        (report_uid,),
+    ).fetchall()
+    actions: List[Dict[str, Any]] = []
+    for r in rows:
+        nm = re.sub(r"[\s\|｜\[\]〔〕【】]+", "", unicodedata.normalize("NFKC", str(r["donor_name_raw"])))
+        if not nm or any(kw in nm for kw in _LEAKED_ORG_SKIP_KW):
+            continue
+        if any(k in nm for k in ("この頁", "小計", "合計", "ハ計", "ハ詳", "小筆", "小量")):
+            new_rk = "total" if "合計" in nm else "page_subtotal"
+            new_flags = _append_flag(r["confidence_flags"], "RECLASSIFIED_LEAKED_SUBTOTAL")
+            t_conn.execute(
+                "UPDATE form_07_donations SET row_kind = ?, confidence_flags = ? WHERE id = ?",
+                (new_rk, new_flags, int(r["id"])),
+            )
+            actions.append({
+                "report_uid": report_uid,
+                "table_name": "form_07_donations",
+                "column_name": "row_kind(leaked_subtotal)",
+                "old_value": "detail",
+                "new_value": new_rk,
+                "reason": "W4B_leaked_subtotal_reclassified",
+            })
+    return actions
+
+
+def _dedup_form07_duplicate_pages_by_category(
+    t_conn: sqlite3.Connection,
+    report_uid: int,
+    f2: Dict[str, Any],
+    s7_by_cat: Dict[str, Dict[str, int]],
+) -> List[Dict[str, Any]]:
+    """Suppress superseded duplicate pages per donor_category when C1 & C2 pass and exact target matches."""
+    di0 = int(_clean_val(f2.get("donation_individual")) or 0)
+    dc0 = int(_clean_val(f2.get("donation_corp")) or 0)
+    dp0 = int(_clean_val(f2.get("donation_political_org")) or 0)
+    d_sub = _clean_val(f2.get("donation_subtotal"))
+    d_tot = _clean_val(f2.get("donation_total"))
+    d_anon = _clean_val(f2.get("donation_anonymous"))
+    if not (
+        d_sub is not None
+        and int(d_sub) > 0
+        and (di0 + dc0 + dp0) == int(d_sub)
+        and d_tot is not None
+        and (int(d_sub) + int(d_anon or 0)) == int(d_tot)
+    ):
+        return []
+
+    actions: List[Dict[str, Any]] = []
+    for cat, col in (("個人", "donation_individual"), ("法人その他の団体", "donation_corp"), ("政治団体", "donation_political_org")):
+        tgt = _clean_val(f2.get(col))
+        if tgt is None or int(tgt) <= 0 or s7_by_cat[cat]["total"] <= int(tgt):
+            continue
+        target_val = int(tgt)
+        rows = t_conn.execute(
+            """
+            SELECT id, page_no, row_kind, date_str, amount, confidence_flags
+            FROM form_07_donations
+            WHERE report_uid = ? AND donor_category = ? AND row_kind IN ('detail', 'other_aggregate')
+            ORDER BY page_no, row_index, id
+            """,
+            (report_uid, cat),
+        ).fetchall()
+        if not rows:
+            continue
+        by_page: Dict[int, List[sqlite3.Row]] = {}
+        for r in rows:
+            by_page.setdefault(int(r["page_no"]), []).append(r)
+        pages = sorted(by_page.keys())
+        if len(pages) < 2:
+            continue
+
+        def _sig(rlist: List[sqlite3.Row]) -> Tuple[Tuple[str, str, int], ...]:
+            return tuple((str(x["row_kind"]), str(x["date_str"] or ""), int(x["amount"] or 0)) for x in rlist)
+
+        cur_total = sum(int(r["amount"] or 0) for r in rows)
+        superseded: List[int] = []
+        removed_sum = 0
+        for idx_e, p_early in enumerate(pages):
+            r_early = by_page[p_early]
+            p_sum = sum(int(x["amount"] or 0) for x in r_early)
+            if p_sum <= 0:
+                continue
+            sig_e = _sig(r_early)
+            if any(_sig(by_page[p_late]) == sig_e for p_late in pages[idx_e + 1 :]):
+                superseded.append(p_early)
+                removed_sum += p_sum
+                if cur_total - removed_sum == target_val:
+                    break
+        if superseded and cur_total - removed_sum == target_val:
+            for p_dup in superseded:
+                for x in by_page[p_dup]:
+                    new_f = _append_flag(x["confidence_flags"], "SUPERSEDED_DUPLICATE_PAGE_BY_CAT")
+                    t_conn.execute(
+                        "UPDATE form_07_donations SET row_kind = 'total', confidence_flags = ? WHERE id = ?",
+                        (new_f, int(x["id"])),
+                    )
+                actions.append({
+                    "report_uid": report_uid,
+                    "table_name": "form_07_donations",
+                    "column_name": f"page_no({cat},dup_page={p_dup})",
+                    "old_value": sum(int(x["amount"] or 0) for x in by_page[p_dup]),
+                    "new_value": 0,
+                    "reason": "W4C_duplicate_page_by_category_superseded",
+                })
+            # Recompute category totals from remaining active rows
+            rem_rows = [r for r in rows if int(r["page_no"]) not in superseded]
+            s7_by_cat[cat]["detail"] = sum(int(r["amount"] or 0) for r in rem_rows if r["row_kind"] == "detail")
+            s7_by_cat[cat]["other"] = sum(int(r["amount"] or 0) for r in rem_rows if r["row_kind"] == "other_aggregate")
+            s7_by_cat[cat]["total"] = s7_by_cat[cat]["detail"] + s7_by_cat[cat]["other"]
+    return actions
+
+
+def _reconcile_form07_category_subset_sum(
+    t_conn: sqlite3.Connection,
+    report_uid: int,
+    f2: Dict[str, Any],
+    s7_by_cat: Dict[str, Dict[str, int]],
+) -> List[Dict[str, Any]]:
+    """Run per-category subset-sum amount reconciliation against その2 when C1 & C2 pass."""
+    di0 = int(_clean_val(f2.get("donation_individual")) or 0)
+    dc0 = int(_clean_val(f2.get("donation_corp")) or 0)
+    dp0 = int(_clean_val(f2.get("donation_political_org")) or 0)
+    d_sub = _clean_val(f2.get("donation_subtotal"))
+    d_tot = _clean_val(f2.get("donation_total"))
+    d_anon = _clean_val(f2.get("donation_anonymous"))
+    if not (
+        d_sub is not None
+        and int(d_sub) > 0
+        and (di0 + dc0 + dp0) == int(d_sub)
+        and d_tot is not None
+        and (int(d_sub) + int(d_anon or 0)) == int(d_tot)
+    ):
+        return []
+
+    actions: List[Dict[str, Any]] = []
+    for cat, col in (("個人", "donation_individual"), ("法人その他の団体", "donation_corp"), ("政治団体", "donation_political_org")):
+        tgt = _clean_val(f2.get(col))
+        if tgt is None or int(tgt) <= 0 or s7_by_cat[cat]["total"] == int(tgt):
+            continue
+        target_val = int(tgt)
+        rows = t_conn.execute(
+            """
+            SELECT id, row_kind, date_str, amount, raw_text, confidence_flags
+            FROM form_07_donations
+            WHERE report_uid = ? AND donor_category = ? AND row_kind IN ('detail', 'other_aggregate')
+            ORDER BY page_no, row_index, id
+            """,
+            (report_uid, cat),
+        ).fetchall()
+        if not rows:
+            continue
+
+        cands_list: List[List[int]] = []
+        for r in rows:
+            cands = _detail_row_candidates_from_raw(r, max_val=target_val)
+            raw_t = r["raw_text"] or ""
+            if raw_t and r["row_kind"] == "detail":
+                parts = [p.strip() for p in unicodedata.normalize("NFKC", str(raw_t)).split("|") if p.strip()]
+                date_idx = None
+                for idx_p in range(1, len(parts)):
+                    if _DATE_CELL_RE.search(parts[idx_p]) or _PRE_DATE_TOKEN_RE.match(parts[idx_p]):
+                        date_idx = idx_p
+                        break
+                if date_idx is not None and date_idx >= 2:
+                    num_cells = parts[1:date_idx]
+                    if all(re.fullmatch(r"[\d,\.]+", c) for c in num_cells):
+                        joined = re.sub(r"[^\d]", "", "".join(num_cells))
+                        if joined and len(joined) <= 10:
+                            jv = int(joined)
+                            if 0 < jv <= target_val and jv not in cands:
+                                cands.append(jv)
+            if r["row_kind"] == "other_aggregate" and 0 not in cands:
+                cands.append(0)
+            cands_list.append(cands)
+
+        chosen, matched = resolve_amounts_subset_sum(cands_list, target_val, max_branch_rows=14, max_states=8192)
+        if not matched or len(chosen) != len(rows):
+            continue
+        if sum(int(x or 0) for x in chosen) != target_val:
+            continue
+
+        any_upd = False
+        for r, new_amt in zip(rows, chosen):
+            if new_amt is not None and new_amt != r["amount"]:
+                old_lbl = "NULL" if r["amount"] is None else str(int(r["amount"]))
+                new_f = _append_flag(r["confidence_flags"], f"AUTO_REPAIRED_S7_SUBSET_SUM:{old_lbl}->{int(new_amt)}")
+                t_conn.execute(
+                    "UPDATE form_07_donations SET amount = ?, confidence_flags = ? WHERE id = ?",
+                    (int(new_amt), new_f, int(r["id"])),
+                )
+                actions.append({
+                    "report_uid": report_uid,
+                    "table_name": "form_07_donations",
+                    "column_name": f"amount({cat},subset_sum)",
+                    "old_value": r["amount"],
+                    "new_value": int(new_amt),
+                    "reason": "W4D_category_subset_sum_exact",
+                })
+                any_upd = True
+        if any_upd:
+            new_det = sum(int(na or 0) for r, na in zip(rows, chosen) if r["row_kind"] == "detail")
+            new_oth = sum(int(na or 0) for r, na in zip(rows, chosen) if r["row_kind"] == "other_aggregate")
+            s7_by_cat[cat]["detail"] = new_det
+            s7_by_cat[cat]["other"] = new_oth
+            s7_by_cat[cat]["total"] = new_det + new_oth
+    return actions
+
+
+def sanitize_form02_impossible_amounts(
+    t_conn: sqlite3.Connection,
+    report_uid: int,
+) -> List[Dict[str, Any]]:
+    """Null out physically/accountingly impossible OCR amounts in form_02_summary and flag for review."""
+    f2_row = t_conn.execute("SELECT * FROM form_02_summary WHERE report_uid = ?", (report_uid,)).fetchone()
+    if f2_row is None:
+        return []
+    f2 = dict(f2_row)
+    cur_inc = _clean_val(f2.get("income_current_year"))
+    cur_inc_lt_1b = cur_inc is not None and 0 <= int(cur_inc) < 1_000_000_000
+    target_cols = (
+        "donation_individual",
+        "donation_corp",
+        "donation_political_org",
+        "donation_subtotal",
+        "donation_anonymous",
+        "donation_total",
+    )
+    actions: List[Dict[str, Any]] = []
+    upd_cols: Dict[str, Any] = {}
+    flags = f2.get("confidence_flags")
+    for col in target_cols:
+        val = _clean_val(f2.get(col))
+        if val is None:
+            continue
+        iv = int(val)
+        reason = None
+        if iv >= 10_000_000_000:
+            reason = "f02_field_ge_10B_yen"
+        elif iv >= 1_000_000_000 and cur_inc_lt_1b:
+            reason = "f02_field_ge_1B_exceeds_sub1B_income"
+        if reason is not None:
+            upd_cols[col] = None
+            flags = _append_flag(flags, f"OUTLIER_F02_IMPOSSIBLE_AMOUNT_CLEARED:{col}:{iv}")
+            actions.append({
+                "report_uid": report_uid,
+                "table_name": "form_02_summary",
+                "column_name": f"{col}(outlier_cleared)",
+                "old_value": iv,
+                "new_value": None,
+                "reason": reason,
+            })
+
+    if upd_cols:
+        set_sql = ", ".join(f"{c} = NULL" for c in upd_cols) + ", confidence_flags = ?"
+        t_conn.execute(f"UPDATE form_02_summary SET {set_sql} WHERE report_uid = ?", (flags, report_uid))
+        if f2.get("job_id") is not None:
+            t_conn.execute("UPDATE page_jobs SET needs_review = 1 WHERE job_id = ?", (int(f2["job_id"]),))
+    return actions
+
+
+def reconcile_form02_and_form07_by_category(
+    t_conn: sqlite3.Connection,
+    report_uid: int,
+) -> List[Dict[str, Any]]:
+    """Run deterministic 5-check repairs and cross-form category reconciliation for a report."""
+    actions: List[Dict[str, Any]] = []
+    actions.extend(recover_form07_split_amount_date(t_conn, report_uid))
+    actions.extend(reclassify_form07_leaked_subtotals(t_conn, report_uid))
+    actions.extend(sanitize_form07_impossible_amounts(t_conn, report_uid))
+    actions.extend(sanitize_form02_impossible_amounts(t_conn, report_uid))
+
+    f2_row = t_conn.execute("SELECT * FROM form_02_summary WHERE report_uid = ?", (report_uid,)).fetchone()
+    if f2_row is None:
+        return actions
+
+    f2 = dict(f2_row)
+    orig_vals = {
+        k: _clean_val(f2.get(k))
+        for k in (
+            "donation_individual", "donation_corp", "donation_political_org",
+            "donation_subtotal", "donation_anonymous", "donation_total",
+        )
+    }
+    orig_flags = f2.get("confidence_flags")
+
+    s7_by_cat = _load_s7_totals_by_category(t_conn, report_uid)
+    repair_flags: List[str] = []
+
+    cat_col_pairs = (
+        ("個人", "donation_individual"),
+        ("法人その他の団体", "donation_corp"),
+        ("政治団体", "donation_political_org"),
+    )
+
+    # (a) Suppress form_07 other_aggregate blank-box OCR noise when detail already matches その2 category
+    for cat, col in cat_col_pairs:
+        s2_cat = _clean_val(f2.get(col))
+        s7_det = s7_by_cat[cat]["detail"]
+        s7_oth = s7_by_cat[cat]["other"]
+        if s2_cat is not None and int(s2_cat) > 0 and s7_det == int(s2_cat) and 0 < s7_oth < 1000:
+            oth_rows = t_conn.execute(
+                """
+                SELECT id, amount, confidence_flags
+                FROM form_07_donations
+                WHERE report_uid = ? AND donor_category = ? AND row_kind = 'other_aggregate' AND COALESCE(amount, 0) > 0
+                """,
+                (report_uid, cat),
+            ).fetchall()
+            for o_r in oth_rows:
+                old_amt = int(o_r["amount"])
+                new_f7_flags = _append_flag(o_r["confidence_flags"], f"NOISE_OTHER_AGGREGATE_ZEROED:{old_amt}")
+                t_conn.execute(
+                    "UPDATE form_07_donations SET amount = 0, confidence_flags = ? WHERE id = ?",
+                    (new_f7_flags, int(o_r["id"])),
+                )
+                actions.append({
+                    "report_uid": report_uid,
+                    "table_name": "form_07_donations",
+                    "column_name": f"amount({cat},other_aggregate)",
+                    "old_value": old_amt,
+                    "new_value": 0,
+                    "reason": "s7_detail == s2_category and 0 < s7_other < 1000",
+                })
+            if oth_rows:
+                s7_by_cat[cat]["other"] = 0
+                s7_by_cat[cat]["total"] = s7_det
+
+    # (a-ext / W3_5) When form_02 passes C1 & C2 cleanly and その7 detail matches その2 category exactly, clear spurious other_aggregate
+    _di0_a = int(_clean_val(f2.get("donation_individual")) or 0)
+    _dc0_a = int(_clean_val(f2.get("donation_corp")) or 0)
+    _dp0_a = int(_clean_val(f2.get("donation_political_org")) or 0)
+    _ds_a = _clean_val(f2.get("donation_subtotal"))
+    _da_a = _clean_val(f2.get("donation_anonymous"))
+    _dt_a = _clean_val(f2.get("donation_total"))
+    if (
+        _ds_a is not None
+        and int(_ds_a) > 0
+        and (_di0_a + _dc0_a + _dp0_a) == int(_ds_a)
+        and _dt_a is not None
+        and (int(_ds_a) + int(_da_a or 0)) == int(_dt_a)
+    ):
+        for cat, col in cat_col_pairs:
+            s2_cat = _clean_val(f2.get(col))
+            s7_det = s7_by_cat[cat]["detail"]
+            s7_oth = s7_by_cat[cat]["other"]
+            if s2_cat is not None and int(s2_cat) > 0 and s7_det == int(s2_cat) and s7_oth > 0:
+                oth_rows = t_conn.execute(
+                    """
+                    SELECT id, amount, confidence_flags
+                    FROM form_07_donations
+                    WHERE report_uid = ? AND donor_category = ? AND row_kind = 'other_aggregate' AND COALESCE(amount, 0) > 0
+                    """,
+                    (report_uid, cat),
+                ).fetchall()
+                for o_r in oth_rows:
+                    old_amt = int(o_r["amount"])
+                    new_f7_flags = _append_flag(o_r["confidence_flags"], f"NOISE_OTHER_AGGREGATE_ZEROED_DETAIL_EXACT:{old_amt}")
+                    t_conn.execute(
+                        "UPDATE form_07_donations SET amount = 0, confidence_flags = ? WHERE id = ?",
+                        (new_f7_flags, int(o_r["id"])),
+                    )
+                    actions.append({
+                        "report_uid": report_uid,
+                        "table_name": "form_07_donations",
+                        "column_name": f"amount({cat},other_aggregate)",
+                        "old_value": old_amt,
+                        "new_value": 0,
+                        "reason": "W3_5_s2_c1c2_ok_and_s7_detail_eq_s2",
+                    })
+                if oth_rows:
+                    s7_by_cat[cat]["other"] = 0
+                    s7_by_cat[cat]["total"] = s7_det
+
+    actions.extend(_dedup_form07_duplicate_pages_by_category(t_conn, report_uid, f2, s7_by_cat))
+    actions.extend(_reconcile_form07_category_subset_sum(t_conn, report_uid, f2, s7_by_cat))
+
+    s7_all = sum(s7_by_cat[c]["total"] for c in _FORM07_VALID_CATS)
+
+    # Query form_09 once for anonymous-donation checks
+    try:
+        f9_cnt = t_conn.execute(
+            "SELECT COUNT(*) FROM form_09_anonymous_donations WHERE report_uid = ?",
+            (report_uid,),
+        ).fetchone()[0]
+    except sqlite3.OperationalError:
+        f9_cnt = 0
+
+    # (a1 / W3_6) Income == 0 verified by positive carry_over_prev == total_income and s7_all == 0 -> zero spurious donation noise
+    cur_inc = _clean_val(f2.get("income_current_year"))
+    prev_co = _clean_val(f2.get("carry_over_prev"))
+    tot_inc = _clean_val(f2.get("total_income"))
+    if (
+        cur_inc is not None
+        and int(cur_inc) == 0
+        and prev_co is not None
+        and tot_inc is not None
+        and int(prev_co) > 0
+        and int(prev_co) == int(tot_inc)
+        and s7_all == 0
+        and f9_cnt == 0
+    ):
+        for col in (
+            "donation_individual", "donation_corp", "donation_political_org",
+            "donation_subtotal", "donation_anonymous", "donation_total",
+        ):
+            v = _clean_val(f2.get(col))
+            if v is not None and int(v) > 0:
+                old_v = int(v)
+                f2[col] = 0
+                repair_flags.append(f"AUTO_REPAIRED_ZERO_INC_{col.upper()}:{old_v}->0")
+                actions.append({
+                    "report_uid": report_uid,
+                    "table_name": "form_02_summary",
+                    "column_name": col,
+                    "old_value": old_v,
+                    "new_value": 0,
+                    "reason": "W3_6_zero_income_verified_by_carryover",
+                })
+
+    # (a1b / W3_2) Current-year income identity: other_inc + s7_all == income_current_year
+    other_inc = sum(
+        int(_clean_val(f2.get(k)) or 0)
+        for k in ("dues_amount", "business_income_total", "loan_income_total", "grant_income_total", "other_income_total")
+    )
+    if (
+        cur_inc is not None
+        and int(cur_inc) > 0
+        and s7_all > 0
+        and (other_inc + s7_all == int(cur_inc))
+        and f9_cnt == 0
+        and (prev_co is None or tot_inc is None or int(prev_co) + int(cur_inc) == int(tot_inc))
+    ):
+        desired_w32 = (
+            ("donation_individual", s7_by_cat["個人"]["total"]),
+            ("donation_corp", s7_by_cat["法人その他の団体"]["total"]),
+            ("donation_political_org", s7_by_cat["政治団体"]["total"]),
+            ("donation_subtotal", s7_all),
+            ("donation_total", s7_all),
+        )
+        for col, target_v in desired_w32:
+            cur_v = _clean_val(f2.get(col))
+            if (int(cur_v) if cur_v is not None else 0) != target_v:
+                f2[col] = target_v
+                old_lbl = "NULL" if cur_v is None else str(int(cur_v))
+                repair_flags.append(f"AUTO_REPAIRED_W3_2_{col.upper()}:{old_lbl}->{target_v}")
+                actions.append({
+                    "report_uid": report_uid,
+                    "table_name": "form_02_summary",
+                    "column_name": col,
+                    "old_value": cur_v,
+                    "new_value": target_v,
+                    "reason": "W3_2_other_inc_plus_s7_eq_cur_inc",
+                })
+        cur_anon = _clean_val(f2.get("donation_anonymous"))
+        if cur_anon is not None and int(cur_anon) != 0:
+            old_a = int(cur_anon)
+            f2["donation_anonymous"] = 0
+            repair_flags.append(f"AUTO_REPAIRED_W3_2_DONATION_ANONYMOUS:{old_a}->0")
+            actions.append({
+                "report_uid": report_uid,
+                "table_name": "form_02_summary",
+                "column_name": "donation_anonymous",
+                "old_value": old_a,
+                "new_value": 0,
+                "reason": "W3_2_other_inc_plus_s7_eq_cur_inc",
+            })
+
+    # (a2) T1d: s7_all == donation_total (>0) with missing/corrupted donation_subtotal (incl. >=2/3 category match)
+    d_sub = _clean_val(f2.get("donation_subtotal"))
+    d_tot = _clean_val(f2.get("donation_total"))
+    d_anon = _clean_val(f2.get("donation_anonymous"))
+    if (
+        d_tot is not None
+        and int(d_tot) > 0
+        and s7_all == int(d_tot)
+        and f9_cnt == 0
+        and (d_anon is None or int(d_anon) == 0 or (0 < int(d_anon) < 1000))
+    ):
+        if d_sub is None or int(d_sub) != int(d_tot):
+            sub_i = int(d_sub) if d_sub is not None else None
+            tot_s = str(int(d_tot))
+            matched_cat_cnt = sum(
+                1
+                for c, col in cat_col_pairs
+                if (int(_clean_val(f2.get(col))) if _clean_val(f2.get(col)) is not None else 0) == s7_by_cat[c]["total"]
+            )
+            sub_is_drop_or_null = (
+                sub_i is None
+                or sub_i == 0
+                or (0 < sub_i < 1000)
+                or (str(sub_i) in tot_s)
+                or (tot_s in str(sub_i))
+            )
+            if sub_is_drop_or_null or matched_cat_cnt >= 2:
+                reason_t1d = "T1d_s7_all == d_tot_and_d_sub_drop_or_null" if sub_is_drop_or_null else "W3_4d_s7_eq_tot_and_2of3_cats_match"
+                old_lbl = "NULL" if d_sub is None else str(int(d_sub))
+                f2["donation_subtotal"] = int(d_tot)
+                repair_flags.append(f"AUTO_REPAIRED_DONATION_SUBTOTAL_FROM_TOTAL:{old_lbl}->{int(d_tot)}")
+                actions.append({
+                    "report_uid": report_uid,
+                    "table_name": "form_02_summary",
+                    "column_name": "donation_subtotal",
+                    "old_value": d_sub,
+                    "new_value": int(d_tot),
+                    "reason": reason_t1d,
+                })
+                if d_anon is not None and 0 < int(d_anon) < 1000:
+                    old_a = int(d_anon)
+                    f2["donation_anonymous"] = 0
+                    repair_flags.append(f"AUTO_REPAIRED_ANON_NOISE:{old_a}->0")
+                    actions.append({
+                        "report_uid": report_uid,
+                        "table_name": "form_02_summary",
+                        "column_name": "donation_anonymous",
+                        "old_value": old_a,
+                        "new_value": 0,
+                        "reason": "T1d_anon_blank_noise_lt1000",
+                    })
+
+    # (b) Suppress donation_anonymous blank-box noise or duplicate-subtotal copy when form_09 == 0
+    d_sub = _clean_val(f2.get("donation_subtotal"))
+    d_tot = _clean_val(f2.get("donation_total"))
+    d_anon = _clean_val(f2.get("donation_anonymous"))
+    if (
+        d_sub is not None
+        and d_tot is not None
+        and int(d_sub) == int(d_tot)
+        and d_anon is not None
+        and f9_cnt == 0
+    ):
+        if 0 < int(d_anon) < 1000:
+            old_anon = int(d_anon)
+            f2["donation_anonymous"] = 0
+            repair_flags.append(f"AUTO_REPAIRED_ANON_NOISE:{old_anon}->0")
+            actions.append({
+                "report_uid": report_uid,
+                "table_name": "form_02_summary",
+                "column_name": "donation_anonymous",
+                "old_value": old_anon,
+                "new_value": 0,
+                "reason": "d_sub == d_tot and 0 < d_anon < 1000 and form_09 == 0",
+            })
+        elif int(d_sub) > 0 and int(d_anon) == int(d_sub):
+            old_anon = int(d_anon)
+            f2["donation_anonymous"] = 0
+            repair_flags.append(f"AUTO_REPAIRED_ANON_DUP_SUBTOTAL:{old_anon}->0")
+            actions.append({
+                "report_uid": report_uid,
+                "table_name": "form_02_summary",
+                "column_name": "donation_anonymous",
+                "old_value": old_anon,
+                "new_value": 0,
+                "reason": "T1f_d_anon_dup_of_subtotal_and_form_09 == 0",
+            })
+
+    # (c) Single/certain category repair on form_02_summary when その7 total matches donation_subtotal
+    d_sub = _clean_val(f2.get("donation_subtotal"))
+    if d_sub is not None and s7_all == int(d_sub):
+        mismatches = [
+            (c, col, _clean_val(f2.get(col)), s7_by_cat[c]["total"])
+            for c, col in cat_col_pairs
+            if (int(_clean_val(f2.get(col))) if _clean_val(f2.get(col)) is not None else 0) != s7_by_cat[c]["total"]
+        ]
+        if mismatches:
+            eligible_repairs: List[Tuple[str, Optional[int], int, str]] = []
+            for _c, col, s2_val, s7_val in mismatches:
+                reason = None
+                if s2_val is None and s7_val > 0:
+                    reason = "s2_null_and_s7_all == d_sub"
+                elif s2_val is not None and int(s2_val) > 0 and s7_val > 0 and (
+                    str(int(s2_val)) in str(int(s7_val)) or str(int(s7_val)) in str(int(s2_val))
+                ):
+                    reason = "s2_substring_relation_with_s7_and_s7_all == d_sub"
+                elif s7_val == 0 and s2_val is not None and 0 < int(s2_val) < 1000:
+                    reason = "s2_blank_noise_lt1000_and_s7_val == 0"
+                elif len(mismatches) == 1:
+                    reason = "single_variable_algebraic_identity"
+                if reason is not None:
+                    eligible_repairs.append((col, s2_val, int(s7_val), reason))
+
+            # Commit Step (c) only when all mismatched categories are deterministically resolved together
+            if len(eligible_repairs) == len(mismatches):
+                for col, old_v, new_v, reason in eligible_repairs:
+                    f2[col] = new_v
+                    old_lbl = "NULL" if old_v is None else str(int(old_v))
+                    repair_flags.append(f"AUTO_REPAIRED_{col.upper()}:{old_lbl}->{new_v}")
+                    actions.append({
+                        "report_uid": report_uid,
+                        "table_name": "form_02_summary",
+                        "column_name": col,
+                        "old_value": old_v,
+                        "new_value": new_v,
+                        "reason": reason,
+                    })
+
+    # (c2 / W5B & W5C) Slot permutation, blank breakdown, or subtotal spillover when s7_all == d_sub == d_tot > 0
+    _di_c2 = int(_clean_val(f2.get("donation_individual")) or 0)
+    _dc_c2 = int(_clean_val(f2.get("donation_corp")) or 0)
+    _dp_c2 = int(_clean_val(f2.get("donation_political_org")) or 0)
+    _ds_c2 = _clean_val(f2.get("donation_subtotal"))
+    _dt_c2 = _clean_val(f2.get("donation_total"))
+    _da_c2 = _clean_val(f2.get("donation_anonymous"))
+    _s7_ind = s7_by_cat["個人"]["total"]
+    _s7_corp = s7_by_cat["法人その他の団体"]["total"]
+    _s7_pol = s7_by_cat["政治団体"]["total"]
+    if (
+        _ds_c2 is not None
+        and _dt_c2 is not None
+        and int(_ds_c2) == int(_dt_c2) > 0
+        and s7_all == int(_ds_c2)
+        and (_da_c2 is None or int(_da_c2) == 0)
+        and f9_cnt == 0
+        and (_di_c2, _dc_c2, _dp_c2) != (_s7_ind, _s7_corp, _s7_pol)
+    ):
+        _s2_nz = sorted(v for v in (_di_c2, _dc_c2, _dp_c2) if v > 0)
+        _s7_nz = sorted(v for v in (_s7_ind, _s7_corp, _s7_pol) if v > 0)
+        _c2_reason: Optional[str] = None
+        if _s2_nz == _s7_nz:
+            _c2_reason = "W5_T1_slot_permutation"
+        elif all(_clean_val(f2.get(col)) in (None, 0) for _c, col in cat_col_pairs):
+            _c2_reason = "W5_T1_all_cats_blank_s7_eq_sub_tot"
+        else:
+            _sub_i = int(_ds_c2)
+            _mism = [
+                (col, _clean_val(f2.get(col)), s7_by_cat[c]["total"])
+                for c, col in cat_col_pairs
+                if (int(_clean_val(f2.get(col))) if _clean_val(f2.get(col)) is not None else 0) != s7_by_cat[c]["total"]
+            ]
+            _matched_cnt = 3 - len(_mism)
+            if _matched_cnt >= 1 and all(
+                (v in (None, 0))
+                or (0 < int(v) < 1000)
+                or (int(v) == _sub_i)
+                or (int(v) > 0 and s7_v > 0 and (str(int(v)) in str(s7_v) or str(s7_v) in str(int(v))))
+                for _col, v, s7_v in _mism
+            ):
+                _c2_reason = "W5_T1_subtotal_spill_or_blank"
+        if _c2_reason is not None:
+            for c, col in cat_col_pairs:
+                cur_v = _clean_val(f2.get(col))
+                s7_v = s7_by_cat[c]["total"]
+                if (int(cur_v) if cur_v is not None else 0) != s7_v:
+                    f2[col] = s7_v
+                    old_lbl = "NULL" if cur_v is None else str(int(cur_v))
+                    repair_flags.append(f"AUTO_REPAIRED_{_c2_reason.upper()}_{col.upper()}:{old_lbl}->{s7_v}")
+                    actions.append({
+                        "report_uid": report_uid,
+                        "table_name": "form_02_summary",
+                        "column_name": col,
+                        "old_value": cur_v,
+                        "new_value": s7_v,
+                        "reason": _c2_reason,
+                    })
+
+    # (d) T2 NULL subtotal / total completion when components strictly agree with その7 total
+    di0 = int(_clean_val(f2.get("donation_individual")) or 0)
+    dc0 = int(_clean_val(f2.get("donation_corp")) or 0)
+    dp0 = int(_clean_val(f2.get("donation_political_org")) or 0)
+    d_sub = _clean_val(f2.get("donation_subtotal"))
+    d_tot = _clean_val(f2.get("donation_total"))
+    d_anon = _clean_val(f2.get("donation_anonymous"))
+    if d_sub is None and s7_all > 0 and (di0 + dc0 + dp0) == s7_all:
+        f2["donation_subtotal"] = s7_all
+        repair_flags.append(f"AUTO_REPAIRED_DONATION_SUBTOTAL:NULL->{s7_all}")
+        actions.append({
+            "report_uid": report_uid,
+            "table_name": "form_02_summary",
+            "column_name": "donation_subtotal",
+            "old_value": None,
+            "new_value": s7_all,
+            "reason": "T2_null_subtotal_matches_parts_and_s7",
+        })
+        d_sub = s7_all
+    if (
+        d_tot is None
+        and d_sub is not None
+        and (d_anon is None or int(d_anon) == 0)
+        and (di0 + dc0 + dp0) == int(d_sub) == s7_all
+    ):
+        f2["donation_total"] = int(d_sub)
+        repair_flags.append(f"AUTO_REPAIRED_DONATION_TOTAL:NULL->{int(d_sub)}")
+        actions.append({
+            "report_uid": report_uid,
+            "table_name": "form_02_summary",
+            "column_name": "donation_total",
+            "old_value": None,
+            "new_value": int(d_sub),
+            "reason": "T2_null_total_matches_subtotal_and_s7",
+        })
+
+    # (e) T1e: parts == d_sub == s7_all (>0) and no anonymous donations -> align corrupted/missing d_tot
+    d_sub = _clean_val(f2.get("donation_subtotal"))
+    d_tot = _clean_val(f2.get("donation_total"))
+    d_anon = _clean_val(f2.get("donation_anonymous"))
+    if (
+        d_sub is not None
+        and int(d_sub) > 0
+        and (di0 + dc0 + dp0) == int(d_sub) == s7_all
+        and (d_anon is None or int(d_anon) == 0)
+        and f9_cnt == 0
+        and (d_tot is None or int(d_tot) != int(d_sub))
+    ):
+        old_tot = d_tot
+        f2["donation_total"] = int(d_sub)
+        old_lbl = "NULL" if old_tot is None else str(int(old_tot))
+        repair_flags.append(f"AUTO_REPAIRED_DONATION_TOTAL_FROM_SUBTOTAL:{old_lbl}->{int(d_sub)}")
+        actions.append({
+            "report_uid": report_uid,
+            "table_name": "form_02_summary",
+            "column_name": "donation_total",
+            "old_value": old_tot,
+            "new_value": int(d_sub),
+            "reason": "T1e_parts_eq_sub_eq_s7_and_no_anon",
+        })
+
+    # (f) T1a / T1b: zero-donation reports with <1000 blank-box OCR noise
+    d_sub = _clean_val(f2.get("donation_subtotal"))
+    d_tot = _clean_val(f2.get("donation_total"))
+    d_anon = _clean_val(f2.get("donation_anonymous"))
+    if (
+        s7_all == 0
+        and (d_sub is None or int(d_sub) == 0)
+        and (d_tot is None or int(d_tot) == 0)
+        and f9_cnt == 0
+    ):
+        if d_anon is not None and 0 < int(d_anon) < 1000:
+            old_a = int(d_anon)
+            f2["donation_anonymous"] = 0
+            repair_flags.append(f"AUTO_REPAIRED_ANON_ZERO_REPORT_NOISE:{old_a}->0")
+            actions.append({
+                "report_uid": report_uid,
+                "table_name": "form_02_summary",
+                "column_name": "donation_anonymous",
+                "old_value": old_a,
+                "new_value": 0,
+                "reason": "T1a_zero_report_blank_noise_lt1000",
+            })
+        for _c, col in cat_col_pairs:
+            v = _clean_val(f2.get(col))
+            if v is not None and 0 < int(v) < 1000:
+                old_v = int(v)
+                f2[col] = 0
+                repair_flags.append(f"AUTO_REPAIRED_{col.upper()}_ZERO_REPORT_NOISE:{old_v}->0")
+                actions.append({
+                    "report_uid": report_uid,
+                    "table_name": "form_02_summary",
+                    "column_name": col,
+                    "old_value": old_v,
+                    "new_value": 0,
+                    "reason": "T1b_zero_report_blank_noise_lt1000",
+                })
+
+    # (f2 / W4E) Zero-donation report (d_tot == 0 and s7_all == 0) with tiny <100 OCR noise across fields
+    d_sub = _clean_val(f2.get("donation_subtotal"))
+    d_tot = _clean_val(f2.get("donation_total"))
+    d_anon = _clean_val(f2.get("donation_anonymous"))
+    if (
+        s7_all == 0
+        and d_tot is not None
+        and int(d_tot) == 0
+        and f9_cnt == 0
+        and d_sub is not None
+        and 0 < int(d_sub) < 100
+    ):
+        tiny_cols = ("donation_individual", "donation_corp", "donation_political_org", "donation_anonymous")
+        if all(_clean_val(f2.get(c)) is None or 0 <= int(_clean_val(f2.get(c))) < 100 for c in tiny_cols):
+            for col in ("donation_individual", "donation_corp", "donation_political_org", "donation_subtotal", "donation_anonymous"):
+                v = _clean_val(f2.get(col))
+                if v is not None and int(v) > 0:
+                    old_v = int(v)
+                    f2[col] = 0
+                    repair_flags.append(f"AUTO_REPAIRED_W4_TINY_NOISE_{col.upper()}:{old_v}->0")
+                    actions.append({
+                        "report_uid": report_uid,
+                        "table_name": "form_02_summary",
+                        "column_name": col,
+                        "old_value": old_v,
+                        "new_value": 0,
+                        "reason": "W4_zero_tot_tiny_lt100_noise",
+                    })
+
+    # (f3 / W5D) Non-donation income accounts for 100% of cur_inc (>0) verified by carryover -> donations must be 0
+    if (
+        cur_inc is not None
+        and int(cur_inc) > 0
+        and prev_co is not None
+        and tot_inc is not None
+        and (int(prev_co) + int(cur_inc) == int(tot_inc))
+        and other_inc == int(cur_inc)
+        and s7_all == 0
+        and f9_cnt == 0
+    ):
+        for col in (
+            "donation_individual", "donation_corp", "donation_political_org",
+            "donation_subtotal", "donation_anonymous", "donation_total",
+        ):
+            v = _clean_val(f2.get(col))
+            if v is not None and int(v) > 0:
+                old_v = int(v)
+                f2[col] = 0
+                repair_flags.append(f"AUTO_REPAIRED_W5_ZERO_DON_{col.upper()}:{old_v}->0")
+                actions.append({
+                    "report_uid": report_uid,
+                    "table_name": "form_02_summary",
+                    "column_name": col,
+                    "old_value": old_v,
+                    "new_value": 0,
+                    "reason": "W5_other_inc_eq_cur_inc_implies_zero_donations",
+                })
+
+    # (g) T4d2: all 3 categories match s7 individually, no anon, d_sub has digit-drop/extra-digit OCR error
+    di0 = int(_clean_val(f2.get("donation_individual")) or 0)
+    dc0 = int(_clean_val(f2.get("donation_corp")) or 0)
+    dp0 = int(_clean_val(f2.get("donation_political_org")) or 0)
+    d_sub = _clean_val(f2.get("donation_subtotal"))
+    d_tot = _clean_val(f2.get("donation_total"))
+    d_anon = _clean_val(f2.get("donation_anonymous"))
+    if (
+        s7_all > 0
+        and di0 == s7_by_cat["個人"]["total"]
+        and dc0 == s7_by_cat["法人その他の団体"]["total"]
+        and dp0 == s7_by_cat["政治団体"]["total"]
+        and (d_anon is None or int(d_anon) == 0)
+        and f9_cnt == 0
+        and (d_sub is None or int(d_sub) != s7_all)
+    ):
+        s7_s = str(s7_all)
+        sub_eligible = (
+            d_sub is None
+            or int(d_sub) == 0
+            or (int(d_sub) > 0 and (s7_s in str(int(d_sub)) or str(int(d_sub)) in s7_s))
+        )
+        if sub_eligible:
+            old_sub = d_sub
+            f2["donation_subtotal"] = s7_all
+            old_lbl = "NULL" if old_sub is None else str(int(old_sub))
+            repair_flags.append(f"AUTO_REPAIRED_DONATION_SUBTOTAL_T4D2:{old_lbl}->{s7_all}")
+            actions.append({
+                "report_uid": report_uid,
+                "table_name": "form_02_summary",
+                "column_name": "donation_subtotal",
+                "old_value": old_sub,
+                "new_value": s7_all,
+                "reason": "T4d2_all_3_cats_match_s7_and_sub_drop_or_extra",
+            })
+            tot_eligible = (
+                d_tot is None
+                or int(d_tot) == 0
+                or (old_sub is not None and int(d_tot) == int(old_sub))
+                or (int(d_tot) > 0 and (s7_s in str(int(d_tot)) or str(int(d_tot)) in s7_s))
+            )
+            if tot_eligible and (d_tot is None or int(d_tot) != s7_all):
+                old_tot = d_tot
+                f2["donation_total"] = s7_all
+                tot_lbl = "NULL" if old_tot is None else str(int(old_tot))
+                repair_flags.append(f"AUTO_REPAIRED_DONATION_TOTAL_T4D2:{tot_lbl}->{s7_all}")
+                actions.append({
+                    "report_uid": report_uid,
+                    "table_name": "form_02_summary",
+                    "column_name": "donation_total",
+                    "old_value": old_tot,
+                    "new_value": s7_all,
+                    "reason": "T4d2_tot_follows_repaired_subtotal",
+                })
+
+    # (h) T4d internal 1-item <1000 blank noise when remaining 2 categories sum strictly to d_sub
+    d_sub = _clean_val(f2.get("donation_subtotal"))
+    if d_sub is not None and int(d_sub) > 0:
+        cur_cat_vals = [(col, _clean_val(f2.get(col))) for _c, col in cat_col_pairs]
+        small_cols = [(col, v) for col, v in cur_cat_vals if v is not None and 0 < int(v) < 1000]
+        if len(small_cols) == 1:
+            noise_col, noise_val = small_cols[0]
+            other_sum = sum(int(v or 0) for col, v in cur_cat_vals if col != noise_col)
+            if other_sum == int(d_sub):
+                f2[noise_col] = 0
+                repair_flags.append(f"AUTO_REPAIRED_S2_INTERNAL_BLANK_NOISE:{noise_col}:{int(noise_val)}->0")
+                actions.append({
+                    "report_uid": report_uid,
+                    "table_name": "form_02_summary",
+                    "column_name": noise_col,
+                    "old_value": int(noise_val),
+                    "new_value": 0,
+                    "reason": "T4d_internal_other_two_sum_eq_subtotal",
+                })
+
+    # (i / W3_3) C1 OK and other_inc + d_sub == cur_inc -> clear spurious anon or repair d_tot
+    di0 = int(_clean_val(f2.get("donation_individual")) or 0)
+    dc0 = int(_clean_val(f2.get("donation_corp")) or 0)
+    dp0 = int(_clean_val(f2.get("donation_political_org")) or 0)
+    d_sub = _clean_val(f2.get("donation_subtotal"))
+    d_tot = _clean_val(f2.get("donation_total"))
+    d_anon = _clean_val(f2.get("donation_anonymous"))
+    if (
+        d_sub is not None
+        and int(d_sub) > 0
+        and (di0 + dc0 + dp0) == int(d_sub)
+        and cur_inc is not None
+        and (other_inc + int(d_sub) == int(cur_inc))
+        and f9_cnt == 0
+    ):
+        if d_tot is not None and int(d_tot) == int(d_sub) and d_anon is not None and int(d_anon) > 0:
+            old_a = int(d_anon)
+            f2["donation_anonymous"] = 0
+            repair_flags.append(f"AUTO_REPAIRED_W3_3_ANON:{old_a}->0")
+            actions.append({
+                "report_uid": report_uid,
+                "table_name": "form_02_summary",
+                "column_name": "donation_anonymous",
+                "old_value": old_a,
+                "new_value": 0,
+                "reason": "W3_3_anon_cleared_by_income_identity",
+            })
+        elif (d_anon is None or int(d_anon) == 0) and (d_tot is None or int(d_tot) != int(d_sub)):
+            old_tot = d_tot
+            f2["donation_total"] = int(d_sub)
+            tot_lbl = "NULL" if old_tot is None else str(int(old_tot))
+            repair_flags.append(f"AUTO_REPAIRED_W3_3_TOTAL:{tot_lbl}->{int(d_sub)}")
+            actions.append({
+                "report_uid": report_uid,
+                "table_name": "form_02_summary",
+                "column_name": "donation_total",
+                "old_value": old_tot,
+                "new_value": int(d_sub),
+                "reason": "W3_3_total_repaired_by_income_identity",
+            })
+
+    # (j / W5E) Income identity confirms parts sum (calc) over digit-corrupted d_sub == d_tot
+    di0 = int(_clean_val(f2.get("donation_individual")) or 0)
+    dc0 = int(_clean_val(f2.get("donation_corp")) or 0)
+    dp0 = int(_clean_val(f2.get("donation_political_org")) or 0)
+    calc_parts_j = di0 + dc0 + dp0
+    d_sub = _clean_val(f2.get("donation_subtotal"))
+    d_tot = _clean_val(f2.get("donation_total"))
+    d_anon = _clean_val(f2.get("donation_anonymous"))
+    if (
+        d_sub is not None
+        and d_tot is not None
+        and int(d_sub) == int(d_tot) > 0
+        and (d_anon is None or int(d_anon) == 0)
+        and f9_cnt == 0
+        and calc_parts_j > 0
+        and calc_parts_j != int(d_sub)
+        and cur_inc is not None
+        and prev_co is not None
+        and tot_inc is not None
+        and (int(prev_co) + int(cur_inc) == int(tot_inc))
+        and (other_inc + calc_parts_j == int(cur_inc))
+        and (str(calc_parts_j) in str(int(d_sub)) or str(int(d_sub)) in str(calc_parts_j))
+    ):
+        old_s = int(d_sub)
+        old_t = int(d_tot)
+        f2["donation_subtotal"] = calc_parts_j
+        f2["donation_total"] = calc_parts_j
+        repair_flags.append(f"AUTO_REPAIRED_W5E_SUB_TOT:{old_s}->{calc_parts_j}")
+        actions.append({
+            "report_uid": report_uid,
+            "table_name": "form_02_summary",
+            "column_name": "donation_subtotal",
+            "old_value": old_s,
+            "new_value": calc_parts_j,
+            "reason": "W5_income_identity_confirms_calc_over_sub",
+        })
+        actions.append({
+            "report_uid": report_uid,
+            "table_name": "form_02_summary",
+            "column_name": "donation_total",
+            "old_value": old_t,
+            "new_value": calc_parts_j,
+            "reason": "W5_income_identity_confirms_calc_over_sub",
+        })
+
+    # Re-evaluate all 5 checks and update flags/needs_review
+    consistency_flags = validate_form02_consistency(f2)
+    eval_res = evaluate_donation_5checks(f2, s7_by_cat)
+    new_eval_flags = list(consistency_flags)
+
+    s2_don_ref: Optional[int] = None
+    if f2.get("donation_anonymous") is not None and int(f2["donation_anonymous"]) > 0 and f2.get("donation_subtotal") is not None:
+        s2_don_ref = int(f2["donation_subtotal"])
+    elif f2.get("donation_total") is not None:
+        s2_don_ref = int(f2["donation_total"])
+    elif f2.get("donation_subtotal") is not None:
+        s2_don_ref = int(f2["donation_subtotal"])
+    if s2_don_ref is not None and s2_don_ref != eval_res["s7_all"]:
+        new_eval_flags.append(f"CROSS_FORM_DONATION_MISMATCH:s2={s2_don_ref},s7={eval_res['s7_all']}")
+
+    if not eval_res["ok3"]:
+        new_eval_flags.append(f"CROSS_FORM_DONATION_IND_MISMATCH:s2={eval_res['di0']},s7={eval_res['s7_ind']}")
+    if not eval_res["ok4"]:
+        new_eval_flags.append(f"CROSS_FORM_DONATION_CORP_MISMATCH:s2={eval_res['dc0']},s7={eval_res['s7_corp']}")
+    if not eval_res["ok5"]:
+        new_eval_flags.append(f"CROSS_FORM_DONATION_POL_MISMATCH:s2={eval_res['dp0']},s7={eval_res['s7_pol']}")
+    new_eval_flags.extend(repair_flags)
+
+    upd_flags = _replace_prefixed_flags(orig_flags, _DONATION_FLAG_PREFIXES, new_eval_flags)
+    vals_changed = any(
+        _clean_val(f2.get(k)) != orig_vals[k]
+        for k in orig_vals
+    )
+    if vals_changed or upd_flags != orig_flags:
+        t_conn.execute(
+            """
+            UPDATE form_02_summary
+            SET donation_individual = ?, donation_corp = ?, donation_political_org = ?,
+                donation_subtotal = ?, donation_anonymous = ?, donation_total = ?,
+                confidence_flags = ?
+            WHERE report_uid = ?
+            """,
+            (
+                _clean_val(f2.get("donation_individual")),
+                _clean_val(f2.get("donation_corp")),
+                _clean_val(f2.get("donation_political_org")),
+                _clean_val(f2.get("donation_subtotal")),
+                _clean_val(f2.get("donation_anonymous")),
+                _clean_val(f2.get("donation_total")),
+                upd_flags,
+                report_uid,
+            ),
+        )
+
+    if (not eval_res["all_ok"] or (s2_don_ref is not None and s2_don_ref != eval_res["s7_all"])) and f2.get("job_id") is not None:
+        t_conn.execute("UPDATE page_jobs SET needs_review = 1 WHERE job_id = ?", (int(f2["job_id"]),))
+
+    return actions
+
+
+def load_politician_name_map(t_conn: sqlite3.Connection) -> Dict[str, str]:
+    """Load normalized_no_space -> canonical_name map from core_politicians (or {} if absent)."""
+    has_tbl = t_conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='core_politicians'"
+    ).fetchone()
+    if not has_tbl:
+        return {}
+    pmap: Dict[str, str] = {}
+    for r in t_conn.execute(
+        "SELECT name FROM core_politicians WHERE name IS NOT NULL AND TRIM(name) != ''"
+    ).fetchall():
+        canon = str(r[0]).strip()
+        norm = re.sub(r"\s+", "", unicodedata.normalize("NFKC", canon))
+        if norm and norm not in pmap:
+            pmap[norm] = canon
+    return pmap
+
+
+def verify_and_repair_diet_candidate_name(
+    t_conn: sqlite3.Connection,
+    report_uid: int,
+    politician_map: Optional[Dict[str, str]] = None,
+) -> Optional[Dict[str, Any]]:
+    """Detect and deterministically repair OCR-corrupted diet_candidate_name on form_01_cover."""
+    if politician_map is None:
+        politician_map = load_politician_name_map(t_conn)
+    if not politician_map:
+        return None
+
+    row = t_conn.execute(
+        """
+        SELECT id, job_id, org_name_raw, representative_name_raw, diet_candidate_name, confidence_flags
+        FROM form_01_cover
+        WHERE report_uid = ?
+        """,
+        (report_uid,),
+    ).fetchone()
+    if not row:
+        return None
+
+    cand_raw = _clean_val(row["diet_candidate_name"])
+    if not cand_raw:
+        return None
+    cand_s = str(cand_raw).strip()
+    cand_norm = re.sub(r"\s+", "", unicodedata.normalize("NFKC", cand_s))
+    if not cand_norm or cand_norm in politician_map:
+        return None
+
+    rep_raw = _clean_val(row["representative_name_raw"])
+    rep_norm = re.sub(r"\s+", "", unicodedata.normalize("NFKC", str(rep_raw))) if rep_raw else ""
+    org_raw = _clean_val(row["org_name_raw"])
+    org_norm = re.sub(r"\s+", "", unicodedata.normalize("NFKC", str(org_raw))) if org_raw else ""
+
+    if rep_norm and rep_norm in politician_map:
+        canonical = politician_map[rep_norm]
+        cond_org = bool(org_norm and rep_norm in org_norm)
+        cand_kanji = {ch for ch in cand_norm if "\u4e00" <= ch <= "\u9fff"}
+        rep_kanji = {ch for ch in rep_norm if "\u4e00" <= ch <= "\u9fff"}
+        cond_kanji = (abs(len(cand_norm) - len(rep_norm)) <= 1) and bool(cand_kanji & rep_kanji)
+        if cond_org or cond_kanji:
+            upd_flags = _append_flag(row["confidence_flags"], f"AUTO_REPAIRED_CANDIDATE_NAME:{cand_s}->{canonical}")
+            t_conn.execute(
+                "UPDATE form_01_cover SET diet_candidate_name = ?, confidence_flags = ? WHERE report_uid = ?",
+                (canonical, upd_flags, report_uid),
+            )
+            return {
+                "report_uid": report_uid,
+                "table_name": "form_01_cover",
+                "column_name": "diet_candidate_name",
+                "old_value": cand_s,
+                "new_value": canonical,
+                "reason": "rep_exact_match_and_org_or_kanji_guard",
+            }
+
+    if org_norm:
+        cand_chars = set(cand_norm)
+        for p_norm, p_canon in politician_map.items():
+            if len(p_norm) >= 3 and p_norm in org_norm and bool(cand_chars & set(p_norm)):
+                upd_flags = _append_flag(
+                    row["confidence_flags"],
+                    f"CANDIDATE_NAME_OCR_SUSPECT:raw={cand_s},hint={p_canon}",
+                )
+                if upd_flags != row["confidence_flags"]:
+                    t_conn.execute(
+                        "UPDATE form_01_cover SET confidence_flags = ? WHERE report_uid = ?",
+                        (upd_flags, report_uid),
+                    )
+                if row["job_id"] is not None:
+                    t_conn.execute("UPDATE page_jobs SET needs_review = 1 WHERE job_id = ?", (int(row["job_id"]),))
+                return {
+                    "report_uid": report_uid,
+                    "table_name": "form_01_cover",
+                    "column_name": "diet_candidate_name",
+                    "old_value": cand_s,
+                    "new_value": cand_s,
+                    "reason": f"CANDIDATE_NAME_OCR_SUSPECT(hint={p_canon})",
+                    "flagged_only": True,
+                }
+
+    return None
+
+
+def _reconcile_report_cross_forms(
+    t_conn: sqlite3.Connection,
+    report_uid: int,
+    politician_map: Optional[Dict[str, str]] = None,
+) -> None:
     """Reconcile その2/その13 summary totals with その7/その15 details using deterministic identities."""
     f2_row = t_conn.execute("SELECT * FROM form_02_summary WHERE report_uid = ?", (report_uid,)).fetchone()
     f13_row = t_conn.execute("SELECT * FROM form_13_expense_summary WHERE report_uid = ?", (report_uid,)).fetchone()
@@ -1983,12 +3545,8 @@ def _reconcile_report_cross_forms(t_conn: sqlite3.Connection, report_uid: int) -
                 )
                 s2_don_ref = new_sub if (d_anon is not None and int(d_anon) > 0) else new_tot
 
-        if s2_don_ref != s7_sum:
-            cur_f2_flags = t_conn.execute("SELECT confidence_flags, job_id FROM form_02_summary WHERE report_uid = ?", (report_uid,)).fetchone()
-            if cur_f2_flags:
-                upd = _append_flag(cur_f2_flags["confidence_flags"], f"CROSS_FORM_DONATION_MISMATCH:s2={s2_don_ref},s7={s7_sum}")
-                t_conn.execute("UPDATE form_02_summary SET confidence_flags = ? WHERE report_uid = ?", (upd, report_uid))
-                t_conn.execute("UPDATE page_jobs SET needs_review = 1 WHERE job_id = ?", (cur_f2_flags["job_id"],))
+        # Category-level 5-check evaluation & CROSS_FORM_DONATION_*_MISMATCH flagging runs after Section C
+        # via reconcile_form02_and_form07_by_category() so inferred donor_category values are reflected.
 
     # --- B. その2/その13 <-> その15 Political Activity Expense Reconciliation ---
     f2_cur = t_conn.execute("SELECT * FROM form_02_summary WHERE report_uid = ?", (report_uid,)).fetchone()
@@ -2334,6 +3892,9 @@ def _reconcile_report_cross_forms(t_conn: sqlite3.Connection, report_uid: int) -
             ],
         )
 
+    reconcile_form02_and_form07_by_category(t_conn, report_uid)
+    verify_and_repair_diet_candidate_name(t_conn, report_uid, politician_map=politician_map)
+
     exp_src = f13_cur if f13_cur is not None else f2_cur
     if exp_src is not None:
         _reconcile_missing_table_categories(
@@ -2386,6 +3947,7 @@ def sync_batch_db_to_base_db(
         "skipped_zero_files": 0,
     }
     try:
+        politician_map = load_politician_name_map(t_conn)
         _copy_entities_to_base(b_conn, t_conn)
         pdf_rows_all = [dict(r) for r in b_conn.execute("SELECT * FROM pdf_files ORDER BY file_id").fetchall()]
         pdf_rows = []
@@ -2852,7 +4414,7 @@ def sync_batch_db_to_base_db(
                         _insert_detail_row(t_conn, form_no, report_uid, base_file_id, base_job_id, pno, r_idx, pr, now, page_category=page_cat, hint_prefecture=_hint_pref, address_resolver=address_resolver)
                         stats["detail_rows"] += 1
 
-            _reconcile_report_cross_forms(t_conn, report_uid)
+            _reconcile_report_cross_forms(t_conn, report_uid, politician_map=politician_map)
 
         t_conn.commit()
     finally:
