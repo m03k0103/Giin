@@ -30,6 +30,8 @@ if sys.platform == "win32":
         pass
 
 GIIN_ROOT = Path(__file__).resolve().parent.parent
+if str(GIIN_ROOT) not in sys.path:
+    sys.path.insert(0, str(GIIN_ROOT))
 DEFAULT_MT_TOWN_ZIP = GIIN_ROOT / "data" / "private" / "mt_town_all.csv.zip"
 DEFAULT_ABRG_DIR = GIIN_ROOT / "data" / "private" / "abr_geocoder"
 DEFAULT_NODE_EXE = DEFAULT_ABRG_DIR / "runtime" / "node-v22.23.5-win-x64" / "node.exe"
@@ -52,18 +54,11 @@ FALLBACK_PORT = 8063
 PRIMARY_CMD_PORT = 8143
 
 
+from pipeline.io_utils import atomic_write_text as _atomic_write_text_io
+
+
 def atomic_write_text(target: Path, content: str, retries: int = 6) -> None:
-    target.parent.mkdir(parents=True, exist_ok=True)
-    tmp = target.with_name(f"{target.name}.tmp")
-    tmp.write_text(content, encoding="utf-8")
-    for i in range(retries):
-        try:
-            os.replace(str(tmp), str(target))
-            return
-        except PermissionError:
-            if i == retries - 1:
-                raise
-            time.sleep(0.1 * (i + 1))
+    _atomic_write_text_io(target, content, retries=retries)
 
 
 def read_int_file(file_path: Path) -> Optional[int]:

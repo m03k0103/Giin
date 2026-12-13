@@ -37,54 +37,23 @@ _GIIN_ROOT = Path(__file__).resolve().parent.parent
 if str(_GIIN_ROOT) not in sys.path:
     sys.path.insert(0, str(_GIIN_ROOT))
 
-from build_r7_download_list import strip_pdf_noise
-import donor_name_normalizer as dnn
-import extract_prefecture_r7 as epr
-import member_name_db as mndb
-import political_funds_db as pfdb
+from giin import member_name_db as mndb
+from pipeline import domain as pfdb
+from pipeline import donor_normalizer as dnn
+from pipeline import org_matching as epr
 from pipeline.base_db import PREF_NAME_TO_CODE, _parse_pdf_metadata
 from pipeline.cleansing import AbrGeocoderResolver
 from pipeline.cleansing.loader import load_dictionary
 from pipeline.cleansing.name import clean_name
+from pipeline.core_etl import build_core
+from pipeline.domain import STD_7_ORG_CATEGORIES, strip_pdf_noise
 from pipeline.entity_id import LocalNtaCorporateResolver
+from pipeline.exporters import audit_ssot_and_public_db, export_donors_js, export_public_db
 from pipeline.extractor import NdlOcrEngine, _looks_like_usable_text
 from pipeline.forms import parse_son1_cover_structured
-from pipeline.core_etl import build_core
-from pipeline.exporters import audit_ssot_and_public_db, export_donors_js, export_public_db
-from pipeline.master_etl import sync_base_db_to_master_db
+from pipeline.io_utils import atomic_write_json as _atomic_write_json
+from pipeline.io_utils import utc_now_iso as _utc_now
 from run_batch import run_batch
-
-
-STD_7_ORG_CATEGORIES = frozenset(
-    {
-        "政党",
-        "政党の支部",
-        "政治資金団体",
-        "政治資金規正法第18条の2第1項の規定による政治団体",
-        "資金管理団体",
-        "国会議員関係政治団体",
-        "その他の政治団体",
-    }
-)
-
-
-def _utc_now() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def _atomic_write_json(path: Path, data: Any) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-    for attempt in range(4):
-        try:
-            os.replace(tmp, path)
-            return
-        except PermissionError:
-            if attempt < 3:
-                time.sleep(0.15 * (attempt + 1))
-            else:
-                raise
 
 
 def _norm_org_key(name: Optional[str]) -> str:
@@ -295,7 +264,10 @@ def select_pass1_core_pdfs(
     workers: int = 1,
 ) -> Dict[str, Any]:
     """Identify Stage-1 Core political org PDFs (parties, branches, Diet-member related) + all sibling parts."""
-    mdb = mndb.load_member_name_db(str(giin_root / "member_name_db.json"))
+    mdb_path = giin_root / "data" / "giin" / "member_name_db.json"
+    if not mdb_path.exists():
+        mdb_path = Path(mndb.DEFAULT_DB_PATH)
+    mdb = mndb.load_member_name_db(str(mdb_path))
     unambig_tokens = epr.build_unambiguous_member_tokens(mdb)
     party_kws = [re.sub(r"[\s\u3000]+", "", unicodedata.normalize("NFKC", kw)) for _, kws in pfdb.PARTY_MATCH_RULES for kw in kws]
 
@@ -521,102 +493,6 @@ def discover_pass2_hop1_pdfs(
     }
 
 
-def _audit_master_dbs(
-    private_db_path: str,
-    public_db_path: str,
-    expected_r6_reports: Optional[int] = None,
-    expected_pub_r6_reports: Optional[int] = None,
-) -> Dict[str, Any]:
-    pub = sqlite3.connect(public_db_path, timeout=30.0)
-    priv = sqlite3.connect(private_db_path, timeout=30.0)
-    try:
-        # 1. Privacy gate
-        for tbl in ("donors", "income_details", "expense_details"):
-            cols = {c[1] for c in pub.execute(f"PRAGMA table_info({tbl})").fetchall()}
-            leaked = cols & {"full_address", "payer_address", "payee_address", "private_address_key"}
-            if leaked:
-                raise AssertionError(f"[AUDIT-FAIL] Sensitive columns present in public.db {tbl}: {leaked}")
-        indiv_addr = pub.execute("SELECT COUNT(*) FROM donors WHERE donor_type='個人' AND TRIM(COALESCE(office_address,''))!=''").fetchone()[0]
-        if indiv_addr > 0:
-            raise AssertionError(f"[AUDIT-FAIL] Non-empty office_address on {indiv_addr} individual donors in public.db")
-
-        # 2. Canonical 7 org_category gate
-        ph = ",".join("?" for _ in STD_7_ORG_CATEGORIES)
-        non_std = pub.execute(
-            f"SELECT COUNT(*) FROM organizations WHERE org_category NOT IN ({ph})",
-            tuple(STD_7_ORG_CATEGORIES),
-        ).fetchone()[0]
-
-        # 3. R6 preservation & R7 summary
-        priv_by_fy = {
-            r[0]: int(r[1])
-            for r in priv.execute("SELECT fiscal_year, COUNT(*) FROM reports GROUP BY fiscal_year").fetchall()
-        }
-        if expected_r6_reports is not None and priv_by_fy.get("R6", 0) != expected_r6_reports:
-            raise AssertionError(
-                f"[AUDIT-FAIL] Private R6 count changed: expected={expected_r6_reports}, actual={priv_by_fy.get('R6', 0)}"
-            )
-        by_fy = {
-            r[0]: int(r[1])
-            for r in pub.execute("SELECT fiscal_year, COUNT(*) FROM reports GROUP BY fiscal_year").fetchall()
-        }
-        if expected_pub_r6_reports is not None and by_fy.get("R6", 0) != expected_pub_r6_reports:
-            raise AssertionError(
-                f"[AUDIT-FAIL] Public R6 count changed: expected={expected_pub_r6_reports}, actual={by_fy.get('R6', 0)}"
-            )
-
-        # 4. pdf_url integrity gate (never leak local paths into reports.pdf_url)
-        pdf_url_stats: Dict[str, Dict[str, int]] = {}
-        for label, conn_chk in (("private", priv), ("public", pub)):
-            leaked_url_cnt = int(
-                conn_chk.execute(
-                    "SELECT COUNT(*) FROM reports WHERE COALESCE(pdf_url,'') <> '' AND pdf_url NOT LIKE 'http%'"
-                ).fetchone()[0]
-            )
-            if leaked_url_cnt > 0:
-                raise AssertionError(
-                    f"[AUDIT-FAIL] Local path leaked into {label}.reports.pdf_url: {leaked_url_cnt}"
-                )
-            empty_url_cnt = int(
-                conn_chk.execute(
-                    "SELECT COUNT(*) FROM reports WHERE TRIM(COALESCE(pdf_url,'')) = ''"
-                ).fetchone()[0]
-            )
-            if empty_url_cnt > 0:
-                print(f"[AUDIT-WARN] {label}.reports has {empty_url_cnt} empty pdf_url row(s)", flush=True)
-            http_url_cnt = int(
-                conn_chk.execute(
-                    "SELECT COUNT(*) FROM reports WHERE pdf_url LIKE 'http%'"
-                ).fetchone()[0]
-            )
-            pdf_url_stats[label] = {
-                "http": http_url_cnt,
-                "empty": empty_url_cnt,
-                "non_http": leaked_url_cnt,
-            }
-
-        eid_cov = {
-            "organizations": pub.execute("SELECT COUNT(*), SUM(CASE WHEN TRIM(COALESCE(entity_id,''))!='' THEN 1 ELSE 0 END) FROM organizations").fetchone(),
-            "donors": pub.execute("SELECT COUNT(*), SUM(CASE WHEN TRIM(COALESCE(entity_id,''))!='' THEN 1 ELSE 0 END) FROM donors").fetchone(),
-            "income_details": pub.execute("SELECT COUNT(*), SUM(CASE WHEN TRIM(COALESCE(donor_entity_id,''))!='' THEN 1 ELSE 0 END) FROM income_details").fetchone(),
-            "expense_details": pub.execute("SELECT COUNT(*), SUM(CASE WHEN TRIM(COALESCE(payee_entity_id,''))!='' THEN 1 ELSE 0 END) FROM expense_details").fetchone(),
-        }
-        return {
-            "public_db_size_mb": round(os.path.getsize(public_db_path) / (1024 * 1024), 2),
-            "private_db_size_mb": round(os.path.getsize(private_db_path) / (1024 * 1024), 2),
-            "non_standard_org_category": int(non_std),
-            "private_reports_by_fy": priv_by_fy,
-            "reports_by_fy": by_fy,
-            "reports_pdf_url_stats": pdf_url_stats,
-            "income_details_count": int(pub.execute("SELECT COUNT(*) FROM income_details").fetchone()[0]),
-            "expense_details_count": int(pub.execute("SELECT COUNT(*) FROM expense_details").fetchone()[0]),
-            "entity_id_coverage": {k: {"total": int(v[0]), "populated": int(v[1] or 0)} for k, v in eid_cov.items()},
-        }
-    finally:
-        pub.close()
-        priv.close()
-
-
 def _select_curated_pilot_pdfs(
     records: List[Dict[str, Any]],
     pass1_all: List[str],
@@ -708,14 +584,13 @@ def main() -> None:
         raise FileNotFoundError(f"[FAIL-FAST] data.js not found: {pfdb.DEFAULT_DATA_JS}")
 
     prod_pub = _GIIN_ROOT / "data" / "political_funds_public.db"
-    prod_priv = _GIIN_ROOT / "data" / "private" / "political_funds_private.db"
     backup_dir = _GIIN_ROOT / "data" / "private" / "backup_pre_ssot"
     if is_pilot:
         master_pub = str(work_dir / "political_funds_public.db")
         donors_js = str(work_dir / "seijishikin_donors.js")
     else:
         backup_dir.mkdir(parents=True, exist_ok=True)
-        for src in (prod_priv, prod_pub):
+        for src in (prod_pub,):
             if src.exists():
                 dst = backup_dir / src.name
                 if not dst.exists():

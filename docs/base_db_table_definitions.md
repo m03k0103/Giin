@@ -1,40 +1,40 @@
-# 政治資金収支報告書 基本DBテーブル定義書 & 統合マスターDB変換アーキテクチャ設計
+# 政治資金収支報告書 基本DB・Single-SSoT テーブル定義書
 
-> 対象システム: 政治資金収支報告書 PDF バッチ抽出・基本DB・統合マスターDB パイプライン (`D:\dev\Giin`)  
+> 対象システム: 政治資金収支報告書 PDF バッチ抽出・基本DB (`base.db`) Single-SSoT パイプライン (`D:\dev\Giin`)  
 > 原票テンプレート: `Template/総務省.xlsx`（全 22 シート）・`Template/都道府県.xlsx`（全 21 シート）  
 > 関連ドキュメント:
+> - [`docs/ssot_architecture_and_er.md`](file:///d:/dev/Giin/docs/ssot_architecture_and_er.md)（3リポジトリ責務分離・データフロー図・ER図）
 > - [`docs/template_table_definitions.md`](file:///d:/dev/Giin/docs/template_table_definitions.md)（様式テンプレート列定義書）
-> - [`docs/pipeline_db_table_definitions.md`](file:///d:/dev/Giin/docs/pipeline_db_table_definitions.md)（現行汎用抽出 DB 6 テーブル & 統合マスター DB 11 テーブル定義書）
-> - [`pipeline/form_specs.json`](file:///d:/dev/Giin/pipeline/form_specs.json) / [`pipeline/forms.py`](file:///d:/dev/Giin/pipeline/forms.py) / [`political_funds_db.py`](file:///d:/dev/Giin/political_funds_db.py)
+> - [`pipeline/form_specs.json`](file:///d:/dev/Giin/pipeline/form_specs.json) / [`pipeline/forms.py`](file:///d:/dev/Giin/pipeline/forms.py) / [`pipeline/core_schema.py`](file:///d:/dev/Giin/pipeline/core_schema.py) / [`pipeline/core_etl.py`](file:///d:/dev/Giin/pipeline/core_etl.py) / [`pipeline/exporters.py`](file:///d:/dev/Giin/pipeline/exporters.py)
 
 ---
 
 ## 1. 全体アーキテクチャとデータベース層の責務
 
-### 1.1 データ処理フロー（PDF → 基本DB → 統合マスターDB → 利用アプリ）
+### 1.1 データ処理フロー（PDF → 単一 SSoT `base.db` → 匿名化公開出力 → 利用アプリ）
 
-政治資金収支報告書 PDF に記載・報告されたすべての項目を**複数年度かつ 1 年度複数分冊 PDF（例：`自由民主党本部（１／１１）`〜、`国民政治協会（１／２０）`〜、`北海道・日本共産党地区委員会(その1)〜(その3)` 等）を含めて欠落なく保持する「基本DB（Base DB）」**を上流の唯一的原票データストアとして配置する。下流の **統合マスターDB（非公開／公開二層）** は、基本DBの有効報告書（`base_reports`）から分析・可視化・公開に必要な項目を抜粋・集計・名寄せして生成するアーキテクチャを採用する。
+政治資金収支報告書 PDF に記載・報告されたすべての項目を**複数年度かつ 1 年度複数分冊 PDF（例：`自由民主党本部（１／１１）`〜、`国民政治協会（１／２０）`〜、`北海道・日本共産党地区委員会(その1)〜(その3)` 等）を含めて欠落なく保持する「基本DB（`base.db`）」**を単一の正本データストア（Single-SSoT）として配置する。従来存在した中間 `political_funds_private.db` は Drop 69 以降に廃止し、`base.db` 内に構築する **`core_*` 10 テーブル＋`entity_clusters`（1-hop クラスタ解決）** から **匿名化ビュー群 `v_public_*`（12 ビュー）** を経由して、公開 DB（`data/political_funds_public.db`）および Giin 向け `seijishikin_donors.js` を直接出力する。
 
 ```mermaid
 flowchart LR
-    PDF["収支報告書 PDF<br>(複数年度 / 総務省・47都道府県 / 1団体N分冊)"]
-    PIPE["Pipeline<br>(OCR / 様式パーサー / クレンジング / ABR / NTA 586万件 / 13桁ID)"]
-    BASE["基本DB (非公開・原票全項目保持)<br>data/private/political_funds_base.db<br>共通管理6テーブル + 全22様式テーブル"]
-    ETL["抜粋・集計・名寄せ・検算 ETL<br>(report_uid単位 / is_active=1)"]
-    PRIV["統合マスターDB (非公開)<br>data/private/political_funds_private.db<br>11テーブル (個人詳細住所あり)"]
-    PUB["統合マスターDB (公開)<br>data/political_funds_public.db<br>11テーブル (個人詳細住所3列物理除外) + 分析ビュー"]
-    APP["Giin / FundMesh"]
+    PDF["収支報告書 PDF (複数年度・総務省・47都道府県・N分冊)"]
+    PIPE["Pipeline (run_batch.py / OCR / クレンジング / ABR / NTA / 13桁ID)"]
+    BASE["base.db 原票層 (base_reports + pdf_files + page_jobs + 全22様式 + entities)"]
+    CORE["core_* 10テーブル + entity_clusters (pipeline/core_etl.py build_core)"]
+    VIEWS["v_public_* 12匿名化ビュー (payer_address / payee_address / private_address_key 物理除外)"]
+    PUB["公開成果物: data/political_funds_public.db (Git除外) + seijishikin_donors.js"]
+    APP["Giin / FundMesh (GIIN_DIR 契約)"]
 
-    PDF --> PIPE --> BASE --> ETL --> PRIV --> PUB --> APP
+    PDF --> PIPE --> BASE --> CORE --> VIEWS --> PUB --> APP
 ```
 
 ### 1.2 データベース層ごとの責務・配置パス・公開ポリシー
 
-| 層 | DB ファイル（標準パス） | 主な構成 | Git 管理 | 個人情報・機微情報ポリシー |
+| 層 | ファイル / オブジェクト（標準パス） | 主な構成 | Git 管理 | 個人情報・機微情報ポリシー |
 |:---|:---|:---|:---:|:---|
-| **基本DB** | `data/private/political_funds_base.db` | 共通管理・名寄せ基盤 **6 テーブル**（論理親 `base_reports` 含む）＋様式別 **22 テーブル**＋統合ビュー `v_base_report_summary` | 対象外<br>（`data/private/`） | **複数年度・全分冊・訂正/解散原票を非破壊保持**。個人詳細住所、`raw_text`、表紙の事務担当者氏名・電話番号、受付審査スタンプ、宣誓書押印、資産・借入・不動産詳細まで全量保持。 |
-| **統合マスターDB<br>（非公開）** | `data/private/political_funds_private.db` | 統合マスター **11 テーブル**＋分析ビュー | 対象外<br>（`data/private/`） | 基本DB（`is_active = 1`）から抜粋・集計・名寄せした分析用マスター。個人詳細住所（`donors.full_address`, `income_details.payer_address`, `expense_details.payee_address`）および `entities.private_address_key` を保持。 |
-| **統合マスターDB<br>（公開）** | `data/political_funds_public.db` | 公開 **11 テーブル**＋公開分析ビュー | 管理対象<br>（※将来 100MB 超過対応予定） | 非公開 DB から**個人詳細住所 3 列および `private_address_key` を物理除外**し、個人 `office_address` を空文字化した公開用 DB。`Giin` / `FundMesh` の単一ソース（SSoT）。 |
+| **Single-SSoT 正本（原票＋統合コア）** | `data/private/political_funds_base.db` | 共通管理・名寄せ基盤（`base_reports`, `pdf_files`, `page_jobs`, `extracted_rows`, `entities`, `entity_id_aliases`, `entity_clusters`, `unique_entity_redirects`）＋様式別 **22 テーブル**＋統合 **`core_*` 10 テーブル**＋公開用 **`v_public_*` 12 ビュー** | 対象外<br>（`data/private/`） | **複数年度・全分冊・訂正/解散原票および非公開連絡先を保持**。個人詳細住所、`private_address_key`、`raw_text`、事務担当者・押印・資産詳細まで全量保持。 |
+| **公開 DB（匿名化出力）** | `data/political_funds_public.db` | 公開 **12 テーブル**（`v_public_*` から `pipeline/exporters.py` により原子出力） | 対象外<br>（`100 MB` 超過・ローカル SSoT / Release 配布） | `v_public_*` 射影にて**個人詳細住所（`payer_address`, `payee_address`, `full_address`）および `private_address_key`・内部 `entity_id` を DDL 上から物理除外**し、個人 `office_address` を空文字化。`FundMesh` の単一入力ソース。 |
+| **Giin 寄附集計 JS** | `seijishikin_donors.js` | R7 寄附集計 `window.SEIJISHIKIN_DONORS` | 管理対象<br>（`< 25 MiB`） | `v_public_income_lines` 由来。`< 25 MiB` 制限内（約 `8.8 MiB`）。 |
 
 ### 1.3 SQLite 接続設定（PRAGMA）
 
@@ -69,7 +69,7 @@ flowchart LR
 | 列名 | データ型 | 制約 / デフォルト | 説明 |
 |:---|:---|:---|:---|
 | `report_uid` | `INTEGER` | `PRIMARY KEY AUTOINCREMENT` | **論理報告書 ID（全 22 様式の主連結キー）** |
-| `fiscal_year` | `TEXT` | `NOT NULL` | 対象会計年度（例: `令和6年`, `令和7年`） |
+| `fiscal_year` | `TEXT` | `NOT NULL` | 対象会計年度コード（例: `R6`, `R7`、Drop 68 にて和暦短縮コードへ統一） |
 | `pref_code` | `TEXT` | `NOT NULL DEFAULT '00'` | JIS 都道府県コード（`'00'`＝総務省、`'01'`..`'47'`＝都道府県選管） |
 | `jurisdiction_type` | `TEXT` | `NOT NULL DEFAULT 'national' CHECK (jurisdiction_type IN ('national', 'prefecture'))` | 届出先区分（`national` / `prefecture`） |
 | `report_group_key` | `TEXT` | `NOT NULL UNIQUE` | 分冊グルーピング一意キー：`"{fiscal_year}\|{pref_code}\|{normalized_org_key}\|{filing_type}\|{revision_no}"` |
@@ -910,47 +910,39 @@ LEFT JOIN form_13_expense_summary f13 ON f13.report_uid = r.report_uid;
 
 ---
 
-## 6. 基本DB → 統合マスターDB（非公開/公開二層）変換・抜粋・集計マッピング
+## 6. 基本DB → `core_*` Single-SSoT → `v_public_*` 匿名化ビュー／公開 DB マッピング
 
-統合マスター DB（[`political_funds_db.py`](file:///d:/dev/Giin/political_funds_db.py) 全 11 テーブル）は、基本DBの **`base_reports WHERE is_active = 1`** を起点に `report_uid` 単位で抜粋・集計・名寄せ生成される（複数年度が蓄積された場合は各年度がそのまま `reports.fiscal_year` に展開され、訂正版で `is_active = 0` にされた旧版は自動除外される）。
+`base.db` 内の SSoT コアテーブル（[`pipeline/core_schema.py`](file:///d:/dev/Giin/pipeline/core_schema.py) 定義の `core_*` 10 テーブル＋`entity_clusters`）は、[`pipeline/core_etl.py`](file:///d:/dev/Giin/pipeline/core_etl.py) の `build_core()` によって `base_reports WHERE is_active = 1` を起点に単一トランザクションで生成される。下流の `data/political_funds_public.db`（12 テーブル）は **`v_public_*`（12 ビュー）経由で [`pipeline/exporters.py`](file:///d:/dev/Giin/pipeline/exporters.py) の `export_public_db()` が生成**する。
 
-### 6.1 テーブル・カラム単位の対応マッピング
+### 6.1 テーブル・ビュー単位の対応マッピング
 
-| 統合マスターDB テーブル | 主な供給元（基本DB / 外部マスタ） | 抜粋・集計・変換ルール |
+| `core_*` (SSoT) → `public.db` テーブル | 主な供給元（基本DB / 外部マスタ） | 抜粋・集計・変換・匿名化ルール |
 |:---|:---|:---|
-| **`prefectures`** | 固定マスタ (`00` 総務省, `01..47` 都道府県) | 固定 48 レコード投入（基本DB依存なし） |
-| **`source_urls`** | 収集台帳 (`Reports/2025_download_list.csv` 等) ＋ `pdf_files.source_pdf_url` | 公表一覧 URL の台帳管理（`UNIQUE (pref_code, fiscal_year, target_url)`） |
-| **`parties`** | [`party_colors.js`](file:///d:/dev/Giin/party_colors.js) ＋ `political_funds_db.py` `PARTIES` | 政党略称・正式名・公式 HEX カラーを同期 |
-| **`politicians`** | `data.js`（国会議員マスタ）＋ 基本DB `entities` (`entity_type='politician'`) | `diet_member_id` で直結し、`entity_id` に `entities` の `M...` 13 桁 ID を付与 |
-| **`organizations`** | **基本DB `base_reports` (`is_active=1`)** ＋ **`form_01_cover`**（`report_uid` 結合） | ・`org_name` ← `COALESCE(NULLIF(form_01_cover.org_name_raw, ''), base_reports.org_name_listed)`<br>・`org_category` ← `form_01_cover` の 0/1 フラグ群（`is_fund_mgmt_org=1` / `is_diet_clause_1..3=1` / `is_cat_*=1`）から優先判定<br>・`law_clause` ← `is_diet_clause_1..3`, `is_diet_deemed` フラグ群から生成<br>・`representative_name` / `treasurer_name` ← `form_01_cover`（同一団体が複数年度ある場合は最新年度採用）<br>・`entity_id` ← `resolve_entity_id(COALESCE(f1.org_entity_id, r.org_entity_id))` |
-| **`organization_politician_links`** | **基本DB `base_reports` (`is_active=1`)** ＋ **`form_01_cover`** ＋ `politicians` ＋ `member_name_db` | `form_01_cover.diet_candidate_name`・`fund_mgmt_notifier_name`・`representative_name_raw` を議員マスタ・別名辞書と照合し、`base_reports.fiscal_year` ごとに多対多リンクを生成（`UNIQUE (org_id, politician_id, fiscal_year)`） |
-| **`organization_party_links`** | `organizations` (`org_category`, `org_name`) ＋ `organization_politician_links` ＋ `parties` | 議員紐づけ経由・団体区分・団体名ルール（`PARTY_MATCH_RULES`）で `org_id × party_id` の重複なし紐づけを生成 |
-| **`reports`** | **基本DB `v_base_report_summary`** (`WHERE is_active = 1`・`report_uid` 単位) ＋ `pdf_files` (`part_no = 1` 代表) | ・`org_id, fiscal_year` ← `organizations` × `base_reports.fiscal_year`（複数年度・複数分冊を 1 報告書 1 行へ統合）<br>・`pdf_url` / `local_pdf_path` ← 同一 `report_uid` の代表分冊（`ORDER BY part_no ASC LIMIT 1`）<br>・`carry_over_prev`, `income_current_year`, `total_income`, `total_expense`, `carry_over_next` ← `v_base_report_summary`<br>・`grant_expense_total` ← `v_base_report_summary.exp_grants`<br>・`grant_expense_itemized_total` ← 同一 `report_uid` 配下全分冊の `form_15[item_category='寄附・交付金', row_kind='detail']` + `form_16[row_kind='detail']` 合計<br>・`verified_status` / `*_reconcile_status` ← §5.2 突合結果および分冊完遂状態 |
-| **`donors`** | **基本DB `form_07_donations`** / **`form_05_grant_income`** / **`form_11_party_payments`**（`is_active=1` の `report_uid`、`row_kind='detail'`）＋ `entities` | ・**複数年度・全分冊横断 13 桁 ID 集約**: `resolve_entity_id(row.entity_id)` で推移解決した最新 ID ごとに `entities.canonical_name`, `prefecture`, `occupation` と統合し、`donor_key` を一意生成<br>・`full_address`（非公開のみ）← `row.cleaned_address`<br>・`office_address` ← 法人・政治団体のみ `row.cleaned_address`、個人は `''`（空文字） |
-| **`income_details`** | **基本DB `form_07_donations`**（主対象）、**`form_05_grant_income`**、**`form_11_party_payments`**（必要に応じ `form_08`）※ `report_uid` 経由で `is_active=1` かつ **`row_kind = 'detail'`** | ・全分冊 PDF に散在する明細を `report_uid` で束ねて該当 `reports.report_id` へ投入<br>・`donor_type` / `category` / `payer_name` / `payer_address`（非公開のみ）/ `payer_prefecture` / `payer_occupation` / `occupation_category` / `amount` / `transaction_date`<br>・`donor_entity_id` ← `resolve_entity_id(entity_id)` |
-| **`expense_details`** | **基本DB `form_14_ordinary_expenses`** (`'経常経費'`)、**`form_15_political_expenses`** (`'政治活動費'`)、**`form_16_grant_expenses`** (`'政治活動費'` 交付金)、＋ `v_base_report_summary` 差額補完 | ・全分冊 PDF に散在する `report_uid` 配下の **`WHERE row_kind = 'detail'`** のみ抜粋（`page_subtotal`/`total` 除外で二重計上防止）<br>・集約行: `row_kind = 'other_aggregate'` および §5.2 差額補完を `is_other_aggregate = 1` として投入<br>・`expense_group` / `category` / `sub_category` / `purpose` / `payee_name` / `payee_address`（非公開のみ）/ `recipient_org_id` / `payee_entity_id` |
+| **`core_prefectures` → `prefectures`** | 固定マスタ (`00` 総務省, `01..47` 都道府県) | 固定 48 レコード投入 |
+| **`core_source_urls` → `source_urls`** | 収集台帳 (`data/r7_pages.csv`, `Reports/*_download_list.csv`) ＋ `pdf_files.source_pdf_url` | 公表一覧 URL の台帳管理（`UNIQUE (pref_code, fiscal_year, target_url)`） |
+| **`core_parties` → `parties`** | [`party_colors.js`](file:///d:/dev/Giin/party_colors.js) ＋ [`pipeline/domain.py`](file:///d:/dev/Giin/pipeline/domain.py) `PARTIES` | 政党専用 `D` ID 採番・政党略称・正式名・公式 HEX カラーを同期 |
+| **`core_politicians` → `politicians`** | [`data.js`](file:///d:/dev/Giin/data.js)（国会議員マスタ）＋ `entities` (`entity_type='politician'`) | `diet_member_id` で直結し、`entity_id` に `M...` 13 桁 ID を付与（公開側は `unique_entity_id`） |
+| **`core_organizations` → `organizations`** | **`base_reports` (`is_active=1`)** ＋ **`form_01_cover`**（`report_uid` 結合） | ・`org_name` / 標準 7 区分 `org_category` / `law_clause` / 代表者・会計責任者・`source_pdf_name` を統合<br>・`entity_id` は `entity_clusters` 経由で公開側 `unique_entity_id` へ 1-hop 射影 |
+| **`core_org_politician_links` → `org_politician_links`** | **`base_reports` (`is_active=1`)** ＋ **`form_01_cover`** ＋ `data/giin/member_name_db.json` | 総務省 `index_meta` 最優先照合＋裏付け付きファジーガード（[`pipeline/org_matching.py`](file:///d:/dev/Giin/pipeline/org_matching.py)）により `fiscal_year` ごとにリンク生成 |
+| **`core_org_party_links` → `org_party_links`** | `core_organizations` ＋ `core_org_politician_links` ＋ `core_parties` | `is_headquarters` 判定・議員紐づけ経由・団体名ルール（`PARTY_MATCH_RULES`）で `org × party` を紐づけ |
+| **`core_reports` → `reports`** | **`v_base_report_summary`** (`is_active = 1`) ＋ `pdf_files` (`part_no = 1` 代表) | ・`fiscal_year` (`'R7'`) / `fiscal_year_label` (`'令和7年'`)・http(s) 限定 `pdf_url`・収支 5 項目・`verified_status`・交付金突合を統合<br>・`local_pdf_path` は `v_public_reports` で除外 |
+| **`core_income_lines` → `income_lines`** | `form_07_donations`, `form_05`, `form_06`, `form_08`, `form_09`, `form_11`（`row_kind = 'detail'` ほか）＋ `entities` | ・決定ハッシュ付き `line_uid`（[`pipeline/keys.py`](file:///d:/dev/Giin/pipeline/keys.py) `make_line_uid`）を採番<br>・全件へ空でない 13 桁 `donor_entity_id` を付与し、`v_public_income_lines` で `donor_unique_entity_id` へ 1-hop 解決・`payer_address` 物理除外・個人 `office_address` 空文字化を実施 |
+| **`core_expense_lines` → `expense_lines`** | `form_14_ordinary_expenses`, `form_15_political_expenses`, `form_16_grants_summary` ＋ `v_base_report_summary` 差額補完 | ・`row_kind='detail'` 抽出＋差額補完行（`is_other_aggregate = 1`）により総額整合<br>・`v_public_expense_lines` で `payee_unique_entity_id` / `recipient_org_unique_entity_id` へ 1-hop 解決・`payee_address` 物理除外・個人 `office_address` 空文字化を実施 |
+| **`v_public_entities` → `entities`** | `entities` JOIN `entity_clusters` | クラスタ代表 1 行を集約し、`private_address_key` と生 `entity_id` を物理除外、`entity_type='individual'` 以外の `occupation` を空文字化 |
+| **`v_public_unique_entity_redirects` → `unique_entity_redirects`** | `unique_entity_redirects` | Embedding ER（`merge_entities_cluster()`）等で統合された旧 `unique_entity_id` → 新 `unique_entity_id` の転送台帳を公開 |
 
-### 6.2 二層 DB 個人情報保護ルール & 基本DB限定保持項目
+### 6.2 個人情報保護ルール & 基本DB限定保持項目
 
-1. **非公開統合 DB → 公開統合 DB の物理除外（既存規約維持）**:
-   - `build_ddl_script(include_private_columns=False)` により、`political_funds_public.db` では **`donors.full_address`・`income_details.payer_address`・`expense_details.payee_address`・`entities.private_address_key` の 4 列を DDL 上から物理的に除外**する。
-   - `donors.office_address`・`income_details.office_address`・`expense_details.office_address` は `donor_type = '個人'` / `recipient_type = '個人'` の場合 `''`（空文字）とし、法人・政治団体の事務所所在地のみ格納する。
-2. **基本DBにのみ保持し統合マスターDBへは抜粋しない項目**:
+1. **匿名化ゲート（`v_public_*` → `political_funds_public.db`）**:
+   - `PUBLIC_VIEWS_DDL` により、公開 DB では **`core_income_lines.payer_address`・`core_expense_lines.payee_address`・`entities.private_address_key`・`core_reports.local_pdf_path`・内部用 `entity_id` を DDL 上から物理除外**する。
+   - `income_lines.office_address`・`expense_lines.office_address` は `donor_type = '個人'` / `recipient_type = '個人'` の場合 `''`（空文字）とし、法人・政治団体の事務所所在地のみ格納する。
+2. **基本DBにのみ保持し `core_*`／公開 DB へは抜粋しない項目**:
    - 表紙（`form_01_cover`）の `clerk_name_raw`（事務担当者氏名）、`phone_number_raw`（電話番号）、`admin_stamps_json`（選管受付スタンプ）、指定/特例適用期間詳細。
    - 論理管理上の非採用版（`base_reports.is_active = 0` の訂正前旧版）および分冊別メタ（`pdf_files.part_no`, `part_label`）。
    - 明細テーブルの小計行（`row_kind = 'page_subtotal'`）・合計行（`row_kind = 'total'`）・行生テキスト（`raw_text`）・OCR 信頼度（`confidence`, `confidence_flags`）。
-   - `form_04_loans`（借入金詳細）、`form_08_donation_mediation`（集めた期間等）、`form_12_party_mediation`、`form_17`〜`form_19`（資産・不動産利用詳細）、`form_20_oath`（押印有無・添付確認詳細）、`form_1015`（徴し難かった事情）、`form_1016`（振込明細目的書）。※これらは将来の分析機能拡張や証憑監査時に基本DBから直接参照・再集計する。
+   - `form_04_borrowing_income`（借入金詳細）、`form_08_mediation_donations`（集めた期間等）、`form_17`〜`form_19`（資産・不動産利用詳細）、`form_20_oath`（押印有無・添付確認詳細）、`form_1015` / `form_1016`。
 
-### 6.3 公開統合 DB 分析ビューへの到達経路
+### 6.3 下流アプリからの利用契約（`FundMesh` / `Giin`）
 
-公開統合 DB（`data/political_funds_public.db`）の主要分析ビュー（[`political_funds_db.py`](file:///d:/dev/Giin/political_funds_db.py#L496-L750)）は、上記 6.1 の抜粋・集計結果を経由して以下の経路で基本DBと接続される。
-
-| 公開 DB 分析ビュー | 参照元統合テーブル | 実質的な基本DB原票供給元 |
-|:---|:---|:---|
-| `v_politician_yearly_summary` | `politicians`, `organization_politician_links`, `organizations`, `reports`, `prefectures` | `base_reports` ＋ `form_01_cover` ＋ `v_base_report_summary` |
-| `v_organization_report_overview` | `organizations`, `prefectures`, `reports`, `organization_politician_links`, `politicians` | `base_reports` ＋ `form_01_cover` ＋ `v_base_report_summary` |
-| `v_donor_politician_totals` | `income_details`, `donors`, `reports`, `organizations`, `organization_politician_links`, `politicians` | `base_reports` 配下の `form_07` / `form_05` / `form_11` ＋ `entities` |
-| `v_politician_donor_stats` | `v_donor_politician_totals` | 同上（年度別・ユニーク人数・総額・平均寄附額集計） |
-| `v_grant_reconciliation` | `reports`, `organizations`, `expense_details` | `v_base_report_summary.exp_grants` vs `form_15` / `form_16` 明細集計 |
-| `v_org_fund_flows` | `income_details`, `expense_details`, `reports`, `organizations` | 収入系（`form_05`/`07`/`11`）＋支出系（`form_14`/`15`/`16`）＋差額集約 |
-| `v_organization_party_politician_links` | `organizations`, `organization_party_links`, `parties`, `organization_politician_links`, `politicians` | `form_01_cover` ＋ 政党・議員紐づけルール |
+- **`FundMesh`**: `GIIN_DIR` 経由で `data/political_funds_public.db`（上記 12 テーブル：`entities`, `organizations`, `politicians`, `parties`, `reports`, `income_lines`, `expense_lines`, `org_politician_links`, `org_party_links`, `unique_entity_redirects`, `prefectures`, `source_urls`）および `party_colors.js` のみを片方向読取し、静的空間タイル（`< 25 MiB`）および Compact D1 へ出力する。
+- **`Giin`**: [`pipeline/exporters.py`](file:///d:/dev/Giin/pipeline/exporters.py) の `export_donors_js()` により `v_public_income_lines` から `seijishikin_donors.js`（`< 25 MiB`）を生成・配信する。

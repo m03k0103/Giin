@@ -127,7 +127,7 @@
 2. **未確定 PDF の目視補正と再ビルド**:
    - `partial` / `unverified` が残った場合は自動出力された `seijishikin_reports/<公開ID>/review_pending.json` および `review_sheet_*.png` を目視確認し、`seijishikin_overrides/<公開ID>.json` へ会計恒等式検証済みの確定値を記録した上で `--rebuild-only` を実行する（100% 検算確定を必須とする）。
 3. **検証・公開**:
-   - `python testing/run_test_suite.py`（Gate 1〜4）・`python -m unittest testing/test_seijishikin.py -v` およびブラウザ実画面確認を実施した上でコミット・プッシュする。`seijishikin_reports/` は絶対に Git 管理へ含めないこと。
+   - `python testing/run_test_suite.py`（Gate 1〜4、`--scope giin` / `--scope dp` で領域別実行可能）・`python -m unittest testing/giin/test_seijishikin.py -v` およびブラウザ実画面確認を実施した上でコミット・プッシュする。`seijishikin_reports/` は絶対に Git 管理へ含めないこと。
 
 ---
 

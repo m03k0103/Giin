@@ -131,8 +131,7 @@ def _resolve_default_cli_paths(abrg_dir: str = DEFAULT_ABRG_DIR) -> Optional[Lis
     return None
 
 
-def _utc_now() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+from ..io_utils import utc_now_iso as _utc_now
 
 
 @dataclass

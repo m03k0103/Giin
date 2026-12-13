@@ -26,13 +26,13 @@ import os
 import sys
 import time
 
-from download_seijishikin import DEFAULT_DELAY, extract_release_id_from_url, run_crawler, validate_delay
-from extract_seijishikin_finance import (
+from giin.soumu_crawler import DEFAULT_DELAY, extract_release_id_from_url, run_crawler, validate_delay
+from giin.finance_summary import (
     DEFAULT_OVERRIDES_DIR,
     DEFAULT_SUMMARY_JS,
     extract_all_finance,
 )
-from map_seijishikin_members import (
+from giin.member_mapper import (
     DEFAULT_DB_PATH,
     DEFAULT_OUT_CSV,
     DEFAULT_OUT_JSON,

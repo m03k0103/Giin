@@ -363,19 +363,7 @@ def render_table_definitions_md(spec_bundle: Dict[str, Any]) -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
-def _atomic_write_text(path: Path, content: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    with open(tmp_path, "w", encoding="utf-8", newline="\n") as f:
-        f.write(content)
-    for attempt in range(5):
-        try:
-            os.replace(tmp_path, path)
-            return
-        except PermissionError:
-            if attempt == 4:
-                raise
-            time.sleep(0.1 * (attempt + 1))
+from pipeline.io_utils import atomic_write_text as _atomic_write_text
 
 
 def main() -> int:

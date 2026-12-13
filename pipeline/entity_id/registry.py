@@ -7,14 +7,11 @@ import sqlite3
 from typing import Any, Dict, List, Optional, Tuple
 import unicodedata
 
+from ..io_utils import utc_now_iso as _utc_now
 from .resolver import CorporateNumberResolverProtocol
 from .validator import classify_entity_id, is_valid_corporate_number, is_valid_entity_id
 
 ENTITY_PREFIXES = ("D", "U", "M", "P")
-
-
-def _utc_now() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def init_entity_schema(conn: sqlite3.Connection, is_private: bool = True) -> None:

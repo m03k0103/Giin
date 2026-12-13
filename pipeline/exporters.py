@@ -7,11 +7,10 @@ from pathlib import Path
 import sqlite3
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-import political_funds_db as pfdb
-
 from . import keys
 from .core_schema import PUBLIC_DB_DDL, STD_7_ORG_CATEGORIES
 from .entity_id.validator import is_valid_entity_id
+from .io_utils import safe_replace as _safe_replace
 
 _SENSITIVE_COLUMNS = frozenset({"full_address", "payer_address", "payee_address", "private_address_key", "entity_id"})
 
@@ -31,9 +30,7 @@ _EXPORT_TABLE_MAP: Tuple[Tuple[str, str], ...] = (
 )
 
 
-def _safe_replace(tmp_path: str, dst_path: str) -> None:
-    os.makedirs(os.path.dirname(os.path.abspath(dst_path)), exist_ok=True)
-    os.replace(tmp_path, dst_path)
+# _safe_replace imported from .io_utils
 
 
 def export_public_db(core_db_path: str, out_db_path: str) -> Dict[str, Any]:

@@ -12,9 +12,7 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 import pypdfium2 as pdfium
 
-
-def _utc_now() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+from .io_utils import utc_now_iso as _utc_now
 
 
 def _fmt_duration(seconds: float) -> str:
