@@ -3911,8 +3911,13 @@ def sync_batch_db_to_base_db(
     address_resolver: Optional[Any] = None,
     forms_mode: str = "all",
     skip_zero_activity: bool = False,
+    commit_batch_size: int = 50,
 ) -> Dict[str, Any]:
     """Populate/update normalized Base DB (all 22 form tables + v_base_report_summary) from batch DB."""
+    commit_batch_size = int(commit_batch_size)
+    if commit_batch_size < 1:
+        raise ValueError(f"commit_batch_size must be >= 1, got {commit_batch_size}")
+
     is_fundmesh_mode = (forms_mode or "all").strip().lower() == "fundmesh"
     b_conn = sqlite3.connect(batch_db_path, timeout=30.0)
     b_conn.row_factory = sqlite3.Row
@@ -3927,10 +3932,16 @@ def sync_batch_db_to_base_db(
         "fixed_forms": 0,
         "detail_rows": 0,
         "skipped_zero_files": 0,
+        "commits": 0,
     }
     try:
+        def _commit_batch() -> None:
+            t_conn.commit()
+            stats["commits"] += 1
+
         politician_map = load_politician_name_map(t_conn)
         _copy_entities_to_base(b_conn, t_conn)
+        _commit_batch()
         pdf_rows_all = [dict(r) for r in b_conn.execute("SELECT * FROM pdf_files ORDER BY file_id").fetchall()]
         pdf_rows = []
         for pf in pdf_rows_all:
@@ -3942,7 +3953,7 @@ def sync_batch_db_to_base_db(
 
         # Group batch files by logical report_uid (supporting multi-part PDFs ordered by part_no, file_id)
         grouped_files: Dict[int, Tuple[Dict[str, Any], List[Tuple[Dict[str, Any], Dict[str, Any]]]]] = {}
-        for pf in pdf_rows:
+        for p_idx, pf in enumerate(pdf_rows, start=1):
             fname = pf.get("file_name") or Path(pf["file_path"]).name
             meta = _parse_pdf_metadata(fname, sibling_stems=sibling_stems)
             row_rep = t_conn.execute(
@@ -3997,20 +4008,25 @@ def sync_batch_db_to_base_db(
             pf_entry = dict(pf)
             pf_entry["_base_file_id"] = base_file_id
             grouped_files.setdefault(report_uid, (meta, []))[1].append((meta, pf_entry))
+            if p_idx % commit_batch_size == 0:
+                _commit_batch()
+        if len(pdf_rows) % commit_batch_size != 0:
+            _commit_batch()
 
         from . import forms as _forms_mod
         import time as _time_mod
 
         total_reports_sync = len(grouped_files)
         t_base_sync = _time_mod.perf_counter()
+        log_interval = max(commit_batch_size, 50)
         for r_idx, report_uid in enumerate(sorted(grouped_files.keys()), start=1):
-            if total_reports_sync >= 200 and (r_idx % 200 == 0 or r_idx == total_reports_sync):
+            if total_reports_sync >= log_interval and (r_idx % log_interval == 0 or r_idx == total_reports_sync):
                 el_b = max(0.01, _time_mod.perf_counter() - t_base_sync)
                 eta_b = ((total_reports_sync - r_idx) / (r_idx / el_b)) if r_idx > 0 else 0.0
                 print(
                     f"[BASE_DB] {r_idx:,}/{total_reports_sync:,} ({r_idx * 100.0 / total_reports_sync:.1f}%) "
                     f"reports={stats['reports']:,} detail_rows={stats['detail_rows']:,} "
-                    f"elapsed={el_b:.1f}s eta={eta_b:.1f}s",
+                    f"commits={stats['commits']:,} elapsed={el_b:.1f}s eta={eta_b:.1f}s",
                     flush=True,
                 )
             _rep_meta, file_pairs = grouped_files[report_uid]
@@ -4397,8 +4413,14 @@ def sync_batch_db_to_base_db(
                         stats["detail_rows"] += 1
 
             _reconcile_report_cross_forms(t_conn, report_uid, politician_map=politician_map)
+            if r_idx % commit_batch_size == 0:
+                _commit_batch()
 
-        t_conn.commit()
+        if total_reports_sync % commit_batch_size != 0:
+            _commit_batch()
+    except Exception:
+        t_conn.rollback()
+        raise
     finally:
         b_conn.close()
         t_conn.close()

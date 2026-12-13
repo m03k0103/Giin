@@ -384,8 +384,12 @@ def run_batch(
     workers: int = 1,
     forms_mode: str = "all",
     son2_zero_skip: bool = False,
+    commit_batch_size: int = 50,
 ) -> Dict[str, int]:
     """Execute resumable per-page PDF extraction batch with graceful shutdown and optional multi-worker parallel OCR."""
+    commit_batch_size = int(commit_batch_size)
+    if commit_batch_size < 1:
+        raise ValueError(f"commit_batch_size must be >= 1, got {commit_batch_size}")
     local_stop = stop_event or threading.Event()
     mp_ctx = multiprocessing.get_context("spawn")
     mp_stop = mp_ctx.Event() if (workers > 1 and ocr_engine is None) else None
@@ -441,6 +445,7 @@ def run_batch(
                 conn,
                 pdf_dir=pdf_dir if pdf_list is None else None,
                 pdf_paths=pdf_list,
+                chunk_size=commit_batch_size,
             )
             print(f"[SCAN] Registered/updated files={reg_files}, new page jobs={new_jobs}.", flush=True)
 
@@ -614,6 +619,7 @@ def run_batch(
                     address_resolver=active_addr_resolver,
                     forms_mode=forms_mode,
                     skip_zero_activity=son2_zero_skip,
+                    commit_batch_size=commit_batch_size,
                 )
                 summary["base_db_reports"] = bstats.get("reports", 0)
                 summary["base_db_fixed_forms"] = bstats.get("fixed_forms", 0)
@@ -720,6 +726,12 @@ def main() -> None:
         default=None,
         help="Optional output directory to export all Base DB tables & view as 2-row header CSVs",
     )
+    parser.add_argument(
+        "--commit-batch-size",
+        type=int,
+        default=50,
+        help="Number of files/reports per SQLite commit batch (default: 50)",
+    )
     args = parser.parse_args()
     if not args.pdf_dir and not args.pdf_list:
         parser.error("Either --pdf-dir or --pdf-list must be specified.")
@@ -746,6 +758,7 @@ def main() -> None:
         export_base_csv_dir=args.export_base_csv_dir,
         forms_mode=args.forms_mode,
         son2_zero_skip=args.son2_zero_skip,
+        commit_batch_size=args.commit_batch_size,
     )
     if summary.get("interrupted"):
         sys.exit(130)

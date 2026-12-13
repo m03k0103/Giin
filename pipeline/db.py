@@ -204,11 +204,15 @@ def register_pdf_files(
     conn: sqlite3.Connection,
     pdf_dir: Optional[str] = None,
     pdf_paths: Optional[Iterable[str]] = None,
+    chunk_size: int = 50,
 ) -> Tuple[int, int]:
     """Scan pdf_dir or explicit pdf_paths and register per-page jobs idempotently.
 
     Returns (new_or_updated_files, new_page_jobs_created).
     """
+    chunk_size = int(chunk_size)
+    if chunk_size < 1:
+        raise ValueError(f"chunk_size must be >= 1, got {chunk_size}")
     resolved_paths: List[Path] = []
     if pdf_paths is not None:
         seen_abs = set()
@@ -242,7 +246,6 @@ def register_pdf_files(
         for r in conn.execute("SELECT file_id, file_path, file_hash, total_pages FROM pdf_files").fetchall()
     }
 
-    chunk_size = 200
     for start in range(0, total_files, chunk_size):
         chunk_paths = resolved_paths[start : start + chunk_size]
         prepared: List[Tuple[str, str, int, Optional[Tuple[int, str, int]]]] = []
