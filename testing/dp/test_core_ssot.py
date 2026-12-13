@@ -22,7 +22,7 @@ from pipeline.entity_id.registry import (
     resolve_unique_entity_id,
     sync_clusters_from_entities,
 )
-from pipeline.exporters import audit_ssot_and_public_db, export_donors_js, export_public_db
+from pipeline.exporters import audit_ssot_and_public_db, export_donors_js, export_public_db, export_summary_js
 
 
 class _StubAddrResolver:
@@ -271,6 +271,16 @@ class TestCoreSsot(unittest.TestCase):
                 conn.close()
 
             export_public_db(base_db, pub_db)
+            summary_js = str(tdir / "summary.js")
+            summary_info = export_summary_js(base_db, summary_js, fiscal_years=("R7",))
+            self.assertEqual(summary_info["available_years"], ["令和7年"])
+            self.assertEqual(summary_info["matched_member_count"], 1)
+            self.assertEqual(summary_info["matched_org_count"], 1)
+            summary_payload = json.loads(Path(summary_js).read_text(encoding="utf-8").split("=", 1)[1].rstrip(";\r\n "))
+            self.assertEqual(summary_payload["by_member_id"]["001"]["total_income"], 200000)
+            self.assertEqual(summary_payload["by_member_id"]["001"]["total_expenditure"], 120000)
+            self.assertEqual(summary_payload["by_member_id"]["001"]["orgs"][0]["source_url"], "https://example.com/hayashi.pdf")
+
             donors_info = export_donors_js(base_db, donors_js, fiscal_year="R7")
             self.assertEqual(donors_info["available_years"], ["令和7年"])
             self.assertEqual(donors_info["donor_count"], 2)
@@ -288,6 +298,87 @@ class TestCoreSsot(unittest.TestCase):
             self.assertNotEqual(hq_row[0], hq_row[1])
             self.assertEqual(hq_row[2], 1)
             chk.close()
+
+    def test_export_summary_js_excludes_party_hq_and_includes_prefecture(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tdir = Path(td)
+            base_db = str(tdir / "base.db")
+            summary_js = str(tdir / "seijishikin_summary.js")
+            conn = sqlite3.connect(base_db)
+            try:
+                init_base_db_schema(conn)
+                init_core_schema(conn)
+                conn.execute("INSERT INTO core_prefectures VALUES ('00', '総務省（全国）', '全国'), ('35', '山口県', '中国')")
+                pol_eid = register_or_get_entity(
+                    conn, entity_type="politician", canonical_name="林 芳正", entity_key="林芳正", diet_member_id="001", prefecture="山口県"
+                )
+                party_eid = register_or_get_entity(
+                    conn, entity_type="party", canonical_name="自由民主党", entity_key="自由民主党", pref_code="00"
+                )
+                org_hq = register_or_get_entity(
+                    conn, entity_type="political_org", canonical_name="自由民主党本部", entity_key="自由民主党本部", pref_code="00"
+                )
+                org_nat = register_or_get_entity(
+                    conn, entity_type="political_org", canonical_name="林芳正政経会", entity_key="林芳正政経会", pref_code="00"
+                )
+                org_pref = register_or_get_entity(
+                    conn, entity_type="political_org", canonical_name="自由民主党山口県第三選挙区支部", entity_key="自由民主党山口県第三選挙区支部", pref_code="35"
+                )
+                sync_clusters_from_entities(conn)
+                conn.execute("INSERT INTO core_parties VALUES (?, '自民', '自由民主党', '#D32F2F')", (party_eid,))
+                conn.execute(
+                    "INSERT INTO core_politicians(entity_id, diet_member_id, name, house, party, pref_code) VALUES (?, '001', '林 芳正', '衆議院', '自民', '35')",
+                    (pol_eid,),
+                )
+                conn.execute(
+                    "INSERT INTO core_organizations(entity_id, org_name, org_category, pref_code) VALUES (?, '自由民主党本部', '政党', '00')",
+                    (org_hq,),
+                )
+                conn.execute(
+                    "INSERT INTO core_organizations(entity_id, org_name, org_category, pref_code) VALUES (?, '林芳正政経会', '資金管理団体', '00')",
+                    (org_nat,),
+                )
+                conn.execute(
+                    "INSERT INTO core_organizations(entity_id, org_name, org_category, pref_code) VALUES (?, '自由民主党山口県第三選挙区支部', '政党の支部', '35')",
+                    (org_pref,),
+                )
+                conn.execute(
+                    "INSERT INTO core_org_party_links(org_entity_id, party_entity_id, is_headquarters) VALUES (?, ?, 1)",
+                    (org_hq, party_eid),
+                )
+                for org_eid in (org_hq, org_nat, org_pref):
+                    conn.execute(
+                        "INSERT INTO core_org_politician_links(org_entity_id, politician_entity_id, fiscal_year, is_primary) VALUES (?, ?, 'R7', 1)",
+                        (org_eid, pol_eid),
+                    )
+                conn.execute(
+                    "INSERT INTO core_reports(report_uid, org_entity_id, fiscal_year, fiscal_year_label, income_current_year, total_expense, verified_status, pdf_url) VALUES (1, ?, 'R7', '令和7年', 99999999, 88888888, 'exact', 'https://example.com/hq.pdf')",
+                    (org_hq,),
+                )
+                conn.execute(
+                    "INSERT INTO core_reports(report_uid, org_entity_id, fiscal_year, fiscal_year_label, income_current_year, total_expense, verified_status, pdf_url) VALUES (2, ?, 'R7', '令和7年', 1000000, 400000, 'exact', 'https://example.com/nat.pdf')",
+                    (org_nat,),
+                )
+                conn.execute(
+                    "INSERT INTO core_reports(report_uid, org_entity_id, fiscal_year, fiscal_year_label, income_current_year, total_expense, verified_status, pdf_url) VALUES (3, ?, 'R7', '令和7年', 2500000, 1100000, 'exact', 'C:\\\\local\\\\leak.pdf')",
+                    (org_pref,),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+
+            info = export_summary_js(base_db, summary_js)
+            self.assertEqual(info["matched_member_count"], 1)
+            self.assertEqual(info["matched_org_count"], 2)
+            payload = json.loads(Path(summary_js).read_text(encoding="utf-8").split("=", 1)[1].rstrip(";\r\n "))
+            m001 = payload["by_member_id"]["001"]
+            self.assertEqual(m001["org_count"], 2)
+            self.assertEqual(m001["total_income"], 3500000)
+            self.assertEqual(m001["total_expenditure"], 1500000)
+            self.assertEqual([o["org_name"] for o in m001["orgs"]], ["林芳正政経会", "自由民主党山口県第三選挙区支部"])
+            self.assertEqual(m001["orgs"][0]["source_url"], "https://example.com/nat.pdf")
+            # Non-http local path in pdf_url must be sanitized to ''
+            self.assertEqual(m001["orgs"][1]["source_url"], "")
 
 
 if __name__ == "__main__":

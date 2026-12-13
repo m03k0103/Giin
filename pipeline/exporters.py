@@ -1,15 +1,20 @@
 # -*- coding: utf-8 -*-
 """Exporters and security/integrity auditors from SSoT base.db -> political_funds_public.db & seijishikin_donors.js."""
 
+import argparse
+from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
+import re
 import sqlite3
-from typing import Any, Dict, List, Optional, Set, Tuple
+import sys
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 from . import keys
 from .core_schema import PUBLIC_DB_DDL, STD_7_ORG_CATEGORIES
 from .entity_id.validator import is_valid_entity_id
+from .io_utils import atomic_write_text as _atomic_write_text
 from .io_utils import safe_replace as _safe_replace
 
 _SENSITIVE_COLUMNS = frozenset({"full_address", "payer_address", "payee_address", "private_address_key", "entity_id"})
@@ -186,6 +191,172 @@ def export_donors_js(
     }
 
 
+def _fiscal_year_sort_key(fy_code: str) -> Tuple[int, str]:
+    m = re.search(r"(\d+)", str(fy_code or ""))
+    return (int(m.group(1)) if m else 0, str(fy_code or ""))
+
+
+def export_summary_js(
+    core_db_path: str,
+    out_js_path: str,
+    fiscal_years: Optional[Sequence[str]] = None,
+) -> Dict[str, Any]:
+    """Export window.SEIJISHIKIN_DATA JS directly from SSoT base.db v_public_* views (national + 47 prefectures, excluding party HQ)."""
+    if not os.path.exists(core_db_path):
+        raise FileNotFoundError(f"SSoT core DB not found: {core_db_path}")
+
+    target_fys: Optional[Set[str]] = None
+    if fiscal_years is not None:
+        target_fys = {keys.fiscal_year_code(fy) for fy in fiscal_years if str(fy or "").strip()}
+
+    conn = sqlite3.connect(f"file:{os.path.abspath(core_db_path)}?mode=ro", uri=True, timeout=60.0)
+    conn.row_factory = sqlite3.Row
+    try:
+        rows = conn.execute(
+            """
+            SELECT
+                r.report_uid,
+                r.fiscal_year,
+                r.fiscal_year_label,
+                r.income_current_year,
+                r.total_expense,
+                r.verified_status,
+                r.source_pdf_name,
+                r.pdf_url,
+                o.unique_entity_id AS org_uid,
+                o.org_name,
+                o.org_category,
+                o.pref_code,
+                p.diet_member_id
+            FROM v_public_reports r
+            JOIN v_public_organizations o ON o.unique_entity_id = r.org_unique_entity_id
+            JOIN v_public_org_politician_links opl
+              ON opl.org_unique_entity_id = o.unique_entity_id
+             AND (opl.fiscal_year = r.fiscal_year OR opl.fiscal_year = '')
+            JOIN v_public_politicians p ON p.unique_entity_id = opl.politician_unique_entity_id
+            WHERE COALESCE(p.diet_member_id, '') != ''
+              AND o.org_category != '政党'
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM v_public_org_party_links pl
+                  WHERE pl.org_unique_entity_id = o.unique_entity_id
+                    AND pl.is_headquarters = 1
+              )
+            ORDER BY r.fiscal_year DESC, p.diet_member_id ASC, o.pref_code ASC, o.org_name ASC, r.report_uid ASC
+            """
+        ).fetchall()
+    finally:
+        conn.close()
+
+    by_fy_member_rows: Dict[str, Dict[str, List[Tuple[str, Dict[str, Any]]]]] = {}
+    seen_keys: Set[Tuple[str, str, str, int]] = set()
+    fy_labels: Dict[str, str] = {}
+
+    for r in rows:
+        fy_code = keys.fiscal_year_code(str(r["fiscal_year"] or ""))
+        if target_fys is not None and fy_code not in target_fys:
+            continue
+        mid = str(r["diet_member_id"] or "").strip()
+        org_uid = str(r["org_uid"] or "").strip()
+        rep_uid = int(r["report_uid"])
+        dedup_key = (fy_code, mid, org_uid, rep_uid)
+        if dedup_key in seen_keys:
+            continue
+        seen_keys.add(dedup_key)
+
+        fy_labels[fy_code] = str(r["fiscal_year_label"] or "").strip() or keys.fiscal_year_label(fy_code)
+        raw_url = str(r["pdf_url"] or "").strip()
+        safe_url = raw_url if raw_url.startswith(("http://", "https://")) else ""
+        org_entry = {
+            "org_name": str(r["org_name"] or ""),
+            "pref_code": str(r["pref_code"] or "00"),
+            "org_category": str(r["org_category"] or ""),
+            "income": int(r["income_current_year"] or 0),
+            "expenditure": int(r["total_expense"] or 0),
+            "verified": str(r["verified_status"] or ""),
+            "pdf_filename": str(r["source_pdf_name"] or ""),
+            "source_url": safe_url,
+        }
+        by_fy_member_rows.setdefault(fy_code, {}).setdefault(mid, []).append((org_uid, org_entry))
+
+    if not by_fy_member_rows:
+        fallback_fy = sorted(target_fys, key=_fiscal_year_sort_key, reverse=True)[0] if target_fys else "R7"
+        by_fy_member_rows[fallback_fy] = {}
+        fy_labels[fallback_fy] = keys.fiscal_year_label(fallback_fy)
+
+    jst = timezone(timedelta(hours=9))
+    now_iso = datetime.now(jst).isoformat(timespec="seconds")
+    ordered_fys = sorted(by_fy_member_rows.keys(), key=_fiscal_year_sort_key, reverse=True)
+
+    years_map: Dict[str, Dict[str, Any]] = {}
+    available_years: List[str] = []
+    for fy_code in ordered_fys:
+        fy_label = fy_labels[fy_code]
+        available_years.append(fy_label)
+        member_rows = by_fy_member_rows[fy_code]
+        by_member_id: Dict[str, Dict[str, Any]] = {}
+        distinct_orgs: Set[str] = set()
+        for mid in sorted(member_rows.keys()):
+            items = member_rows[mid]
+            orgs_out: List[Dict[str, Any]] = []
+            tot_inc = 0
+            tot_exp = 0
+            for org_uid, org_entry in items:
+                distinct_orgs.add(org_uid)
+                orgs_out.append(org_entry)
+                tot_inc += int(org_entry["income"])
+                tot_exp += int(org_entry["expenditure"])
+            by_member_id[mid] = {
+                "total_income": tot_inc,
+                "total_expenditure": tot_exp,
+                "org_count": len(orgs_out),
+                "orgs": orgs_out,
+            }
+
+        years_map[fy_label] = {
+            "fiscal_year": fy_label,
+            "short_label": fy_code,
+            "release_id": "",
+            "source": f"総務省および都道府県選挙管理委員会公表 政治資金収支報告書（{fy_label}分・基本DB正本出力）",
+            "source_url": "",
+            "note": "総務省および都道府県選挙管理委員会公表の政治資金収支報告書（政党本部を除く関係政治団体）に基づく集計です。",
+            "last_updated": now_iso,
+            "matched_member_count": len(by_member_id),
+            "matched_org_count": len(distinct_orgs),
+            "by_member_id": by_member_id,
+        }
+
+    default_label = available_years[0]
+    default_block = years_map[default_label]
+    payload: Dict[str, Any] = {
+        "default_year": default_label,
+        "available_years": available_years,
+        "fiscal_year": default_block["fiscal_year"],
+        "short_label": default_block["short_label"],
+        "release_id": default_block["release_id"],
+        "source": default_block["source"],
+        "source_url": default_block["source_url"],
+        "note": default_block["note"],
+        "last_updated": now_iso,
+        "matched_member_count": default_block["matched_member_count"],
+        "matched_org_count": default_block["matched_org_count"],
+        "by_member_id": default_block["by_member_id"],
+        "years": years_map,
+    }
+
+    js_body = "window.SEIJISHIKIN_DATA = " + json.dumps(payload, ensure_ascii=False, indent=2) + ";\n"
+    _atomic_write_text(out_js_path, js_body, encoding="utf-8", newline="\n")
+
+    return {
+        "available_years": available_years,
+        "default_year": default_label,
+        "matched_member_count": default_block["matched_member_count"],
+        "matched_org_count": default_block["matched_org_count"],
+        "out_js_path": out_js_path,
+        "bytes": os.path.getsize(out_js_path),
+    }
+
+
 def audit_ssot_and_public_db(
     core_db_path: str,
     public_db_path: str,
@@ -341,3 +512,48 @@ def audit_ssot_and_public_db(
     finally:
         pub.close()
         core.close()
+
+
+def _main(argv: Optional[Sequence[str]] = None) -> int:
+    if sys.platform == "win32":
+        if sys.stdout and hasattr(sys.stdout, "reconfigure"):
+            sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        if sys.stderr and hasattr(sys.stderr, "reconfigure"):
+            sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
+    parser = argparse.ArgumentParser(description="Export SSoT outputs from base.db v_public_* views")
+    parser.add_argument(
+        "--base-db",
+        default=str(Path(__file__).resolve().parents[1] / "data" / "private" / "phase1_r7_refresh" / "base.db"),
+        help="Path to SSoT base.db",
+    )
+    parser.add_argument("--summary-js", default="", help="Output path for seijishikin_summary.js")
+    parser.add_argument("--donors-js", default="", help="Output path for seijishikin_donors.js")
+    parser.add_argument("--public-db", default="", help="Output path for political_funds_public.db")
+    parser.add_argument(
+        "--fiscal-year",
+        action="append",
+        dest="fiscal_years",
+        default=None,
+        help="Optional fiscal year filter (e.g. R7). Omit for summary_js to export all years in base.db.",
+    )
+    args = parser.parse_args(argv)
+
+    if not any((args.summary_js, args.donors_js, args.public_db)):
+        parser.error("Specify at least one output: --summary-js, --donors-js, or --public-db")
+
+    results: Dict[str, Any] = {}
+    if args.public_db:
+        results["public_db"] = export_public_db(args.base_db, args.public_db)
+    if args.donors_js:
+        fy_donors = args.fiscal_years[0] if args.fiscal_years else "R7"
+        results["donors_js"] = export_donors_js(args.base_db, args.donors_js, fiscal_year=fy_donors)
+    if args.summary_js:
+        results["summary_js"] = export_summary_js(args.base_db, args.summary_js, fiscal_years=args.fiscal_years)
+
+    print(json.dumps(results, ensure_ascii=False, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(_main())

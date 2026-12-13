@@ -34,7 +34,7 @@ flowchart LR
 |:---|:---|:---|:---:|:---|
 | **Single-SSoT 正本（原票＋統合コア）** | `data/private/political_funds_base.db` | 共通管理・名寄せ基盤（`base_reports`, `pdf_files`, `page_jobs`, `extracted_rows`, `entities`, `entity_id_aliases`, `entity_clusters`, `unique_entity_redirects`）＋様式別 **22 テーブル**＋統合 **`core_*` 10 テーブル**＋公開用 **`v_public_*` 12 ビュー** | 対象外<br>（`data/private/`） | **複数年度・全分冊・訂正/解散原票および非公開連絡先を保持**。個人詳細住所、`private_address_key`、`raw_text`、事務担当者・押印・資産詳細まで全量保持。 |
 | **公開 DB（匿名化出力）** | `data/political_funds_public.db` | 公開 **12 テーブル**（`v_public_*` から `pipeline/exporters.py` により原子出力） | 対象外<br>（`100 MB` 超過・ローカル SSoT / Release 配布） | `v_public_*` 射影にて**個人詳細住所（`payer_address`, `payee_address`, `full_address`）および `private_address_key`・内部 `entity_id` を DDL 上から物理除外**し、個人 `office_address` を空文字化。`FundMesh` の単一入力ソース。 |
-| **Giin 寄附集計 JS** | `seijishikin_donors.js` | R7 寄附集計 `window.SEIJISHIKIN_DONORS` | 管理対象<br>（`< 25 MiB`） | `v_public_income_lines` 由来。`< 25 MiB` 制限内（約 `8.8 MiB`）。 |
+| **Giin 収支・寄附集計 JS** | `seijishikin_summary.js` / `seijishikin_donors.js` | 総務省＋47都道府県 関係団体収支 `window.SEIJISHIKIN_DATA`（政党本部除外）・R7 寄附集計 `window.SEIJISHIKIN_DONORS` | 管理対象<br>（`< 25 MiB`） | `v_public_*` 由来。いずれも `pipeline/exporters.py` からエクスポート（各 `< 25 MiB`）。 |
 
 ### 1.3 SQLite 接続設定（PRAGMA）
 
@@ -945,4 +945,4 @@ LEFT JOIN form_13_expense_summary f13 ON f13.report_uid = r.report_uid;
 ### 6.3 下流アプリからの利用契約（`FundMesh` / `Giin`）
 
 - **`FundMesh`**: `GIIN_DIR` 経由で `data/political_funds_public.db`（上記 12 テーブル：`entities`, `organizations`, `politicians`, `parties`, `reports`, `income_lines`, `expense_lines`, `org_politician_links`, `org_party_links`, `unique_entity_redirects`, `prefectures`, `source_urls`）および `party_colors.js` のみを片方向読取し、静的空間タイル（`< 25 MiB`）および Compact D1 へ出力する。
-- **`Giin`**: [`pipeline/exporters.py`](file:///d:/dev/Giin/pipeline/exporters.py) の `export_donors_js()` により `v_public_income_lines` から `seijishikin_donors.js`（`< 25 MiB`）を生成・配信する。
+- **`Giin`**: [`pipeline/exporters.py`](file:///d:/dev/Giin/pipeline/exporters.py) の `export_summary_js()` および `export_donors_js()` により `base.db` の `v_public_*` ビューから `seijishikin_summary.js`（総務省＋47都道府県・政党本部除外）と `seijishikin_donors.js`（`< 25 MiB`）を生成・配信する（Giin 側から収支報告書 PDF への直接参照は行わない）。

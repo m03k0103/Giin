@@ -1222,5 +1222,653 @@
     "carried_over_next": 32843004,
     "page_used": 3,
     "note": "P2斜線・P3訂正確定"
+  },
+  "004510_0012.pdf": {
+    "income_total": 24306150,
+    "carried_over_prev": 16284659,
+    "income_current_year": 8021491,
+    "expenditure_total": 4086324,
+    "carried_over_next": 20219826,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact)"
+  },
+  "004520_0012.pdf": {
+    "income_total": 8010402,
+    "carried_over_prev": 0,
+    "income_current_year": 8010402,
+    "expenditure_total": 8010402,
+    "carried_over_next": 0,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact)"
+  },
+  "104910_0045.pdf": {
+    "income_total": 69581547,
+    "carried_over_prev": 30720547,
+    "income_current_year": 38861000,
+    "expenditure_total": 32775957,
+    "carried_over_next": 36805590,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact)"
+  },
+  "105020_0038.pdf": {
+    "income_total": 26638299,
+    "carried_over_prev": 12701684,
+    "income_current_year": 13936615,
+    "expenditure_total": 19007087,
+    "carried_over_next": 7631212,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact)"
+  },
+  "101950_0042.pdf": {
+    "income_total": 36268623,
+    "carried_over_prev": 149360,
+    "income_current_year": 36119263,
+    "expenditure_total": 29451745,
+    "carried_over_next": 6816878,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact_cross_variant)"
+  },
+  "102050_0026.pdf": {
+    "income_total": 24781789,
+    "carried_over_prev": 7396960,
+    "income_current_year": 17384829,
+    "expenditure_total": 16924326,
+    "carried_over_next": 7857463,
+    "page_used": 3,
+    "note": "旧SG検算確定引き継ぎ(exact)"
+  },
+  "104010_0017.pdf": {
+    "income_total": 22646560,
+    "carried_over_prev": 15673013,
+    "income_current_year": 6973547,
+    "expenditure_total": 1636044,
+    "carried_over_next": 21010516,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact)"
+  },
+  "001270_0025.pdf": {
+    "income_total": 14672395,
+    "carried_over_prev": 1802979,
+    "income_current_year": 12869416,
+    "expenditure_total": 9349344,
+    "carried_over_next": 5323051,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact)"
+  },
+  "001180_0022.pdf": {
+    "income_total": 6712514,
+    "carried_over_prev": 166941,
+    "income_current_year": 6545573,
+    "expenditure_total": 5348711,
+    "carried_over_next": 1363803,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact)"
+  },
+  "001100_0024.pdf": {
+    "income_total": 6910942,
+    "carried_over_prev": 34942,
+    "income_current_year": 6876000,
+    "expenditure_total": 4518886,
+    "carried_over_next": 2392056,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact)"
+  },
+  "104670_0024.pdf": {
+    "income_total": 6270314,
+    "carried_over_prev": 0,
+    "income_current_year": 6270314,
+    "expenditure_total": 6218764,
+    "carried_over_next": 51550,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact_zero_inferred)"
+  },
+  "101490_0043.pdf": {
+    "income_total": 39099827,
+    "carried_over_prev": 4124124,
+    "income_current_year": 34975703,
+    "expenditure_total": 12173457,
+    "carried_over_next": 26926370,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact)"
+  },
+  "001860_0030.pdf": {
+    "income_total": 83230389,
+    "carried_over_prev": 29632511,
+    "income_current_year": 53597878,
+    "expenditure_total": 20859242,
+    "carried_over_next": 62371147,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact)"
+  },
+  "001950_0018.pdf": {
+    "income_total": 4680000,
+    "carried_over_prev": 0,
+    "income_current_year": 4680000,
+    "expenditure_total": 3497119,
+    "carried_over_next": 1182881,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact_zero_inferred)"
+  },
+  "100270_0022.pdf": {
+    "income_total": 14568955,
+    "carried_over_prev": 10114115,
+    "income_current_year": 4454840,
+    "expenditure_total": 12782094,
+    "carried_over_next": 1786861,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact)"
+  },
+  "101880_0033.pdf": {
+    "income_total": 80740740,
+    "carried_over_prev": 21260534,
+    "income_current_year": 59480206,
+    "expenditure_total": 57502369,
+    "carried_over_next": 23238371,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact)"
+  },
+  "105580_0030.pdf": {
+    "income_total": 34180072,
+    "carried_over_prev": 3790836,
+    "income_current_year": 30389236,
+    "expenditure_total": 23736411,
+    "carried_over_next": 10443661,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact)"
+  },
+  "105690_0014.pdf": {
+    "income_total": 3576633,
+    "carried_over_prev": 0,
+    "income_current_year": 3576633,
+    "expenditure_total": 3470413,
+    "carried_over_next": 106220,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact_zero_inferred)"
+  },
+  "104610_0025.pdf": {
+    "income_total": 32182078,
+    "carried_over_prev": 10413275,
+    "income_current_year": 21768803,
+    "expenditure_total": 19693335,
+    "carried_over_next": 12488743,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact)"
+  },
+  "103070_0047.pdf": {
+    "income_total": 244173742,
+    "carried_over_prev": 192932088,
+    "income_current_year": 51241654,
+    "expenditure_total": 35131190,
+    "carried_over_next": 209042552,
+    "page_used": 3,
+    "note": "旧SG検算確定引き継ぎ(exact)"
+  },
+  "103080_0026.pdf": {
+    "income_total": 25507112,
+    "carried_over_prev": 1480470,
+    "income_current_year": 24026642,
+    "expenditure_total": 24431162,
+    "carried_over_next": 1075950,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact)"
+  },
+  "103050_0027.pdf": {
+    "income_total": 27783699,
+    "carried_over_prev": 11729165,
+    "income_current_year": 16054534,
+    "expenditure_total": 8523763,
+    "carried_over_next": 19259936,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact)"
+  },
+  "105990_0016.pdf": {
+    "income_total": 15846158,
+    "carried_over_prev": 10837228,
+    "income_current_year": 5008930,
+    "expenditure_total": 12381605,
+    "carried_over_next": 3464553,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact)"
+  },
+  "101410_0019.pdf": {
+    "income_total": 4128313,
+    "carried_over_prev": 333093,
+    "income_current_year": 3795220,
+    "expenditure_total": 4108300,
+    "carried_over_next": 20013,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact)"
+  },
+  "005550_0022.pdf": {
+    "income_total": 38348133,
+    "carried_over_prev": 27496986,
+    "income_current_year": 10851147,
+    "expenditure_total": 7502331,
+    "carried_over_next": 30845802,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact)"
+  },
+  "003570_0014.pdf": {
+    "income_total": 43627373,
+    "carried_over_prev": 0,
+    "income_current_year": 43627373,
+    "expenditure_total": 21851348,
+    "carried_over_next": 21776025,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact_zero_inferred)"
+  },
+  "003500_0035.pdf": {
+    "income_total": 29864980,
+    "carried_over_prev": 6032418,
+    "income_current_year": 23832562,
+    "expenditure_total": 27041976,
+    "carried_over_next": 2823004,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact)"
+  },
+  "003540_0031.pdf": {
+    "income_total": 53306567,
+    "carried_over_prev": 0,
+    "income_current_year": 53306567,
+    "expenditure_total": 47567827,
+    "carried_over_next": 5738740,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact)"
+  },
+  "003920_0036.pdf": {
+    "income_total": 25521101,
+    "carried_over_prev": 5454434,
+    "income_current_year": 20066667,
+    "expenditure_total": 21352847,
+    "carried_over_next": 4168254,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact)"
+  },
+  "003760_0026.pdf": {
+    "income_total": 23140090,
+    "carried_over_prev": 8620772,
+    "income_current_year": 14519318,
+    "expenditure_total": 21236214,
+    "carried_over_next": 1903876,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact)"
+  },
+  "003600_0047.pdf": {
+    "income_total": 49178872,
+    "carried_over_prev": 13823729,
+    "income_current_year": 35355143,
+    "expenditure_total": 35194379,
+    "carried_over_next": 13984493,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact)"
+  },
+  "003680_0030.pdf": {
+    "income_total": 40191567,
+    "carried_over_prev": 8946587,
+    "income_current_year": 31244980,
+    "expenditure_total": 36649684,
+    "carried_over_next": 3541883,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact)"
+  },
+  "003780_0024.pdf": {
+    "income_total": 17551724,
+    "carried_over_prev": 3541307,
+    "income_current_year": 14010417,
+    "expenditure_total": 14645371,
+    "carried_over_next": 2906353,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact)"
+  },
+  "105430_0116.pdf": {
+    "income_total": 76382069,
+    "carried_over_prev": 74390355,
+    "income_current_year": 1991714,
+    "expenditure_total": 24323328,
+    "carried_over_next": 52058741,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact)"
+  },
+  "101540_0049.pdf": {
+    "income_total": 136006042,
+    "carried_over_prev": 127456831,
+    "income_current_year": 8549211,
+    "expenditure_total": 65707270,
+    "carried_over_next": 70298772,
+    "page_used": 3,
+    "note": "旧SG検算確定引き継ぎ(exact)"
+  },
+  "100090_0014.pdf": {
+    "income_total": 8873575,
+    "carried_over_prev": 1751975,
+    "income_current_year": 7121600,
+    "expenditure_total": 6164657,
+    "carried_over_next": 2708918,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact)"
+  },
+  "101750_0014.pdf": {
+    "income_total": 11394446,
+    "carried_over_prev": 4375327,
+    "income_current_year": 7019119,
+    "expenditure_total": 6114559,
+    "carried_over_next": 5279887,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact)"
+  },
+  "103400_0011.pdf": {
+    "income_total": 4272702,
+    "carried_over_prev": 0,
+    "income_current_year": 4272702,
+    "expenditure_total": 4272702,
+    "carried_over_next": 0,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact_zero_inferred)"
+  },
+  "104210_0153.pdf": {
+    "income_total": 513905553,
+    "carried_over_prev": 374785593,
+    "income_current_year": 139119960,
+    "expenditure_total": 135725338,
+    "carried_over_next": 378180215,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact)"
+  },
+  "100410_0015.pdf": {
+    "income_total": 13189227,
+    "carried_over_prev": 10178325,
+    "income_current_year": 3010902,
+    "expenditure_total": 524227,
+    "carried_over_next": 12665000,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact)"
+  },
+  "100750_0026.pdf": {
+    "income_total": 24667042,
+    "carried_over_prev": 17115919,
+    "income_current_year": 7551123,
+    "expenditure_total": 7721718,
+    "carried_over_next": 16945324,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact)"
+  },
+  "101080_0017.pdf": {
+    "income_total": 23156996,
+    "carried_over_prev": 20432916,
+    "income_current_year": 2724080,
+    "expenditure_total": 8578465,
+    "carried_over_next": 14578531,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact)"
+  },
+  "101310_0039.pdf": {
+    "income_total": 81693883,
+    "carried_over_prev": 29354238,
+    "income_current_year": 52339645,
+    "expenditure_total": 28986420,
+    "carried_over_next": 52707463,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact)"
+  },
+  "101420_0013.pdf": {
+    "income_total": 3289219,
+    "carried_over_prev": 69219,
+    "income_current_year": 3220000,
+    "expenditure_total": 2958269,
+    "carried_over_next": 330950,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact)"
+  },
+  "101620_0017.pdf": {
+    "income_total": 3396127,
+    "carried_over_prev": 1409269,
+    "income_current_year": 1986858,
+    "expenditure_total": 2184577,
+    "carried_over_next": 1211550,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact)"
+  },
+  "102010_0041.pdf": {
+    "income_total": 20075440,
+    "carried_over_prev": 3421817,
+    "income_current_year": 16653623,
+    "expenditure_total": 16631490,
+    "carried_over_next": 3443950,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact)"
+  },
+  "102100_0031.pdf": {
+    "income_total": 30534441,
+    "carried_over_prev": 0,
+    "income_current_year": 30534441,
+    "expenditure_total": 21356343,
+    "carried_over_next": 9178098,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact)"
+  },
+  "102110_0028.pdf": {
+    "income_total": 16153423,
+    "carried_over_prev": 1281871,
+    "income_current_year": 14871552,
+    "expenditure_total": 8295621,
+    "carried_over_next": 7857802,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact)"
+  },
+  "102140_0020.pdf": {
+    "income_total": 9061220,
+    "carried_over_prev": 1972412,
+    "income_current_year": 7088808,
+    "expenditure_total": 5323740,
+    "carried_over_next": 3737480,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact)"
+  },
+  "102620_0018.pdf": {
+    "income_total": 5339870,
+    "carried_over_prev": 38602,
+    "income_current_year": 5301268,
+    "expenditure_total": 4733795,
+    "carried_over_next": 606075,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact)"
+  },
+  "102850_0018.pdf": {
+    "income_total": 5040023,
+    "carried_over_prev": 183429,
+    "income_current_year": 4856594,
+    "expenditure_total": 5040023,
+    "carried_over_next": 0,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact_zero_inferred)"
+  },
+  "102980_0013.pdf": {
+    "income_total": 395973,
+    "carried_over_prev": 106521,
+    "income_current_year": 289452,
+    "expenditure_total": 354074,
+    "carried_over_next": 41899,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact)"
+  },
+  "103030_0009.pdf": {
+    "income_total": 2400000,
+    "carried_over_prev": 0,
+    "income_current_year": 2400000,
+    "expenditure_total": 2351388,
+    "carried_over_next": 48612,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact_zero_inferred)"
+  },
+  "103060_0009.pdf": {
+    "income_total": 3991953,
+    "carried_over_prev": 1791953,
+    "income_current_year": 2200000,
+    "expenditure_total": 616800,
+    "carried_over_next": 3375153,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact)"
+  },
+  "103110_0006.pdf": {
+    "income_total": 2350538,
+    "carried_over_prev": 2347716,
+    "income_current_year": 2822,
+    "expenditure_total": 0,
+    "carried_over_next": 2350538,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact_zero_inferred)"
+  },
+  "103140_0055.pdf": {
+    "income_total": 85593670,
+    "carried_over_prev": 30883296,
+    "income_current_year": 54710374,
+    "expenditure_total": 5144849,
+    "carried_over_next": 80448821,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact)"
+  },
+  "103340_0038.pdf": {
+    "income_total": 27829641,
+    "carried_over_prev": 4992427,
+    "income_current_year": 22837214,
+    "expenditure_total": 21462081,
+    "carried_over_next": 6367560,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact)"
+  },
+  "103390_0014.pdf": {
+    "income_total": 12024358,
+    "carried_over_prev": 6227707,
+    "income_current_year": 5796651,
+    "expenditure_total": 8959767,
+    "carried_over_next": 3064591,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact)"
+  },
+  "103640_0014.pdf": {
+    "income_total": 2518705,
+    "carried_over_prev": 599153,
+    "income_current_year": 1919552,
+    "expenditure_total": 2241112,
+    "carried_over_next": 277593,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact)"
+  },
+  "103690_0014.pdf": {
+    "income_total": 5101221,
+    "carried_over_prev": 0,
+    "income_current_year": 5101221,
+    "expenditure_total": 4576564,
+    "carried_over_next": 524657,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact_zero_inferred)"
+  },
+  "103810_0019.pdf": {
+    "income_total": 6438840,
+    "carried_over_prev": 417695,
+    "income_current_year": 6021145,
+    "expenditure_total": 6294272,
+    "carried_over_next": 144568,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact)"
+  },
+  "103970_0041.pdf": {
+    "income_total": 63571155,
+    "carried_over_prev": 11742994,
+    "income_current_year": 51828161,
+    "expenditure_total": 58827015,
+    "carried_over_next": 4744140,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact)"
+  },
+  "104270_0030.pdf": {
+    "income_total": 113983801,
+    "carried_over_prev": 71971250,
+    "income_current_year": 42012551,
+    "expenditure_total": 10585583,
+    "carried_over_next": 103398218,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact)"
+  },
+  "104380_0025.pdf": {
+    "income_total": 32745234,
+    "carried_over_prev": 991925,
+    "income_current_year": 31753309,
+    "expenditure_total": 17089829,
+    "carried_over_next": 15655405,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact)"
+  },
+  "104470_0026.pdf": {
+    "income_total": 7363698,
+    "carried_over_prev": 216902,
+    "income_current_year": 7146796,
+    "expenditure_total": 5148847,
+    "carried_over_next": 2214851,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact)"
+  },
+  "104630_0027.pdf": {
+    "income_total": 52939316,
+    "carried_over_prev": 12782768,
+    "income_current_year": 40156548,
+    "expenditure_total": 26612015,
+    "carried_over_next": 26327301,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact)"
+  },
+  "104880_0015.pdf": {
+    "income_total": 4329372,
+    "carried_over_prev": 56451,
+    "income_current_year": 4272921,
+    "expenditure_total": 2854293,
+    "carried_over_next": 1475079,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact)"
+  },
+  "105000_0013.pdf": {
+    "income_total": 4955580,
+    "carried_over_prev": 38673,
+    "income_current_year": 4916907,
+    "expenditure_total": 4890976,
+    "carried_over_next": 64604,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact)"
+  },
+  "105140_0017.pdf": {
+    "income_total": 4500000,
+    "carried_over_prev": 0,
+    "income_current_year": 4500000,
+    "expenditure_total": 2258838,
+    "carried_over_next": 2241162,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact_zero_inferred)"
+  },
+  "105290_0063.pdf": {
+    "income_total": 98366659,
+    "carried_over_prev": 38405645,
+    "income_current_year": 59961014,
+    "expenditure_total": 76314160,
+    "carried_over_next": 22052499,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact)"
+  },
+  "105610_0038.pdf": {
+    "income_total": 21539550,
+    "carried_over_prev": 17429550,
+    "income_current_year": 4110000,
+    "expenditure_total": 17570218,
+    "carried_over_next": 3969332,
+    "page_used": 3,
+    "note": "旧SG検算確定引き継ぎ(exact)"
+  },
+  "105740_0022.pdf": {
+    "income_total": 2863227,
+    "carried_over_prev": 566625,
+    "income_current_year": 2296602,
+    "expenditure_total": 2863227,
+    "carried_over_next": 0,
+    "page_used": 2,
+    "note": "旧SG検算確定引き継ぎ(exact_zero_inferred)"
   }
 }

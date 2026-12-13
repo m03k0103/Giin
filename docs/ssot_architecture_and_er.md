@@ -1,10 +1,9 @@
 # 政治資金データ基盤・Giin・FundMesh アーキテクチャ & ER 設計書
 
-> 最終更新: 2026-12-13（Drop 76 準拠 / Single-SSoT 構成）  
+> 最終更新: 2026-12-13（Drop 77 準拠 / Single-SSoT 構成）  
 > 関連ドキュメント:
 > - [`docs/base_db_table_definitions.md`](file:///d:/dev/Giin/docs/base_db_table_definitions.md)（基本DB・全22様式・`core_*` 詳細テーブル定義）
 > - [`docs/template_table_definitions.md`](file:///d:/dev/Giin/docs/template_table_definitions.md)（総務省・都道府県テンプレート様式列定義）
-> - [`docs/seijishikin-annual-update.md`](file:///d:/dev/Giin/docs/seijishikin-annual-update.md)（`[GI]` 次年度収支サマリー更新手順）
 > - [`Drops.md`](file:///d:/dev/Giin/Drops.md)（プロジェクト横断ロードマップ / `Track [Repo-Three-Way-Split]`）
 
 ---
@@ -23,8 +22,7 @@ flowchart LR
     end
 
     subgraph GI["Giin [GI] - 国会議員属性ダッシュボード (giin/ / ルート公開資産)"]
-        G_SCR["scraper.py / giin/parsers / wiki_client"]
-        G_FIN["update_seijishikin_year.py / giin/soumu_crawler・member_mapper・finance_summary"]
+        G_SCR["scraper.py / giin/parsers / wiki_client / member_name_db"]
         G_PUB["Git管理 公開静的資産: index.html / app.js / data.js / party_colors.js / seijishikin_summary.js / seijishikin_donors.js"]
     end
 
@@ -42,7 +40,6 @@ flowchart LR
     end
 
     DIET --> G_SCR --> G_PUB
-    SOUMU --> G_FIN --> G_PUB
     G_PUB -. "member_name_db.json / data.js / party_colors.js" .-> P_SSOT
     SOUMU --> P_ING
     NTA --> P_ING
@@ -50,7 +47,7 @@ flowchart LR
     P_ING --> P_SSOT
     P_SSOT --> P_ER --> P_SSOT
     P_SSOT -->|"v_public_* 匿名化エクスポート"| P_PUBDB
-    P_SSOT -->|"10.08MiB以下 R7寄附集計"| G_PUB
+    P_SSOT -->|"v_public_* 匿名化エクスポート: seijishikin_summary.js + seijishikin_donors.js (<25MiB)"| G_PUB
     P_PUBDB -->|"GIIN_DIR/data/political_funds_public.db"| FM_EXP
     G_PUB -->|"GIIN_DIR/party_colors.js"| FM_EXP
     FM_EXP --> FM_TILES
@@ -61,8 +58,8 @@ flowchart LR
 
 | 領域 | コード配置 (`testing/` 含む) | 公開・配信成果物 | サイズ / Git 境界 |
 |:---|:---|:---|:---|
-| **`[GI]` Giin** | `giin/`, `scraper.py`, `update_seijishikin_year.py`, `testing/giin/` | `index.html`, `app.js`, `data.js`, `party_colors.js`, `seijishikin_summary.js`, `seijishikin_donors.js` | Cloudflare Pages 単一ファイル `< 25 MiB` (`data/giin/*.json` 含め Git 管理) |
-| **`[DP]` DataPipeline** | `pipeline/`, `run_batch.py`, `scripts/*.py`, `testing/dp/` | `data/political_funds_public.db`（約 `314 MiB`）, `seijishikin_donors.js` | `base.db` (`data/private/`)・`public.db` (`> 100 MB`) は Git 管理外 |
+| **`[GI]` Giin** | `giin/`, `scraper.py`, `testing/giin/` | `index.html`, `app.js`, `data.js`, `party_colors.js`, `seijishikin_summary.js`, `seijishikin_donors.js` | Cloudflare Pages 単一ファイル `< 25 MiB` (`data/giin/member_name_db.json` 含め Git 管理・PDF直接参照なし) |
+| **`[DP]` DataPipeline** | `pipeline/`, `run_batch.py`, `scripts/*.py`, `testing/dp/` | `data/political_funds_public.db`（約 `314 MiB`）, `seijishikin_summary.js`, `seijishikin_donors.js` | `base.db` (`data/private/`)・`public.db` (`> 100 MB`) は Git 管理外 |
 | **`[FM]` FundMesh** | `D:\dev\FundMesh` | `overview_{fy}.json`, `tiles/{fy}/{z}/{tx}_{ty}.json`, Compact D1 (`entity_search`, `node_bundles`) | 入力は `GIIN_DIR` 経由の `public.db`＋`party_colors.js` のみ片方向参照 |
 
 ---
@@ -81,6 +78,7 @@ flowchart TD
     VIEWS["匿名化ゲート: v_public_* 12ビュー (full_address / payer_address / payee_address / private_address_key / entity_id をSQL射影で物理除外, 個人office_address空文字化)"]
     OUT1["data/political_funds_public.db (pipeline/exporters.py export_public_db)"]
     OUT2["seijishikin_donors.js (pipeline/exporters.py export_donors_js)"]
+    OUT3["seijishikin_summary.js (pipeline/exporters.py export_summary_js)"]
     AUDIT["事後整合監査: audit_ssot_and_public_db() (空entity_id=0 / 匿名化漏洩=0 / 5項目恒等式・R7単年度検査)"]
 
     S0 --> S12 --> CLN --> BASE
@@ -89,6 +87,7 @@ flowchart TD
     BASE --> CORE --> VIEWS
     VIEWS --> OUT1 --> AUDIT
     VIEWS --> OUT2 --> AUDIT
+    VIEWS --> OUT3 --> AUDIT
 ```
 
 ---
