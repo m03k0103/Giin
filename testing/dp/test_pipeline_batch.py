@@ -1016,6 +1016,32 @@ class PipelineBatchTest(unittest.TestCase):
                     corp_resolver=_DummyCorp(),
                 )
 
+    def test_register_pdf_files_chunked_commit_and_validation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = os.path.join(tmp, "batch.db")
+            conn = connect_db(db_path)
+            init_schema(conn)
+            try:
+                with self.assertRaises(ValueError):
+                    register_pdf_files(conn, pdf_paths=[], chunk_size=0)
+
+                pdf_paths = []
+                for idx in range(1, 6):
+                    p = os.path.join(tmp, f"2025_東京都_分割登録{idx}.pdf")
+                    c = canvas.Canvas(p, pagesize=A4)
+                    c.drawString(50, 750, f"page {idx}")
+                    c.showPage()
+                    c.save()
+                    pdf_paths.append(p)
+
+                reg_cnt, job_cnt = register_pdf_files(conn, pdf_paths=pdf_paths, chunk_size=2)
+                self.assertEqual(reg_cnt, 5)
+                self.assertEqual(job_cnt, 5)
+                self.assertEqual(int(conn.execute("SELECT COUNT(*) FROM pdf_files").fetchone()[0]), 5)
+                self.assertEqual(int(conn.execute("SELECT COUNT(*) FROM page_jobs").fetchone()[0]), 5)
+            finally:
+                conn.close()
+
 
 if __name__ == "__main__":
     unittest.main()

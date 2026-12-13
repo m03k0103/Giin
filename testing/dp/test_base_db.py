@@ -7,6 +7,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if BASE_DIR not in sys.path:
@@ -997,6 +998,83 @@ class TestSourcePdfUrlLookup(unittest.TestCase):
                 lookup_download_list_url("2025_埼玉県_非HTTP団体.pdf", reports_dir=tmp_dir),
                 "",
             )
+
+    def test_sync_batch_to_base_chunked_commits_and_partial_rollback(self) -> None:
+        """sync_batch_db_to_base_db commits every commit_batch_size reports and preserves committed batches on crash."""
+        with self.assertRaises(ValueError):
+            sync_batch_db_to_base_db("unused.db", "unused_base.db", commit_batch_size=0)
+        with self.assertRaises(ValueError):
+            sync_batch_db_to_base_db("unused.db", "unused_base.db", commit_batch_size=-1)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            batch_db = os.path.join(tmp, "batch.db")
+            base_db = os.path.join(tmp, "base.db")
+            bconn = connect_db(batch_db)
+            try:
+                init_schema(bconn)
+                for i in range(1, 6):
+                    fake_pdf = os.path.join(tmp, f"2025_東京都_分割テスト団体{i}.pdf")
+                    bconn.execute(
+                        "INSERT INTO pdf_files(file_path, file_hash, total_pages, registered_at) VALUES (?, ?, ?, ?)",
+                        (fake_pdf, f"hash_{i}", 1, "2026-01-01T00:00:00Z"),
+                    )
+                    fid = int(bconn.execute("SELECT last_insert_rowid()").fetchone()[0])
+                    bconn.execute(
+                        "INSERT INTO page_jobs(file_id, page_no, status, retry_count, needs_review, updated_at) VALUES (?, 1, 'pending', 0, 0, '2026-01-01T00:00:00Z')",
+                        (fid,),
+                    )
+                    jid = int(bconn.execute("SELECT last_insert_rowid()").fetchone()[0])
+                    commit_page_result(
+                        bconn,
+                        jid,
+                        fid,
+                        1,
+                        [{"section_type": "その1(表紙)", "item_name": "政治団体の名称", "payer_or_payee": f"分割テスト団体{i}", "confidence": 0.99}],
+                        0,
+                        detected_form_no=1,
+                    )
+                bconn.commit()
+            finally:
+                bconn.close()
+
+            stats = sync_batch_db_to_base_db(batch_db, base_db, commit_batch_size=2)
+            self.assertEqual(stats["reports"], 5)
+            # entities(1) + pdf_rows(ceil(5/2)=3) + grouped_files(ceil(5/2)=3) = 7 commits
+            self.assertEqual(stats["commits"], 7)
+
+            chk = connect_base_db(base_db)
+            try:
+                self.assertEqual(int(chk.execute("SELECT COUNT(*) FROM base_reports").fetchone()[0]), 5)
+                self.assertEqual(int(chk.execute("SELECT COUNT(*) FROM form_01_cover").fetchone()[0]), 5)
+            finally:
+                chk.close()
+
+            # Simulate crash on the 4th report during grouped_files sync into a fresh base_db
+            crash_base_db = os.path.join(tmp, "base_crash.db")
+            from pipeline import base_db as base_db_mod
+            orig_reconcile = base_db_mod._reconcile_report_cross_forms
+            call_counter = {"n": 0}
+
+            def _failing_reconcile(t_conn, report_uid, politician_map=None):
+                call_counter["n"] += 1
+                if call_counter["n"] == 4:
+                    raise RuntimeError("simulated crash")
+                return orig_reconcile(t_conn, report_uid, politician_map=politician_map)
+
+            with patch("pipeline.base_db._reconcile_report_cross_forms", side_effect=_failing_reconcile):
+                with self.assertRaisesRegex(RuntimeError, "simulated crash"):
+                    sync_batch_db_to_base_db(batch_db, crash_base_db, commit_batch_size=2)
+
+            chk2 = connect_base_db(crash_base_db)
+            try:
+                cover_orgs = [
+                    r[0]
+                    for r in chk2.execute("SELECT org_name_raw FROM form_01_cover ORDER BY report_uid").fetchall()
+                ]
+                # Batch 1 (reports 1, 2) was committed; Batch 2 (reports 3, 4) was rolled back
+                self.assertEqual(cover_orgs, ["分割テスト団体1", "分割テスト団体2"])
+            finally:
+                chk2.close()
 
     def test_real_download_list_keiseikai(self) -> None:
         from pathlib import Path
