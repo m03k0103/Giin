@@ -27,6 +27,11 @@ from .cleansing.abr_geocoder import (
 from .cleansing.address import clean_address
 from .cleansing.name import clean_name
 from .core_schema import init_core_schema
+from .diet_members_db import (
+    build_member_name_db_dict_from_db,
+    count_diet_members,
+    load_diet_members_from_db,
+)
 from .entity_id.registry import (
     init_cluster_schema,
     register_or_get_entity,
@@ -315,16 +320,21 @@ def _sync_core_source_urls(conn: sqlite3.Connection, pages_csv_path: Optional[st
     return len(rows_to_upsert)
 
 
-def _sync_core_politicians(conn: sqlite3.Connection, data_js_path: Optional[str]) -> int:
-    if not data_js_path or not os.path.exists(data_js_path):
-        raise FileNotFoundError(f"[FAIL-FAST] Required data.js not found: {data_js_path}")
-    with open(data_js_path, "r", encoding="utf-8") as f:
-        raw = f.read()
-    m = re.search(r"window\.DIET_DATA\s*=\s*(\{.*\})\s*;?\s*$", raw, re.DOTALL)
-    if not m:
-        raise ValueError(f"data.js から window.DIET_DATA を抽出できません: {data_js_path}")
-    payload = json.loads(m.group(1))
+def _sync_core_politicians(conn: sqlite3.Connection, data_js_path: Optional[str] = None) -> int:
+    if data_js_path is not None:
+        if not data_js_path or not os.path.exists(data_js_path):
+            raise FileNotFoundError(f"[FAIL-FAST] Required data.js not found: {data_js_path}")
+        with open(data_js_path, "r", encoding="utf-8") as f:
+            raw = f.read()
+        m = re.search(r"window\.DIET_DATA\s*=\s*(\{.*\})\s*;?\s*$", raw, re.DOTALL)
+        if not m:
+            raise ValueError(f"data.js から window.DIET_DATA を抽出できません: {data_js_path}")
+        payload = json.loads(m.group(1))
+    else:
+        payload = load_diet_members_from_db(conn)
     members = payload.get("members") or []
+    if data_js_path is None and not members:
+        raise RuntimeError("[FAIL-FAST] base_diet_members is empty in base.db; run scraper.py or import first.")
 
     existing_by_dmid = {
         str(r[0]): str(r[1])
@@ -425,12 +435,14 @@ def _build_core_politician_lookup(
     member_db_path: Optional[str] = None,
 ) -> Tuple[Dict[str, Any], Dict[str, int], Dict[str, Tuple[int, str]], List[Tuple[str, int, str]], Dict[int, Dict[str, Any]], Dict[int, str]]:
     """Build compatible politician lookup structures keyed by synthetic integer pid mapped to politician entity_id."""
-    mpath = mndb.DEFAULT_DB_PATH if member_db_path is None else member_db_path
-    if not mpath or not os.path.exists(mpath):
-        raise FileNotFoundError(f"[FAIL-FAST] Required member_name_db.json not found: {mpath}")
-    db_obj = mndb.load_member_name_db(mpath)
-    if not isinstance(db_obj, dict):
-        raise RuntimeError(f"[FAIL-FAST] Failed to load valid member_name_db.json object: {mpath}")
+    if member_db_path is not None:
+        if not member_db_path or not os.path.exists(member_db_path):
+            raise FileNotFoundError(f"[FAIL-FAST] Required member_name_db.json not found: {member_db_path}")
+        db_obj = mndb.load_member_name_db(member_db_path)
+        if not isinstance(db_obj, dict):
+            raise RuntimeError(f"[FAIL-FAST] Failed to load valid member_name_db.json object: {member_db_path}")
+    else:
+        db_obj = build_member_name_db_dict_from_db(conn)
 
     by_dmid: Dict[str, int] = {}
     by_compact_name: Dict[str, Tuple[int, str]] = {}
@@ -511,7 +523,7 @@ def build_core(
     conn: sqlite3.Connection,
     *,
     fiscal_years: Sequence[str] = ("R7",),
-    data_js_path: Optional[str] = pfdb.DEFAULT_DATA_JS,
+    data_js_path: Optional[str] = None,
     pages_csv_path: Optional[str] = pfdb.DEFAULT_PAGES_CSV,
     member_db_path: Optional[str] = None,
     overrides_dir: Optional[str] = None,
@@ -526,10 +538,14 @@ def build_core(
     if not norm_fys:
         raise ValueError("fiscal_years must not be empty")
 
-    if member_db_path is None:
-        mpath = mndb.DEFAULT_DB_PATH
-        if not os.path.exists(mpath):
-            raise FileNotFoundError(f"[FAIL-FAST] Required member_name_db.json not found: {mpath}")
+    if data_js_path is not None and not os.path.exists(data_js_path):
+        raise FileNotFoundError(f"[FAIL-FAST] Required data.js not found: {data_js_path}")
+    if pages_csv_path is not None and not os.path.exists(pages_csv_path):
+        raise FileNotFoundError(f"[FAIL-FAST] Required pages CSV not found: {pages_csv_path}")
+    if member_db_path is not None and not os.path.exists(member_db_path):
+        raise FileNotFoundError(f"[FAIL-FAST] Required member_name_db.json not found: {member_db_path}")
+    if data_js_path is None and count_diet_members(conn) == 0:
+        raise RuntimeError("[FAIL-FAST] base_diet_members is empty in base.db; run scraper.py or import first.")
 
     cache_resolver = _AbrCacheOnlyResolver(abr_cache_db_path) if address_resolver is None else None
     active_addr_resolver = address_resolver if address_resolver is not None else cache_resolver

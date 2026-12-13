@@ -47,6 +47,60 @@ from giin.storage import (
     load_diet_data, atomic_save_diet_data,
     backup_existing_full_data, restore_full_data
 )
+from pipeline.base_db import connect_base_db
+from pipeline.diet_members_db import (
+    count_diet_members,
+    import_diet_members_from_files,
+    load_diet_members_from_db,
+    upsert_diet_members,
+)
+from pipeline.domain import DEFAULT_BASE_DB_PATH, DEFAULT_DATA_JS, DEFAULT_MEMBER_NAME_DB_JSON
+from pipeline.exporters import export_data_js, export_member_name_db_json
+
+
+def _open_or_bootstrap_diet_db(base_db_path):
+    """base.db から国会議員マスタを読み込む（空かつ data.js が存在する場合のみ初回インポート）。"""
+    conn = connect_base_db(base_db_path)
+    try:
+        payload = load_diet_members_from_db(conn)
+        if not payload.get('members') and os.path.exists(DEFAULT_DATA_JS):
+            import_diet_members_from_files(
+                conn,
+                DEFAULT_DATA_JS,
+                DEFAULT_MEMBER_NAME_DB_JSON if os.path.exists(DEFAULT_MEMBER_NAME_DB_JSON) else None,
+            )
+            payload = load_diet_members_from_db(conn)
+        return payload
+    finally:
+        conn.close()
+
+
+def _persist_and_export_diet_members(
+    base_db_path,
+    output_data,
+    *,
+    replace_all=False,
+    export_outputs=True,
+    data_js_out=DEFAULT_DATA_JS,
+    member_db_out=DEFAULT_MEMBER_NAME_DB_JSON,
+):
+    """国会議員マスタを base.db に格納し、必要に応じて data.js / member_name_db.json をエクスポートする。"""
+    conn = connect_base_db(base_db_path)
+    try:
+        upsert_diet_members(
+            conn,
+            output_data.get('members') or [],
+            sources=output_data.get('sources'),
+            last_updated=output_data.get('last_updated'),
+            replace_all=replace_all,
+        )
+    finally:
+        conn.close()
+
+    if export_outputs:
+        export_data_js(base_db_path, data_js_out)
+        if member_db_out:
+            export_member_name_db_json(base_db_path, member_db_out)
 
 def get_shugiin_total_count(headers):
     """
@@ -269,139 +323,147 @@ def scrape_sangiin(headers, total_count=248, sleep_sec=1.0, limit=None):
         
     return members
 
-def update_members_by_id(target_id_str, headers=None):
+def update_members_by_id(
+    target_id_str,
+    headers=None,
+    *,
+    base_db_path=DEFAULT_BASE_DB_PATH,
+    export_outputs=True,
+):
     """
-    指定されたIDの議員データのみを再取得して更新する。
+    指定されたIDの議員データのみを再取得して base.db に格納し、data.js / member_name_db.json を更新する。
     target_id_str: '001' や '001,005,010' などのID指定文字列
     """
     if headers is None:
         headers = DEFAULT_HEADERS
-        
+
     start_time = datetime.now()
-    print(f"=== 国会議員データ個別ID更新 ===")
+    print(f"=== 国会議員データ個別ID更新 (SSoT: {base_db_path}) ===")
     print(f"開始日時: {start_time.strftime('%Y-%m-%d %H:%M:%S')}")
-    
+
     raw_ids = [x.strip() for x in re.split(r'[,、\s]+', target_id_str.strip()) if x.strip()]
     target_ids = [f"{int(x):03d}" if x.isdigit() else x for x in raw_ids if x]
-    
+
     if not target_ids:
         print("[エラー] 更新対象のIDが指定されていません。", file=sys.stderr)
         return
-        
+
     print(f"更新対象ID: {', '.join(target_ids)}")
-    
-    target_files = []
-    if os.path.exists('data.js'):
-        target_files.append('data.js')
-    if os.path.exists('data_full.js'):
-        target_files.append('data_full.js')
-        
-    if not target_files:
-        print("[エラー] data.js または data_full.js が見つかりません。", file=sys.stderr)
+
+    file_data = _open_or_bootstrap_diet_db(base_db_path)
+    members = file_data.get('members', [])
+    if not members:
+        print(f"[エラー] {base_db_path} に議員データがありません。", file=sys.stderr)
         return
 
-    updated_total = 0
-    
-    for js_file in target_files:
-        file_data = load_diet_data(js_file)
-        if not file_data:
-            print(f"[エラー] {js_file} の読み込み失敗", file=sys.stderr)
-            continue
-            
-        members = file_data.get('members', [])
-        id_map = {m.get('id'): m for m in members if m.get('id')}
-        
-        file_updated_count = 0
-        for tid in target_ids:
-            if tid not in id_map:
-                continue
-                
-            m = id_map[tid]
-            url = m.get('profile_url') or m.get('source_url')
-            if not url:
-                print(f"[{js_file}] ID: {tid} ({m.get('name')}) のプロフィールURLがありません。")
-                continue
-                
-            lock_label = ""
-            print(f"\n[{js_file}][ID: {tid}] {m.get('name')} ({m.get('house')}・{m.get('party')}){lock_label} 更新中...")
-            print(f"URL: {url}")
-            
-            try:
-                time.sleep(1.0)
-                if m.get('house') == '衆議院':
-                    res = requests.get(url, headers=headers, timeout=10)
-                    res.encoding = 'cp932'
-                    soup = BeautifulSoup(res.text, 'html.parser')
-                    div = soup.find('div', id='contents')
-                    text = div.get_text() if div else soup.get_text()
-                    
-                    elec = extract_elections(text)
-                    bdate = parse_japanese_birthdate(text)
-                    bplace = extract_birthplace(text)
-                    sch, fac = extract_school_and_faculty(text)
-                    
-                    m['elections'] = elec
-                    m['birthdate'] = bdate if bdate else m.get('birthdate', '不明')
-                    m['birthplace'] = bplace
-                    m['school'] = sch
-                    m['faculty'] = fac
-                    m['party'] = normalize_party(m.get('party', ''), house='衆議院')
-                else:
-                    res = requests.get(url, headers=headers, timeout=10)
-                    res.encoding = 'utf-8'
-                    soup = BeautifulSoup(res.text, 'html.parser')
-                    div = soup.find('div', id='contents') or soup.find('div', id='profile-data')
-                    text = div.get_text() if div else soup.get_text()
-                    
-                    elec = extract_elections(text)
-                    bdate = parse_japanese_birthdate(text)
-                    bplace = extract_birthplace(text)
-                    sch, fac = extract_school_and_faculty(text)
-                    
-                    m['elections'] = elec
-                    m['birthdate'] = bdate if bdate else m.get('birthdate', '不明')
-                    m['birthplace'] = bplace
-                    m['school'] = sch
-                    m['faculty'] = fac
-                    m['party'] = normalize_party(m.get('party', ''), house='参議院')
-                    
-                print(f"  -> 生年月日: {m['birthdate']}")
-                print(f"  -> 出身地:   {m['birthplace']}")
-                print(f"  -> 出身校:   {m['school']}")
-                print(f"  -> 学部名:   {m['faculty']}")
-                # 二次データソース（Wikipedia / Wikidata）フォールバック
-                if not bdate or bplace == '不明' or sch == '不明':
-                    try:
-                        wdata = wiki_client.get_secondary_member_data(
-                            m.get('name'),
-                            house=m.get('house'),
-                            extract_birthplace_fn=extract_birthplace,
-                            extract_school_fn=extract_school_and_faculty
-                        )
-                        if wdata:
-                            if not bdate and wdata.get('birthdate'):
-                                m['birthdate'] = wdata['birthdate']
-                                print(f"  -> [Wikipedia補完] 生年月日: {m['birthdate']}")
-                            if bplace == '不明' and wdata.get('birthplace') and wdata['birthplace'] != '不明':
-                                m['birthplace'] = wdata['birthplace']
-                                print(f"  -> [Wikipedia補完] 出身地:   {m['birthplace']}")
-                            if sch == '不明' and wdata.get('school') and wdata['school'] != '不明':
-                                m['school'] = wdata['school']
-                                m['faculty'] = wdata.get('faculty', 'N/A')
-                                print(f"  -> [Wikipedia補完] 出身校:   {m['school']} ({m['faculty']})")
-                            m['secondary_source'] = wdata.get('source', 'wikipedia')
-                    except Exception as we:
-                        pass
-                file_updated_count += 1
+    id_map = {m.get('id'): m for m in members if m.get('id')}
+    updated_members = []
 
-            except Exception as e:
-                print(f"[エラー] ID: {tid} ({url}) の更新処理失敗: {e}", file=sys.stderr)
-                
-        if file_updated_count > 0:
-            file_data['last_updated'] = datetime.now().isoformat()
-            atomic_save_diet_data(js_file, file_data)
-            updated_total += file_updated_count
-            
+    for tid in target_ids:
+        if tid not in id_map:
+            continue
+
+        m = id_map[tid]
+        url = m.get('profile_url') or m.get('source_url')
+        if not url:
+            print(f"[base.db] ID: {tid} ({m.get('name')}) のプロフィールURLがありません。")
+            continue
+
+        print(f"\n[base.db][ID: {tid}] {m.get('name')} ({m.get('house')}・{m.get('party')}) 更新中...")
+        print(f"URL: {url}")
+
+        try:
+            time.sleep(1.0)
+            if m.get('house') == '衆議院':
+                res = requests.get(url, headers=headers, timeout=10)
+                res.encoding = 'cp932'
+                soup = BeautifulSoup(res.text, 'html.parser')
+                div = soup.find('div', id='contents')
+                text = div.get_text() if div else soup.get_text()
+
+                elec = extract_elections(text)
+                bdate = parse_japanese_birthdate(text)
+                bplace = extract_birthplace(text)
+                sch, fac = extract_school_and_faculty(text)
+
+                m['elections'] = elec
+                m['birthdate'] = bdate if bdate else m.get('birthdate', '不明')
+                m['birthplace'] = bplace
+                m['school'] = sch
+                m['faculty'] = fac
+                m['party'] = normalize_party(m.get('party', ''), house='衆議院')
+            else:
+                res = requests.get(url, headers=headers, timeout=10)
+                res.encoding = 'utf-8'
+                soup = BeautifulSoup(res.text, 'html.parser')
+                div = soup.find('div', id='contents') or soup.find('div', id='profile-data')
+                text = div.get_text() if div else soup.get_text()
+
+                elec = extract_elections(text)
+                bdate = parse_japanese_birthdate(text)
+                bplace = extract_birthplace(text)
+                sch, fac = extract_school_and_faculty(text)
+
+                m['elections'] = elec
+                m['birthdate'] = bdate if bdate else m.get('birthdate', '不明')
+                m['birthplace'] = bplace
+                m['school'] = sch
+                m['faculty'] = fac
+                m['party'] = normalize_party(m.get('party', ''), house='参議院')
+
+            print(f"  -> 生年月日: {m['birthdate']}")
+            print(f"  -> 出身地:   {m['birthplace']}")
+            print(f"  -> 出身校:   {m['school']}")
+            print(f"  -> 学部名:   {m['faculty']}")
+            # 二次データソース（Wikipedia / Wikidata）フォールバック
+            if not bdate or bplace == '不明' or sch == '不明':
+                try:
+                    wdata = wiki_client.get_secondary_member_data(
+                        m.get('name'),
+                        house=m.get('house'),
+                        extract_birthplace_fn=extract_birthplace,
+                        extract_school_fn=extract_school_and_faculty
+                    )
+                    if wdata:
+                        sec_fields = list(m.get('secondary_fields') or [])
+                        if not bdate and wdata.get('birthdate'):
+                            m['birthdate'] = wdata['birthdate']
+                            if 'birthdate' not in sec_fields:
+                                sec_fields.append('birthdate')
+                            print(f"  -> [Wikipedia補完] 生年月日: {m['birthdate']}")
+                        if bplace == '不明' and wdata.get('birthplace') and wdata['birthplace'] != '不明':
+                            m['birthplace'] = wdata['birthplace']
+                            if 'birthplace' not in sec_fields:
+                                sec_fields.append('birthplace')
+                            print(f"  -> [Wikipedia補完] 出身地:   {m['birthplace']}")
+                        if sch == '不明' and wdata.get('school') and wdata['school'] != '不明':
+                            m['school'] = wdata['school']
+                            m['faculty'] = wdata.get('faculty', 'N/A')
+                            if 'school' not in sec_fields:
+                                sec_fields.append('school')
+                            print(f"  -> [Wikipedia補完] 出身校:   {m['school']} ({m['faculty']})")
+                        m['secondary_source'] = wdata.get('source', 'wikipedia')
+                        if sec_fields:
+                            m['secondary_fields'] = sec_fields
+                except Exception:
+                    pass
+            updated_members.append(m)
+
+        except Exception as e:
+            print(f"[エラー] ID: {tid} ({url}) の更新処理失敗: {e}", file=sys.stderr)
+
+    if updated_members:
+        now_iso = datetime.now().isoformat()
+        file_data['last_updated'] = now_iso
+        _persist_and_export_diet_members(
+            base_db_path,
+            {'members': updated_members, 'sources': file_data.get('sources'), 'last_updated': now_iso},
+            replace_all=False,
+            export_outputs=export_outputs,
+        )
+        if export_outputs and os.path.exists('data_full.js'):
+            atomic_save_diet_data('data_full.js', _open_or_bootstrap_diet_db(base_db_path))
+
     end_time = datetime.now()
     elapsed = end_time - start_time
     total_sec = elapsed.total_seconds()
@@ -410,53 +472,51 @@ def update_members_by_id(target_id_str, headers=None):
         duration_str = f"{minutes}分{seconds}秒 ({total_sec:.2f}秒)"
     else:
         duration_str = f"{total_sec:.2f}秒"
-        
+
     print(f"\n" + "=" * 45)
-    print(f"[個別更新完了] 指定IDのデータを更新・保存しました。")
+    print(f"[個別更新完了] 指定IDのデータを base.db へ格納・エクスポートしました。")
     print(f"開始日時: {start_time.strftime('%Y-%m-%d %H:%M:%S')}")
     print(f"終了日時: {end_time.strftime('%Y-%m-%d %H:%M:%S')}")
     print(f"処理時間: {duration_str}")
     print("=" * 45)
 
 
-def enrich_members_with_wiki(target_ids=None):
+def enrich_members_with_wiki(target_ids=None, *, base_db_path=DEFAULT_BASE_DB_PATH, export_outputs=True):
     """
-    data.js 内の「不明」属性を持つ議員に対し、Wikipedia / Wikidata から安全に補完
+    base.db (base_diet_members) 内の「不明」属性を持つ議員に対し、Wikipedia / Wikidata から安全に補完・格納する
     """
-    filepath = 'data.js'
-    file_data = load_diet_data(filepath)
-    if not file_data:
-        print("[エラー] data.js が読み込めません。", file=sys.stderr)
-        return
-        
+    file_data = _open_or_bootstrap_diet_db(base_db_path)
     members = file_data.get('members', [])
-    updated_count = 0
+    if not members:
+        print(f"[エラー] {base_db_path} から議員データが読み込めません。", file=sys.stderr)
+        return
+
+    updated_members = []
     start_time = datetime.now()
-    
-    print("=== Wikipedia / Wikidata による欠損属性の補完（--wiki-enrich） ===")
+
+    print(f"=== Wikipedia / Wikidata による欠損属性の補完（--wiki-enrich / SSoT: {base_db_path}） ===")
     print(f"開始日時: {start_time.strftime('%Y-%m-%d %H:%M:%S')}")
-    
+
     target_set = set(target_ids) if target_ids else None
-    
+
     for m in members:
         mid = m.get('id')
         if target_set and mid not in target_set:
             continue
-            
-            
+
         need_bdate = not m.get('birthdate') or m.get('birthdate') == '不明'
         need_bdate_sub = bool(m.get('birthdate') and not re.search(r'\d+年\d+月\d+日', m.get('birthdate')))
         need_bplace = not m.get('birthplace') or m.get('birthplace') == '不明'
         need_school = not m.get('school') or m.get('school') == '不明'
-        
+
         if not (need_bdate or need_bdate_sub or need_bplace or need_school):
             continue
-            
+
         name = m.get('name')
         house = m.get('house')
         print(f"[ID: {mid}] {name} ({house}) の補完データを Wikipedia から照会中...")
         time.sleep(0.5)
-        
+
         try:
             wdata = wiki_client.get_secondary_member_data(
                 name=name,
@@ -467,7 +527,7 @@ def enrich_members_with_wiki(target_ids=None):
             if not wdata:
                 print(f"  -> Wikipedia/Wikidata に該当情報なし")
                 continue
-                
+
             field_updated = False
             updated_fields = list(m.get('secondary_fields', []))
             if need_bdate and wdata.get('birthdate'):
@@ -484,14 +544,14 @@ def enrich_members_with_wiki(target_ids=None):
                     field_updated = True
                     if sec_type not in updated_fields:
                         updated_fields.append(sec_type)
-                
+
             if need_bplace and wdata.get('birthplace') and wdata['birthplace'] != '不明':
                 m['birthplace'] = wdata['birthplace']
                 print(f"  -> [出身地補完]   {m['birthplace']}")
                 field_updated = True
                 if 'birthplace' not in updated_fields:
                     updated_fields.append('birthplace')
-                
+
             if need_school and wdata.get('school') and wdata['school'] != '不明':
                 m['school'] = wdata['school']
                 m['faculty'] = wdata.get('faculty', 'N/A')
@@ -499,50 +559,51 @@ def enrich_members_with_wiki(target_ids=None):
                 field_updated = True
                 if 'school' not in updated_fields:
                     updated_fields.append('school')
-                
+
             if field_updated:
                 m['secondary_source'] = wdata.get('source', 'wikipedia')
                 m['secondary_fields'] = updated_fields
-                updated_count += 1
+                updated_members.append(m)
         except Exception as e:
             print(f"  -> 照会エラー: {e}", file=sys.stderr)
-            
-    if updated_count > 0:
-        file_data['last_updated'] = datetime.now().isoformat()
-        sources = file_data.get('sources', [])
+
+    if updated_members:
+        now_iso = datetime.now().isoformat()
+        sources = list(file_data.get('sources', []))
         wiki_source = "Wikipedia / Wikidata (https://ja.wikipedia.org/, https://www.wikidata.org/)"
         if wiki_source not in sources:
             sources.append(wiki_source)
-        file_data['sources'] = sources
-        
-        atomic_save_diet_data('data.js', file_data)
-        if os.path.exists('data_full.js'):
-            atomic_save_diet_data('data_full.js', file_data)
-            
+        _persist_and_export_diet_members(
+            base_db_path,
+            {'members': updated_members, 'sources': sources, 'last_updated': now_iso},
+            replace_all=False,
+            export_outputs=export_outputs,
+        )
+        if export_outputs and os.path.exists('data_full.js'):
+            atomic_save_diet_data('data_full.js', _open_or_bootstrap_diet_db(base_db_path))
+
     end_time = datetime.now()
     duration = end_time - start_time
-    print(f"\n[補完完了] {updated_count}名の属性を Wikipedia / Wikidata から補完しました。（処理時間: {duration.total_seconds():.2f}秒）")
+    print(f"\n[補完完了] {len(updated_members)}名の属性を Wikipedia / Wikidata から補完し base.db へ格納しました。（処理時間: {duration.total_seconds():.2f}秒）")
 
 
-
-
-def enrich_members_gender(filepath='data.js'):
+def enrich_members_gender(base_db_path=DEFAULT_BASE_DB_PATH, export_outputs=True):
     """
-    data.js 内の全議員に対し、Wikidata / Wikipedia から性別（男性 / 女性）を取得して付与・保存
+    base.db (base_diet_members) 内の全議員に対し、Wikidata / Wikipedia から性別（男性 / 女性）を取得して格納・出力
     """
-    file_data = load_diet_data(filepath)
-    if not file_data or 'members' not in file_data:
-        print(f"エラー: {filepath} が見つからないか、有効な議員データが含まれていません。", file=sys.stderr)
+    file_data = _open_or_bootstrap_diet_db(base_db_path)
+    members = file_data.get('members') or []
+    if not members:
+        print(f"エラー: {base_db_path} に有効な議員データが含まれていません。", file=sys.stderr)
         return
 
-    members = file_data['members']
     start_time = datetime.now()
-    print(f"=== Wikipedia / Wikidata による性別情報の補完（--enrich-gender） ===")
+    print(f"=== Wikipedia / Wikidata による性別情報の補完（--enrich-gender / SSoT: {base_db_path}） ===")
     print(f"開始日時: {start_time.strftime('%Y-%m-%d %H:%M:%S')}")
     print(f"対象議員数: {len(members)}名")
 
     gender_map = wiki_client.resolve_all_members_gender(members)
-    
+
     male_count = 0
     female_count = 0
     updated_count = 0
@@ -555,45 +616,53 @@ def enrich_members_gender(filepath='data.js'):
             male_count += 1
         elif gender == '女性':
             female_count += 1
-            
+
         sec = list(m.get('secondary_fields', []))
         if 'gender' not in sec:
             sec.append('gender')
         m['secondary_fields'] = sec
         updated_count += 1
 
-    file_data['last_updated'] = datetime.now().isoformat()
-    sources = file_data.get('sources', [])
+    now_iso = datetime.now().isoformat()
+    sources = list(file_data.get('sources', []))
     wiki_source = "Wikipedia / Wikidata (https://ja.wikipedia.org/, https://www.wikidata.org/)"
     if wiki_source not in sources:
         sources.append(wiki_source)
-    file_data['sources'] = sources
 
-    atomic_save_diet_data(filepath, file_data)
-    if os.path.exists('data_full.js'):
-        atomic_save_diet_data('data_full.js', file_data)
+    _persist_and_export_diet_members(
+        base_db_path,
+        {'members': members, 'sources': sources, 'last_updated': now_iso},
+        replace_all=False,
+        export_outputs=export_outputs,
+    )
+    if export_outputs and os.path.exists('data_full.js'):
+        atomic_save_diet_data('data_full.js', _open_or_bootstrap_diet_db(base_db_path))
 
     end_time = datetime.now()
     duration = end_time - start_time
-    print(f"\n[性別補完完了] 全{updated_count}名の性別を付与しました。（男性: {male_count}名, 女性: {female_count}名 / 処理時間: {duration.total_seconds():.2f}秒）")
+    print(f"\n[性別補完完了] 全{updated_count}名の性別を base.db へ格納しました。（男性: {male_count}名, 女性: {female_count}名 / 処理時間: {duration.total_seconds():.2f}秒）")
 
 def main():
-    parser = argparse.ArgumentParser(description="国会議員データ収集スクリプト（衆議院・参議院公式ウェブサイト）")
+    parser = argparse.ArgumentParser(description="国会議員データ収集スクリプト（衆議院・参議院公式ウェブサイト -> base.db SSoT）")
     parser.add_argument("-t", "--test", action="store_true", help="テストモード: 衆議院・参議院それぞれ5名ずつのデータを迅速に取得します")
     parser.add_argument("-l", "--limit", type=int, default=None, help="各議院からの取得上限人数（例: 5）")
     parser.add_argument("-i", "--id", type=str, default=None, help="指定したIDの議員データのみを再取得・更新します（例: --id 001 または -i 001,005）")
     parser.add_argument("-r", "--restore", action="store_true", help="退避済みの全件データ（data_full.js）から復元します")
-    parser.add_argument("--wiki-enrich", action="store_true", help="既存の data.js 内で出身地や出身校が「不明」の議員に対し、Wikipedia/Wikidata から補完・更新を実行します")
+    parser.add_argument("--wiki-enrich", action="store_true", help="base.db (base_diet_members) 内で出身地や出身校が「不明」の議員に対し、Wikipedia/Wikidata から補完・更新を実行します")
     parser.add_argument("--enrich-gender", action="store_true", help="全議員に対し、Wikidata/Wikipedia から性別（男性/女性）を取得・補完します")
     parser.add_argument("--use-wiki", action="store_true", help="個別更新(-i)や欠損時に Wikipedia/Wikidata を優先・併用して補完します")
+    parser.add_argument("--base-db", default=DEFAULT_BASE_DB_PATH, help="格納先基本DB (base.db) のパス")
+    parser.add_argument("--no-export", action="store_true", help="base.db への格納のみ行い、data.js / member_name_db.json の自動エクスポートを省略します")
     args = parser.parse_args()
+
+    export_outputs = not args.no_export
 
     if args.restore:
         restore_full_data()
         return
 
     if args.enrich_gender:
-        enrich_members_gender()
+        enrich_members_gender(base_db_path=args.base_db, export_outputs=export_outputs)
         return
 
     if args.wiki_enrich:
@@ -601,25 +670,25 @@ def main():
         if args.id:
             raw_ids = [x.strip() for x in re.split(r'[,、\s]+', args.id.strip()) if x.strip()]
             target_ids = [f"{int(x):03d}" if x.isdigit() else x for x in raw_ids if x]
-        enrich_members_with_wiki(target_ids=target_ids)
+        enrich_members_with_wiki(target_ids=target_ids, base_db_path=args.base_db, export_outputs=export_outputs)
         return
 
     headers = DEFAULT_HEADERS
 
     if args.id:
-        update_members_by_id(args.id, headers)
+        update_members_by_id(args.id, headers, base_db_path=args.base_db, export_outputs=export_outputs)
         return
 
     limit = 5 if args.test else args.limit
-    
+
     start_time = datetime.now()
-    
-    print(f"=== 国会議員データ収集スクリプト ===")
+
+    print(f"=== 国会議員データ収集スクリプト (SSoT: {args.base_db}) ===")
     print(f"開始日時: {start_time.strftime('%Y-%m-%d %H:%M:%S')}")
     print("情報源: 衆議院公式ウェブサイト (https://www.shugiin.go.jp/) および 参議院公式ウェブサイト (https://www.sangiin.go.jp/)")
-    
+
     # 既存データのロード（二次ソース補完属性のインテリジェントマージ用）
-    existing_data = load_diet_data('data.js') or {}
+    existing_data = _open_or_bootstrap_diet_db(args.base_db)
     existing_map = {}
     for em in existing_data.get('members', []):
         if em.get('id'):
@@ -762,22 +831,39 @@ def main():
         "members": processed_members
     }
     
-    # data.js にアトミック保存
-    atomic_save_diet_data('data.js', output_data)
-        
-    # 全件取得時（limitなし）は data_full.js としても保存
+    # base.db へアトミック格納 & エクスポート
     if not limit:
-        atomic_save_diet_data('data_full.js', output_data)
+        _persist_and_export_diet_members(
+            args.base_db,
+            output_data,
+            replace_all=True,
+            export_outputs=export_outputs,
+        )
+        if export_outputs:
+            atomic_save_diet_data('data_full.js', output_data)
+        save_label = f"base.db ({args.base_db})" + (" + data.js / member_name_db.json" if export_outputs else "")
     else:
-        # テスト時は data_test.js に保存
+        # テスト時は本番 base.db / member_name_db.json を汚染せず一時 DB 経由で data_test.js のみ生成
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            test_db = os.path.join(td, 'data_test_base.db')
+            _persist_and_export_diet_members(
+                test_db,
+                output_data,
+                replace_all=True,
+                export_outputs=export_outputs,
+                data_js_out=DEFAULT_DATA_JS,
+                member_db_out='',
+            )
         atomic_save_diet_data('data_test.js', output_data)
-        
+        save_label = "data_test.js / data.js (テストモード)"
+
     if error_logs:
         with open('error_logs.txt', 'w', encoding='utf-8') as f:
             f.write("\n".join(error_logs))
-            
+
     print(f"\n" + "=" * 45)
-    print(f"[完了] データを data.js にアトミック保存しました。（総計: {len(processed_members)}名 / インテリジェントマージ適用）")
+    print(f"[完了] データを {save_label} に格納・保存しました。（総計: {len(processed_members)}名 / インテリジェントマージ適用）")
     print(f"開始日時: {start_time.strftime('%Y-%m-%d %H:%M:%S')}")
     print(f"終了日時: {end_time.strftime('%Y-%m-%d %H:%M:%S')}")
     print(f"処理時間: {duration_str}")

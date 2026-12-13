@@ -16,7 +16,9 @@ from urllib.parse import unquote, urlparse
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
+DEFAULT_BASE_DB_PATH = str(REPO_ROOT / "data" / "private" / "phase1_r7_refresh" / "base.db")
 DEFAULT_DATA_JS = str(REPO_ROOT / "data.js")
+DEFAULT_MEMBER_NAME_DB_JSON = str(REPO_ROOT / "data" / "giin" / "member_name_db.json")
 DEFAULT_DONORS_JS_PATH = str(REPO_ROOT / "seijishikin_donors.js")
 DEFAULT_SUMMARY_JS_PATH = str(REPO_ROOT / "seijishikin_summary.js")
 DEFAULT_PAGES_CSV = str(REPO_ROOT / "data" / "r7_pages.csv")

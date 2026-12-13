@@ -1,6 +1,6 @@
 # 政治資金データ基盤・Giin・FundMesh アーキテクチャ & ER 設計書
 
-> 最終更新: 2026-12-13（Drop 78 準拠 / Single-SSoT 構成）  
+> 最終更新: 2026-12-13（Drop 80 準拠 / Single-SSoT 構成）  
 > 関連ドキュメント:
 > - [`docs/base_db_table_definitions.md`](file:///d:/dev/Giin/docs/base_db_table_definitions.md)（基本DB・全22様式・`core_*` 詳細テーブル定義）
 > - [`docs/template_table_definitions.md`](file:///d:/dev/Giin/docs/template_table_definitions.md)（総務省・都道府県テンプレート様式列定義）
@@ -22,15 +22,16 @@ flowchart LR
     end
 
     subgraph GI["Giin [GI] - 国会議員属性ダッシュボード (giin/ / ルート公開資産)"]
-        G_SCR["scraper.py / giin/parsers / wiki_client / member_name_db"]
-        G_PUB["Git管理 公開静的資産: index.html / app.js / data.js / party_colors.js / seijishikin_summary.js / seijishikin_donors.js"]
+        G_UI["Git管理 公開静的資産: index.html / app.js / style.css"]
+        G_PUB["DPから出力・同期: data.js / data/giin/member_name_db.json / party_colors.js / seijishikin_summary.js / seijishikin_donors.js"]
     end
 
     subgraph DP["PoliticalFundsData [DP] - 政治資金データ基盤 (pipeline/ / run_batch.py)"]
+        P_DIET["scraper.py / giin.wiki_client (衆参公式・Wikipedia -> base.db格納)"]
         P_ING["pipeline/ingest/ + run_batch.py 2-Pass OCR抽出"]
         P_DICT["pipeline/cleansing/dictionaries/party_colors.json (政党カラーSSoT)"]
         P_ER["scripts/audit_donation_reconciliation.py + run_embedding_er.py"]
-        P_SSOT["data/private/base.db Single-SSoT (Git除外)"]
+        P_SSOT["data/private/base.db Single-SSoT (base_diet_members + 22様式 + core_* / Git除外)"]
         P_PUBDB["data/political_funds_public.db >100MB ローカルSSoT / Release配布 (Git除外)"]
     end
 
@@ -40,8 +41,8 @@ flowchart LR
         FM_D1["Compact D1 WITHOUT ROWID: entity_search + node_bundles (<95k writes/日)"]
     end
 
-    DIET --> G_SCR --> G_PUB
-    G_PUB -. "member_name_db.json / data.js" .-> P_SSOT
+    DIET --> P_DIET --> P_SSOT
+    G_UI -. "静的HTML/JS描画" .-> G_PUB
     P_DICT -->|"core_parties 同期 + party_colors.js 生成"| P_SSOT
     P_DICT -->|"pipeline/exporters.py export_party_colors_js()"| G_PUB
     SOUMU --> P_ING
@@ -50,7 +51,7 @@ flowchart LR
     P_ING --> P_SSOT
     P_SSOT --> P_ER --> P_SSOT
     P_SSOT -->|"v_public_* 匿名化エクスポート"| P_PUBDB
-    P_SSOT -->|"v_public_* 匿名化エクスポート: seijishikin_summary.js + seijishikin_donors.js (<25MiB)"| G_PUB
+    P_SSOT -->|"exporters: data.js + member_name_db.json + summary.js + donors.js (<25MiB)"| G_PUB
     P_PUBDB -->|"GIIN_DIR/data/political_funds_public.db (parties.color_hex 内包)"| FM_EXP
     FM_EXP --> FM_TILES
     FM_EXP --> FM_D1
@@ -60,8 +61,8 @@ flowchart LR
 
 | 領域 | コード配置 (`testing/` 含む) | 公開・配信成果物 | サイズ / Git 境界 |
 |:---|:---|:---|:---|
-| **`[GI]` Giin** | `giin/`, `scraper.py`, `testing/giin/` | `index.html`, `app.js`, `data.js`, `party_colors.js`, `seijishikin_summary.js`, `seijishikin_donors.js` | Cloudflare Pages 単一ファイル `< 25 MiB` (`data/giin/member_name_db.json` 含め Git 管理・PDF直接参照なし) |
-| **`[DP]` DataPipeline** | `pipeline/`, `run_batch.py`, `scripts/*.py`, `testing/dp/` | `data/political_funds_public.db`（約 `314 MiB`）, `party_colors.js`, `seijishikin_summary.js`, `seijishikin_donors.js` | `party_colors.json` を含めロジック・辞書を管理。`base.db` (`data/private/`)・`public.db` (`> 100 MB`) は Git 管理外 |
+| **`[GI]` Giin** | `giin/`, `testing/giin/` | `index.html`, `app.js`, `data.js`, `party_colors.js`, `seijishikin_summary.js`, `seijishikin_donors.js` | Cloudflare Pages 単一ファイル `< 25 MiB`（`data.js` / `member_name_db.json` 等は `[DP]` `base.db` からの片方向エクスポートを受領・PDF直接参照なし） |
+| **`[DP]` DataPipeline** | `pipeline/`, `scraper.py`, `run_batch.py`, `scripts/*.py`, `testing/dp/` | `data/political_funds_public.db`（約 `314 MiB`）, `data.js`, `data/giin/member_name_db.json`, `party_colors.js`, `seijishikin_summary.js`, `seijishikin_donors.js` | `base_diet_members` / `party_colors.json` を含め原票・辞書を一元管理。`base.db` (`data/private/`)・`public.db` (`> 100 MB`) は Git 管理外 |
 | **`[FM]` FundMesh** | `D:\dev\FundMesh` | `overview_{fy}.json`, `tiles/{fy}/{z}/{tx}_{ty}.json`, Compact D1 (`entity_search`, `node_bundles`) | 入力は `GIIN_DIR` 経由の `political_funds_public.db`（1ファイルのみ、`parties.color_hex` 読込）を片方向参照 |
 
 ---
@@ -70,7 +71,7 @@ flowchart LR
 
 ```mermaid
 flowchart TD
-    S0["Stage 0 Preflight: data.js / member_name_db.json / party_colors.json / data/r7_pages.csv / ABR Port 8013 / NTA 586万社DB 検査"]
+    S0["Stage 0 Preflight: base.db(base_diet_members) / party_colors.json / data/r7_pages.csv / ABR Port 8013 / NTA 586万社DB 検査"]
     S12["Stage 1-3: run_batch.py 2-Pass抽出 (Pass1 見出し様式ルーティング -> Pass2 表ROI + NDLOCR-Lite/PARSEQ OpenVINO NPU)"]
     CLN["クレンジング・正規化 (pipeline/cleansing + ABR自治体名解決 + NTA 13桁法人番号 + 統一13桁エンティティ採番)"]
     BASE["base.db 原票層: pdf_files -> page_jobs -> extracted_rows -> base_reports (report_uid) + form_01..20 / 1015 / 1016 (計22様式)"]
@@ -82,6 +83,7 @@ flowchart TD
     OUT2["seijishikin_donors.js (pipeline/exporters.py export_donors_js)"]
     OUT3["seijishikin_summary.js (pipeline/exporters.py export_summary_js)"]
     OUT4["party_colors.js (pipeline/exporters.py export_party_colors_js)"]
+    OUT5["data.js + member_name_db.json (pipeline/exporters.py export_data_js / export_member_name_db_json)"]
     AUDIT["事後整合監査: audit_ssot_and_public_db() (空entity_id=0 / 匿名化漏洩=0 / 5項目恒等式・R7単年度検査)"]
 
     S0 --> S12 --> CLN --> BASE
@@ -92,6 +94,7 @@ flowchart TD
     VIEWS --> OUT2 --> AUDIT
     VIEWS --> OUT3 --> AUDIT
     CORE -->|"party_colors.json 連動出力"| OUT4
+    BASE -->|"base_diet_members 出力"| OUT5
 ```
 
 ---
@@ -111,6 +114,34 @@ erDiagram
     entities ||--o{ entity_id_aliases : "old_entity_id -> new_entity_id"
     entities ||--|| entity_clusters : "1-hop解決 unique_entity_id"
     entity_clusters ||--o{ unique_entity_redirects : "クラスタマージ旧ID追跡"
+    base_diet_members ||--o{ base_diet_member_aliases : "通称・別表記保持"
+    base_diet_meta ||--o{ base_diet_members : "取得メタ情報"
+
+    base_diet_members {
+        TEXT diet_member_id PK "衆参議員連番 001..712"
+        TEXT name
+        TEXT furigana
+        TEXT house "衆議院|参議院"
+        TEXT party
+        TEXT gender
+        INTEGER elections
+        TEXT birthdate "年齢数値は非保持"
+        TEXT birthplace
+        TEXT school
+        TEXT faculty
+        TEXT profile_url
+        TEXT secondary_source
+        TEXT secondary_fields_json
+    }
+    base_diet_member_aliases {
+        TEXT diet_member_id PK
+        TEXT alias_name PK
+        TEXT source
+    }
+    base_diet_meta {
+        TEXT meta_key PK
+        TEXT meta_value
+    }
 
     entity_sequences {
         TEXT prefix PK "D|U|M|P"

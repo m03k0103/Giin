@@ -383,6 +383,8 @@ class AbrAndNtaWebApiTest(unittest.TestCase):
             bconn = connect_base_db(base_db)
             init_base_db_schema(bconn)
             try:
+                with self.assertRaises(RuntimeError):
+                    build_core(bconn, data_js_path=None, pages_csv_path=None, member_db_path=None)
                 with self.assertRaises(FileNotFoundError):
                     build_core(bconn, data_js_path=os.path.join(tmp, "missing_data.js"), pages_csv_path=None)
                 with self.assertRaises(FileNotFoundError):
