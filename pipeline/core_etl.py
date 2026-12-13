@@ -12,10 +12,11 @@ import time
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 import unicodedata
 
-import donor_name_normalizer as dnn
-import member_name_db as mndb
-import political_funds_db as pfdb
+from giin import member_name_db as mndb
 
+from . import domain as pfdb
+from .domain import KEIJO_CATEGORIES, SEIJI_CATEGORIES
+from . import donor_normalizer as dnn
 from . import keys
 from .cleansing.abr_geocoder import (
     DEFAULT_ABR_CACHE_DB,
@@ -33,9 +34,8 @@ from .entity_id.registry import (
     sync_clusters_from_entities,
 )
 from .entity_id.validator import is_valid_entity_id
-from .master_etl import (
-    KEIJO_CATEGORIES,
-    SEIJI_CATEGORIES,
+from .io_utils import utc_now_iso as _utc_now
+from .org_matching import (
     _clean_listed_org_name,
     _compute_report_verified_status,
     _infer_donor_type,
@@ -271,8 +271,10 @@ def _sync_core_prefectures(conn: sqlite3.Connection) -> int:
 
 
 def _sync_core_source_urls(conn: sqlite3.Connection, pages_csv_path: Optional[str]) -> int:
-    if not pages_csv_path or not os.path.exists(pages_csv_path):
+    if pages_csv_path is None:
         return 0
+    if not os.path.exists(pages_csv_path):
+        raise FileNotFoundError(f"[FAIL-FAST] Required pages CSV not found: {pages_csv_path}")
     rows_to_upsert: List[Tuple[str, str, str, str, str, str, str]] = []
     with open(pages_csv_path, "r", encoding="utf-8-sig") as f:
         for r in csv.DictReader(f):

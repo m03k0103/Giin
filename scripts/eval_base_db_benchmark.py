@@ -27,7 +27,9 @@ BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
-from download_seijishikin import normalize_pdf_filename, strip_pdf_noise
+from pipeline.domain import normalize_pdf_filename, strip_pdf_noise
+from pipeline.io_utils import atomic_write_text as _atomic_write_text_io
+from pipeline.io_utils import utc_now_iso as _utc_now
 
 DEFAULT_PUBLIC_DB_PATH = os.path.join(BASE_DIR, "data", "political_funds_public.db")
 DEFAULT_INDEX_META_PATH = os.path.join(BASE_DIR, "seijishikin_reports", "SS20261127", "index_meta.json")
@@ -74,27 +76,10 @@ PREF_CODE_TO_NAME: Dict[str, str] = {
 }
 
 
-def _utc_now() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
 def atomic_write_text(path: str, content: str, retries: int = 8) -> str:
     """Write text atomically via temp file + retry os.replace for Windows safety."""
-    target = Path(path)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = target.with_name(f"{target.name}.tmp")
-    tmp_path.write_text(content, encoding="utf-8")
-    last_err: Optional[Exception] = None
-    for i in range(retries):
-        try:
-            os.replace(str(tmp_path), str(target))
-            return str(target)
-        except PermissionError as exc:
-            last_err = exc
-            time.sleep(0.1 * (i + 1))
-    if last_err is not None:
-        raise last_err
-    return str(target)
+    _atomic_write_text_io(path, content, retries=retries)
+    return str(Path(path))
 
 
 def normalize_org_name(name: Optional[str]) -> str:

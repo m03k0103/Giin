@@ -2,21 +2,19 @@
 """Base DB (all 22 political-funds form tables + v_base_report_summary) & 2-row CSV exporter."""
 
 import csv
-from datetime import datetime, timezone
 import json
 import ntpath
 import os
 from pathlib import Path
 import re
 import sqlite3
-import time
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 import unicodedata
 
-from download_seijishikin import strip_pdf_noise
 from . import keys
 from .cleansing.address import clean_address
 from .cleansing.name import clean_name
+from .domain import PREF_NAME_TO_CODE, strip_pdf_noise
 from .entity_id.registry import init_entity_schema, register_or_get_entity
 from .extractor import OcrEngineProtocol, _is_non_form_attachment, _looks_like_usable_text, extract_structured_form_page
 from .forms import (
@@ -26,26 +24,10 @@ from .forms import (
     detect_form_number,
     extract_row_amount_candidates,
 )
+from .io_utils import safe_replace, utc_now_iso as _utc_now
 from .validator import resolve_amounts_subset_sum
 
 
-def _utc_now() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-PREF_NAME_TO_CODE: Dict[str, str] = {
-    "総務省": "00",
-    "北海道": "01", "青森県": "02", "岩手県": "03", "宮城県": "04", "秋田県": "05",
-    "山形県": "06", "福島県": "07", "茨城県": "08", "栃木県": "09", "群馬県": "10",
-    "埼玉県": "11", "千葉県": "12", "東京都": "13", "神奈川県": "14", "新潟県": "15",
-    "富山県": "16", "石川県": "17", "福井県": "18", "山梨県": "19", "長野県": "20",
-    "岐阜県": "21", "静岡県": "22", "愛知県": "23", "三重県": "24", "滋賀県": "25",
-    "京都府": "26", "大阪府": "27", "兵庫県": "28", "奈良県": "29", "和歌山県": "30",
-    "鳥取県": "31", "島根県": "32", "岡山県": "33", "広島県": "34", "山口県": "35",
-    "徳島県": "36", "香川県": "37", "愛媛県": "38", "高知県": "39", "福岡県": "40",
-    "佐賀県": "41", "長崎県": "42", "熊本県": "43", "大分県": "44", "宮崎県": "45",
-    "鹿児島県": "46", "沖縄県": "47",
-}
 PREF_CODE_TO_NAME: Dict[str, str] = {code: name for name, code in PREF_NAME_TO_CODE.items() if code != "00"}
 
 
@@ -4433,19 +4415,14 @@ def _atomic_write_csv(target_path: str, headers_phys: List[str], headers_log: Li
         for row in rows:
             writer.writerow(["NULL" if v is None else str(v) for v in row])
 
-    for attempt in range(3):
-        try:
-            os.replace(tmp_path, target_path)
-            return target_path
-        except PermissionError:
-            if attempt < 2:
-                time.sleep(0.15)
-            else:
-                stem, ext = os.path.splitext(target_path)
-                fallback = f"{stem}_2row{ext}"
-                os.replace(tmp_path, fallback)
-                return fallback
-    return target_path
+    try:
+        safe_replace(tmp_path, target_path, retries=3)
+        return target_path
+    except PermissionError:
+        stem, ext = os.path.splitext(target_path)
+        fallback = f"{stem}_2row{ext}"
+        safe_replace(tmp_path, fallback, retries=3)
+        return fallback
 
 
 def export_base_db_to_csv(base_db_path: str, out_dir: str) -> Dict[str, str]:

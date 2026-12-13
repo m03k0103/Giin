@@ -5,6 +5,7 @@ testing/run_test_suite.py - 国会議員ダッシュボード 統合テストス
 Design.md（統合デザインハーネス）第3層 Design Quality Gate および各種回帰テストを一括実行する。
 """
 
+import argparse
 import os
 import sys
 import re
@@ -27,6 +28,15 @@ if sys.platform == 'win32':
 
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TESTING_DIR = os.path.join(ROOT_DIR, 'testing')
+GIIN_TEST_DIR = os.path.join(TESTING_DIR, 'giin')
+DP_TEST_DIR = os.path.join(TESTING_DIR, 'dp')
+
+GIIN_ROOT_SCRIPTS = (
+    'scraper.py',
+    'update_seijishikin_year.py',
+    os.path.join('scripts', 'build_pages_dist.py'),
+    os.path.join('scripts', 'generate_ogp_image.py'),
+)
 
 
 def print_gate_header(title):
@@ -235,9 +245,44 @@ def run_gate1_static_checks():
     return True
 
 
-def _collect_active_python_files():
-    """リポジトリ内のアクティブな全 Python ファイルを収集する。"""
-    excluded_dirs = {'.git', '.venv', '__pycache__', 'Reports', 'seijishikin_reports', 'data', 'scratch'}
+def _collect_active_python_files(scope='all'):
+    """スコープ ('all' | 'giin' | 'dp') に応じたアクティブな Python ファイルを収集する。"""
+    excluded_dirs = {'.git', '.venv', '__pycache__', 'Reports', 'seijishikin_reports', 'data', 'scratch', 'dist'}
+    if scope == 'giin':
+        py_files = []
+        for fn in GIIN_ROOT_SCRIPTS:
+            fp = os.path.join(ROOT_DIR, fn)
+            if os.path.isfile(fp):
+                py_files.append(fp)
+        for sub_dir in (os.path.join(ROOT_DIR, 'giin'), GIIN_TEST_DIR):
+            if os.path.isdir(sub_dir):
+                for dirpath, dirnames, filenames in os.walk(sub_dir):
+                    dirnames[:] = sorted([d for d in dirnames if d not in excluded_dirs])
+                    for fn in sorted(filenames):
+                        if fn.endswith('.py'):
+                            py_files.append(os.path.join(dirpath, fn))
+        return sorted(set(py_files))
+
+    if scope == 'dp':
+        py_files = []
+        rb = os.path.join(ROOT_DIR, 'run_batch.py')
+        if os.path.isfile(rb):
+            py_files.append(rb)
+        giin_script_basenames = {'build_pages_dist.py', 'generate_ogp_image.py'}
+        scripts_dir = os.path.join(ROOT_DIR, 'scripts')
+        if os.path.isdir(scripts_dir):
+            for fn in sorted(os.listdir(scripts_dir)):
+                if fn.endswith('.py') and fn not in giin_script_basenames:
+                    py_files.append(os.path.join(scripts_dir, fn))
+        for sub_dir in (os.path.join(ROOT_DIR, 'pipeline'), DP_TEST_DIR):
+            if os.path.isdir(sub_dir):
+                for dirpath, dirnames, filenames in os.walk(sub_dir):
+                    dirnames[:] = sorted([d for d in dirnames if d not in excluded_dirs])
+                    for fn in sorted(filenames):
+                        if fn.endswith('.py'):
+                            py_files.append(os.path.join(dirpath, fn))
+        return sorted(set(py_files))
+
     py_files = []
     for dirpath, dirnames, filenames in os.walk(ROOT_DIR):
         dirnames[:] = sorted([d for d in dirnames if d not in excluded_dirs])
@@ -280,12 +325,12 @@ def _run_unittest_file(python_exe, test_path):
     return True
 
 
-def run_gate2_backend_and_parser_tests():
+def run_gate2_backend_and_parser_tests(scope='all'):
     """Gate 2: バックエンド構文コンパイル & 全単体・回帰テスト (Design.md §3 Gate 2)"""
-    print_gate_header("Gate 2: バックエンド構文コンパイル & 全単体・回帰テスト")
+    print_gate_header(f"Gate 2: バックエンド構文コンパイル & 全単体・回帰テスト (scope={scope})")
 
-    # 1. 全アクティブ Python ファイルの構文コンパイル検査
-    py_files = _collect_active_python_files()
+    # 1. スコープ対象 Python ファイルの構文コンパイル検査
+    py_files = _collect_active_python_files(scope=scope)
     for path in py_files:
         rel_path = os.path.relpath(path, ROOT_DIR)
         try:
@@ -293,46 +338,33 @@ def run_gate2_backend_and_parser_tests():
         except py_compile.PyCompileError as e:
             print(f"  ✗ py_compile 構文エラー ({rel_path}): {e}", file=sys.stderr)
             return False
-    print(f"  ✓ py_compile: 全 {len(py_files)} 件の Python ファイル構文正常")
+    print(f"  ✓ py_compile: 全 {len(py_files)} 件の Python ファイル構文正常 (scope={scope})")
 
-    # 2. オフライン単体・回帰テストスイートの全件実行
-    root_tests = [
-        os.path.join(ROOT_DIR, fn)
-        for fn in ('test_parsers.py', 'test_wiki_client.py')
-        if os.path.exists(os.path.join(ROOT_DIR, fn))
-    ]
-    testing_tests = sorted(
-        os.path.join(TESTING_DIR, fn)
-        for fn in os.listdir(TESTING_DIR)
-        if fn.startswith('test_') and fn.endswith('.py')
-    )
+    # 2. スコープに応じた単体・回帰テスト収集
+    test_paths = []
+    if scope in ('all', 'giin') and os.path.isdir(GIIN_TEST_DIR):
+        test_paths.extend(
+            sorted(
+                os.path.join(GIIN_TEST_DIR, fn)
+                for fn in os.listdir(GIIN_TEST_DIR)
+                if fn.startswith('test_') and fn.endswith('.py')
+            )
+        )
+    if scope in ('all', 'dp') and os.path.isdir(DP_TEST_DIR):
+        test_paths.extend(
+            sorted(
+                os.path.join(DP_TEST_DIR, fn)
+                for fn in os.listdir(DP_TEST_DIR)
+                if fn.startswith('test_') and fn.endswith('.py')
+            )
+        )
+
     venv_python = _resolve_venv_python()
+    dp_runtime_python = venv_python or sys.executable
 
-    for test_path in root_tests + testing_tests:
-        rel_name = os.path.relpath(test_path, ROOT_DIR)
-        if os.path.basename(test_path) in (
-            'test_pipeline_batch.py',
-            'test_pipeline_integration.py',
-            'test_abr_and_nta_api.py',
-            'test_master_etl.py',
-            'test_base_db.py',
-            'test_entity_registry_party.py',
-            'test_core_ssot.py',
-        ):
-            # cv2 / pypdfium2 / requests 等が .venv 側に導入されている場合を優先利用
-            try:
-                import cv2  # noqa: F401
-                import requests  # noqa: F401
-                py_exe = sys.executable
-            except ImportError:
-                if venv_python:
-                    py_exe = venv_python
-                else:
-                    print(f"  ✗ {rel_name}: 必須依存パッケージ未導入かつ .venv が見つかりません", file=sys.stderr)
-                    return False
-        else:
-            py_exe = sys.executable
-
+    for test_path in test_paths:
+        is_dp_test = os.path.commonpath([os.path.abspath(test_path), os.path.abspath(DP_TEST_DIR)]) == os.path.abspath(DP_TEST_DIR)
+        py_exe = dp_runtime_python if is_dp_test else sys.executable
         if not _run_unittest_file(py_exe, test_path):
             return False
 
@@ -394,9 +426,9 @@ def run_gate4_frontend_runtime_tests():
     print_gate_header("Gate 4: フロントエンド描画・計算回帰テスト (Node.js)")
 
     test_scripts = [
-        os.path.join(TESTING_DIR, 'test_render_runtime.js'),
-        os.path.join(TESTING_DIR, 'test_charts_and_date.js'),
-        os.path.join(TESTING_DIR, 'test_ogp_middleware.js'),
+        os.path.join(GIIN_TEST_DIR, 'test_render_runtime.js'),
+        os.path.join(GIIN_TEST_DIR, 'test_charts_and_date.js'),
+        os.path.join(GIIN_TEST_DIR, 'test_ogp_middleware.js'),
     ]
 
     for script in test_scripts:
@@ -414,26 +446,37 @@ def run_gate4_frontend_runtime_tests():
     return True
 
 
-def main():
-    print(f"\n======================================================================")
-    print(f"  国会議員ダッシュボード (Giin) Design Quality Gate 統合テストスイート")
-    print(f"======================================================================")
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Giin / DataPipeline 統合テストスイート")
+    parser.add_argument(
+        '--scope',
+        choices=('all', 'giin', 'dp'),
+        default='all',
+        help='実行スコープ (all: Gate 1〜4 全件, giin: Giin のみ, dp: DataPipeline のみ)',
+    )
+    args = parser.parse_args(argv)
 
-    g1 = run_gate1_static_checks()
-    g2 = run_gate2_backend_and_parser_tests()
-    g3 = run_gate3_data_integrity()
-    g4 = run_gate4_frontend_runtime_tests()
+    print("\n======================================================================")
+    print(f"  国会議員ダッシュボード (Giin) Design Quality Gate 統合テストスイート (scope={args.scope})")
+    print("======================================================================")
 
-    if all([g1, g2, g3, g4]):
+    results = []
+    if args.scope in ('all', 'giin'):
+        results.append(run_gate1_static_checks())
+    results.append(run_gate2_backend_and_parser_tests(scope=args.scope))
+    if args.scope in ('all', 'giin'):
+        results.append(run_gate3_data_integrity())
+        results.append(run_gate4_frontend_runtime_tests())
+
+    if all(results):
         print(f"\n{'#'*70}")
-        print(f"  🎉 [PASS] すべての Design Quality Gate (Gate 1〜4) に完全合格しました！")
+        print(f"  [PASS] Design Quality Gate (scope={args.scope}) に合格しました。")
         print(f"{'#'*70}\n")
         return 0
-    else:
-        print(f"\n{'!'*70}")
-        print(f"  ❌ [FAIL] 一部の Quality Gate でエラーが検出されました。修正してください。")
-        print(f"{'!'*70}\n", file=sys.stderr)
-        return 1
+    print(f"\n{'!'*70}")
+    print(f"  [FAIL] Design Quality Gate (scope={args.scope}) でエラーが検出されました。")
+    print(f"{'!'*70}\n", file=sys.stderr)
+    return 1
 
 
 if __name__ == '__main__':

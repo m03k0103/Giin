@@ -4,18 +4,17 @@
 
 - **公開URL (Cloudflare Pages)**: [https://giin.sibw.dev/](https://giin.sibw.dev/)
 
-## 構成ファイル
+## 構成ファイル（`[GI]` Giin / `[DP]` 政治資金データ基盤）
 - `start.bat`: ローカルWebサーバーを自動起動し、既定ブラウザでダッシュボードを開く起動スクリプトです（デフォルトポート `8007`、フォールバックポート `8057`、二重起動防止・ポート状態記録機能付き）。
-- `scraper.py`: 衆議院・参議院の公式ウェブサイトから基本情報および生年月（日）をスクレイピングし、`data.js` を生成するスクリプトです。**年齢そのものはデータとして保持せず、生年月（日）のみを保存します。** 公式サイト障害時や欠損時は Wikipedia / Wikidata へ自動フォールバックします。
-- `parsers.py`: 生年月日、会派、出身地、学歴、当選回数等の文字列抽出・正規化ロジックを担当するパーサーモジュールです。
-- `storage.py`: `data.js` のアトミック書き込みやバックアップ退避・復元を安全に行うストレージモジュールです。
-- `wiki_client.py`: Wikipedia MediaWiki API および Wikidata SPARQL API と連携し、二次データソースから生年月日・出身地・出身校を抽出・正規化する連携クライアントモジュールです。
-- `test_parsers.py`: パーサーの各種エッジケースを検証する回帰テストスイートです。
-- `test_wiki_client.py`: `wiki_client.py` の単体テストスイートです。
+- `scraper.py`: 衆議院・参議院の公式ウェブサイトから基本情報および生年月（日）をスクレイピングし、`data.js` を生成する CLI です。**年齢そのものはデータとして保持せず、生年月（日）のみを保存します。** 公式サイト障害時や欠損時は Wikipedia / Wikidata へ自動フォールバックします。
+- `update_seijishikin_year.py`: 総務省公表「国会議員関係政治団体の収支報告書一覧」URL からダウンロード・OCR 名寄せ・収支総額抽出・複数年度統合 (`seijishikin_summary.js`) を一気通貫で実行する CLI です。
+- `giin/`: `[GI]` Giin ドメインモジュール群（`parsers.py`, `storage.py`, `wiki_client.py`, `soumu_crawler.py`, `member_mapper.py`, `finance_summary.py`, `member_name_db.py`）。
+- `data/giin/`: `[GI]` 名寄せ辞書・紐づけ結果 JSON/CSV（`member_name_db.json`, `seijishikin_member_map.json`, `seijishikin_member_map.csv`）。
+- `pipeline/`・`run_batch.py`: `[DP]` 政治資金収支報告書 PDF 収集・OpenVINO 2-Pass OCR・クレンジング・ABR/NTA 名寄せ・Single-SSoT (`base.db` `core_*` + `v_public_*`) 構築・公開 DB/JS 出力モジュール群。
+- `testing/giin/`・`testing/dp/`・`testing/run_test_suite.py`: 領域別回帰テストスイートおよび Design Quality Gate（`--scope {all,giin,dp}`）。
+- `docs/ssot_architecture_and_er.md`: 3リポジトリ責務分離・Single-SSoT データフロー図・ER図。
 - `requirements.txt`: 実行に必要なPython依存パッケージです。
-- `index.html`: サマリー、会派別データ、全議員のソート・絞り込みテーブルを備えたWebページです。
-- `app.js`: `data.js` を読み込み、クライアント側で「アクセス当日時点の満年齢」および各種統計値（平均・中央値・最高年齢）を動的に計算・描画します。
-- `style.css`: 客観的かつ中立的なデザインのCSSスタイルシートです。
+- `index.html`, `app.js`, `style.css`, `data.js`, `party_colors.js`, `seijishikin_summary.js`, `seijishikin_donors.js`: `[GI]` フロントエンド公開アセット群。
 - `Drops.md`: 継続的改善ロードマップおよび実施記録を一元管理するマスタードキュメントです。
 - `AGENTS.md`: プロジェクト固有のドメイン規約および運用ルールです。
 - `README.md`: 本ドキュメントです。
@@ -118,7 +117,7 @@ python -m http.server 8007
   - 国立社会保障・人口問題研究所「人口統計資料集(2024)」表12-8「都道府県別人口の平均年齢，中位数年齢および年齢構造指数：2022年」（https://www.ipss.go.jp/syoushika/tohkei/Popular/P_Detail2024.asp?fname=T12-08.htm）に基づく
 - **国会議員関係政治団体 政治資金収支報告書データ（総務省公表資料）**:
   - 出典：総務省ホームページ「定期公表 総務大臣届出の国会議員関係政治団体の収支報告書」（令和6年分：https://www.soumu.go.jp/senkyo/seiji_s/seijishikin/reports/SS20251128/SG/index.html）
-  - 公共データ利用規約（第1.0版）に基づき出典を記載のうえ、PDF 1枚目の「公職の候補者の氏名」による名寄せ ID 紐づけデータ（`seijishikin_member_map.json` / `seijishikin_member_map.csv`）および 2ページ目「収支の総括表」から抽出した年度別集計データ（複数年度対応 `seijishikin_summary.js`）を収録しています（都道府県選挙管理委員会届出分は対象外。PDF 本体格納先 `seijishikin_reports/` は `.gitignore` 対象）。
+  - 公共データ利用規約（第1.0版）に基づき出典を記載のうえ、PDF 1枚目の「公職の候補者の氏名」による名寄せ ID 紐づけデータ（`data/giin/seijishikin_member_map.json` / `data/giin/seijishikin_member_map.csv`）および 2ページ目「収支の総括表」から抽出した年度別集計データ（複数年度対応 `seijishikin_summary.js`）を収録しています（都道府県選挙管理委員会届出分は対象外。PDF 本体格納先 `seijishikin_reports/` は `.gitignore` 対象）。
 
 ## 政治資金収支報告書 PDF 取得・名寄せ DB・次年度データ更新
 
@@ -130,19 +129,19 @@ python -m http.server 8007
      --url "https://www.soumu.go.jp/senkyo/seiji_s/seijishikin/reports/SS20261127/SG/index.html" \
      --fiscal-year "令和7年"
    ```
-   - `download_seijishikin.py` → `map_seijishikin_members.py` → `extract_seijishikin_finance.py` を一気通貫で実行し、既存年度を保持したまま `seijishikin_summary.js` を更新します。
+   - `giin/soumu_crawler.py` → `giin/member_mapper.py` → `giin/finance_summary.py` を一気通貫で実行し、既存年度を保持したまま `seijishikin_summary.js` を更新します。
    - 自動検算未確定 PDF がある場合は `seijishikin_reports/<公開ID>/review_pending.json` と `review_sheet_*.png` を自動出力するため、年度別補正ファイル（`seijishikin_overrides/<公開ID>.json`）へ確定値を追記後に `--rebuild-only` を実行してください。
 
 2. **個別スクリプトによる段階実行・保守**
    ```bash
    # 名寄せマスター DB 更新
-   python member_name_db.py
+   python -m giin.member_name_db
    # 指定 URL の PDF ダウンロード
-   python download_seijishikin.py --url "<SG_INDEX_URL>" --delay 0.7
+   python -m giin.soumu_crawler --url "<SG_INDEX_URL>" --delay 0.7
    # PDF 1枚目 OCR & ID 紐づけ
-   python map_seijishikin_members.py --reports-dir seijishikin_reports/<公開ID> --fiscal-year "<令和○年>"
+   python -m giin.member_mapper --reports-dir seijishikin_reports/<公開ID> --fiscal-year "<令和○年>"
    # 2ページ目 収支抽出 & キャッシュ・オーバーライドからの再構築
-   python extract_seijishikin_finance.py --rebuild-only
+   python -m giin.finance_summary --rebuild-only
    ```
 
 ## セキュリティスキャン (OWASP ZAP DAST)

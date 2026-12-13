@@ -22,7 +22,7 @@ if sys.platform == 'win32':
 
 import requests
 from bs4 import BeautifulSoup
-import wiki_client
+from giin import wiki_client
 
 # GLOBAL_RULES.md §4 に準拠した標準ブラウザヘッダー (Chrome 128相当)
 DEFAULT_HEADERS = {
@@ -36,14 +36,14 @@ DEFAULT_HEADERS = {
 }
 
 
-from parsers import (
+from giin.parsers import (
     parse_japanese_birthdate,
     extract_birthplace,
     normalize_party,
     extract_school_and_faculty,
     extract_elections,
 )
-from storage import (
+from giin.storage import (
     load_diet_data, atomic_save_diet_data,
     backup_existing_full_data, restore_full_data
 )

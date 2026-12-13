@@ -54,7 +54,7 @@ from pipeline.entity_resolution import (
 DEFAULT_BASE_DB = _REPO_ROOT / "data" / "private" / "phase1_r7_refresh" / "base.db"
 DEFAULT_REVIEW_CSV = _REPO_ROOT / "data" / "private" / "er_review_candidates.csv"
 DEFAULT_APPROVAL_LOG = _REPO_ROOT / "data" / "private" / "er_approved_merges.json"
-DEFAULT_ALIASES_JSON = _REPO_ROOT / "donor_name_aliases.json"
+DEFAULT_ALIASES_JSON = _REPO_ROOT / "pipeline" / "cleansing" / "dictionaries" / "donor_name_aliases.json"
 
 
 def _cmd_extract(args: argparse.Namespace) -> int:

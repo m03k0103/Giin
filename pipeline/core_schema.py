@@ -4,22 +4,11 @@
 import sqlite3
 from typing import Dict
 
+from pipeline.domain import STD_7_ORG_CATEGORIES
 from pipeline.entity_id.registry import (
     ensure_entities_allow_party,
     init_cluster_schema,
     init_entity_schema,
-)
-
-STD_7_ORG_CATEGORIES = frozenset(
-    {
-        "政党",
-        "政党の支部",
-        "政治資金団体",
-        "政治資金規正法第18条の2第1項の規定による政治団体",
-        "資金管理団体",
-        "国会議員関係政治団体",
-        "その他の政治団体",
-    }
 )
 
 CORE_DDL = """

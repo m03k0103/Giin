@@ -29,37 +29,18 @@ if sys.platform == 'win32':
             pass
 
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if ROOT_DIR not in sys.path:
+    sys.path.insert(0, ROOT_DIR)
+
+from giin.storage import load_diet_data as _storage_load_diet_data
+from giin.storage import load_party_colors
+
 DATA_JS_PATH = os.path.join(ROOT_DIR, 'data.js')
 PALETTE_JS_PATH = os.path.join(ROOT_DIR, 'party_colors.js')
 OUTPUT_PATH = os.path.join(ROOT_DIR, 'ogp.png')
 
 WIDTH = 1200
 HEIGHT = 630
-
-
-def load_diet_data(path: str = DATA_JS_PATH) -> Dict:
-    """data.js から window.DIET_DATA を読み込む。"""
-    if not os.path.exists(path):
-        return {'members': []}
-    with open(path, 'r', encoding='utf-8') as f:
-        raw = f.read().strip()
-    m = re.search(r'window\.DIET_DATA\s*=\s*(\{[\s\S]*\});?\s*$', raw)
-    if not m:
-        return {'members': []}
-    return json.loads(m.group(1))
-
-
-def load_party_colors(path: str = PALETTE_JS_PATH) -> Dict[str, str]:
-    """party_colors.js から window.PARTY_COLOR_MAP を読み込む。"""
-    if not os.path.exists(path):
-        return {}
-    with open(path, 'r', encoding='utf-8') as f:
-        raw = f.read()
-    m = re.search(r'window\.PARTY_COLOR_MAP\s*=\s*(\{[\s\S]*?\})\s*;', raw)
-    if not m:
-        return {}
-    data = json.loads(m.group(1))
-    return {str(k): str(v) for k, v in data.items()} if isinstance(data, dict) else {}
 
 
 def find_japanese_font(bold: bool = False) -> Optional[str]:
@@ -146,9 +127,9 @@ def build_gradient_background(width: int, height: int) -> Image.Image:
 
 
 def generate_ogp_image(output_path: str = OUTPUT_PATH) -> str:
-    diet_data = load_diet_data()
+    diet_data = _storage_load_diet_data(DATA_JS_PATH) or {'members': []}
     members = diet_data.get('members', [])
-    color_map = load_party_colors()
+    color_map = load_party_colors(PALETTE_JS_PATH)
 
     total_count = len(members)
     shugiin_count = sum(1 for m in members if m.get('house') == '衆議院')

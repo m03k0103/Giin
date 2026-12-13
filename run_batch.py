@@ -380,13 +380,10 @@ def run_batch(
     install_signal_handlers: bool = True,
     base_db_path: Optional[str] = None,
     export_base_csv_dir: Optional[str] = None,
-    master_private_db_path: Optional[str] = None,
-    master_public_db_path: Optional[str] = None,
     pdf_list: Optional[Sequence[str]] = None,
     workers: int = 1,
     forms_mode: str = "all",
     son2_zero_skip: bool = False,
-    replace_fiscal_years: Optional[Sequence[str]] = None,
 ) -> Dict[str, int]:
     """Execute resumable per-page PDF extraction batch with graceful shutdown and optional multi-worker parallel OCR."""
     local_stop = stop_event or threading.Event()
@@ -634,23 +631,6 @@ def run_batch(
                         f"[BASE_CSV] dir={export_base_csv_dir} exported_files={len(exported_csvs)}",
                         flush=True,
                     )
-                if master_private_db_path or master_public_db_path:
-                    from pipeline.master_etl import sync_base_db_to_master_db
-                    priv_out = master_private_db_path or (str(master_public_db_path) + ".private.db")
-                    mstats = sync_base_db_to_master_db(
-                        base_db_path=base_db_path,
-                        private_db_path=priv_out,
-                        public_db_path=master_public_db_path,
-                        address_resolver=active_addr_resolver,
-                        replace_fiscal_years=replace_fiscal_years,
-                    )
-                    summary["master_reports_synced"] = mstats.get("reports_synced", 0)
-                    print(
-                        f"[MASTER_DB] private={priv_out} public={master_public_db_path} "
-                        f"reports={mstats.get('reports_synced', 0)} income={mstats.get('income_details', 0)} "
-                        f"expense={mstats.get('expense_details', 0)}",
-                        flush=True,
-                    )
 
             print(
                 f"[SUMMARY] files={summary['files']} total={summary['total']} "
@@ -740,26 +720,10 @@ def main() -> None:
         default=None,
         help="Optional output directory to export all Base DB tables & view as 2-row header CSVs",
     )
-    parser.add_argument(
-        "--master-private-db",
-        default=None,
-        help="Optional output path for private unified Master DB synced from Base DB",
-    )
-    parser.add_argument(
-        "--master-public-db",
-        default=None,
-        help="Optional output path for public unified Master DB synced from private Master DB",
-    )
-    parser.add_argument(
-        "--replace-fy",
-        default=None,
-        help="Comma-separated fiscal years (e.g. R7) to replace cleanly in Master DB while preserving other years (e.g. R6)",
-    )
     args = parser.parse_args()
     if not args.pdf_dir and not args.pdf_list:
         parser.error("Either --pdf-dir or --pdf-list must be specified.")
     loaded_pdf_list = _load_pdf_list_file(args.pdf_list) if args.pdf_list else None
-    rep_fys = [x.strip() for x in args.replace_fy.split(",") if x.strip()] if args.replace_fy else None
 
     summary = run_batch(
         pdf_dir=args.pdf_dir,
@@ -780,11 +744,8 @@ def main() -> None:
         nta_index_db=args.nta_index_db,
         base_db_path=args.base_db_path,
         export_base_csv_dir=args.export_base_csv_dir,
-        master_private_db_path=args.master_private_db,
-        master_public_db_path=args.master_public_db,
         forms_mode=args.forms_mode,
         son2_zero_skip=args.son2_zero_skip,
-        replace_fiscal_years=rep_fys,
     )
     if summary.get("interrupted"):
         sys.exit(130)

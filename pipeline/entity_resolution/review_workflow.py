@@ -4,16 +4,16 @@
 from __future__ import annotations
 
 import csv
-from datetime import datetime, timezone
 import json
 import os
 import sqlite3
-import stat
-import time
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from ..entity_id.registry import merge_entities_cluster
 from ..entity_id.validator import is_valid_entity_id
+from ..io_utils import atomic_write_json as _atomic_write_json
+from ..io_utils import safe_replace as _atomic_replace
+from ..io_utils import utc_now_iso as _utc_now
 from .guards import check_structural_conflict
 
 # AGENTS.md §6 compliant 2-row header schema (row 1: physical names, row 2: Japanese logical names)
@@ -38,36 +38,6 @@ REVIEW_CSV_COLUMNS: Tuple[Tuple[str, str], ...] = (
     ("rep_absorb", "吸収元代表者名"),
     ("review_note", "レビュー備考"),
 )
-
-
-def _utc_now() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def _atomic_replace(tmp_path: str, dst_path: str) -> None:
-    if os.path.exists(dst_path):
-        try:
-            os.chmod(dst_path, stat.S_IWRITE)
-        except Exception:
-            pass
-    for attempt in range(5):
-        try:
-            os.replace(tmp_path, dst_path)
-            return
-        except (PermissionError, OSError):
-            if attempt == 4:
-                raise
-            time.sleep(0.1 * (attempt + 1))
-
-
-def _atomic_write_json(path: str, data: Any) -> None:
-    parent = os.path.dirname(os.path.abspath(path))
-    if parent:
-        os.makedirs(parent, exist_ok=True)
-    tmp_path = path + ".tmp"
-    with open(tmp_path, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
-    _atomic_replace(tmp_path, path)
 
 
 def _format_csv_cell(val: Any) -> str:
