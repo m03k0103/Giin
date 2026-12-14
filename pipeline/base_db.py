@@ -894,26 +894,41 @@ _SOUMU_INDEX_META_CACHE: Optional[Dict[str, Dict[str, Any]]] = None
 
 
 def _get_soumu_index_meta_by_filename() -> Dict[str, Dict[str, Any]]:
-    """Lazily load seijishikin_reports/*/index_meta.json keyed by pdf_filename (e.g. 005560_0034.pdf)."""
+    """Lazily load Reports/{2025,2024}/index_meta.json (fallback seijishikin_reports/*/index_meta.json)."""
     global _SOUMU_INDEX_META_CACHE
     if _SOUMU_INDEX_META_CACHE is not None:
         return _SOUMU_INDEX_META_CACHE
     mapping: Dict[str, Dict[str, Any]] = {}
-    root = Path(__file__).resolve().parent.parent / "seijishikin_reports"
-    if root.exists():
-        for meta_path in sorted(root.glob("*/index_meta.json")):
-            try:
-                obj = json.loads(meta_path.read_text(encoding="utf-8"))
-                release_id = str(obj.get("release_id") or meta_path.parent.name)
-                for entry in obj.get("entries") or []:
-                    fname = str(entry.get("pdf_filename") or "").strip()
-                    if not fname:
-                        continue
-                    item = dict(entry)
-                    item.setdefault("release_id", release_id)
-                    mapping[fname] = item
-            except Exception:
-                continue
+    repo_root = Path(__file__).resolve().parent.parent
+    candidate_paths: List[Path] = []
+    for sub in ("Reports", "seijishikin_reports"):
+        base = repo_root / sub
+        if base.exists():
+            candidate_paths.extend(sorted(base.glob("*/index_meta.json")))
+    for meta_path in candidate_paths:
+        try:
+            obj = json.loads(meta_path.read_text(encoding="utf-8"))
+            release_id = str(obj.get("release_id") or meta_path.parent.name)
+            year_prefix = "2024" if "SS2025" in release_id or meta_path.parent.name == "2024" else "2025"
+            for entry in obj.get("entries") or []:
+                fname = str(entry.get("pdf_filename") or "").strip()
+                if not fname:
+                    continue
+                item = dict(entry)
+                item.setdefault("release_id", release_id)
+                mapping.setdefault(fname, item)
+                org_raw = str(entry.get("org_name") or "").strip()
+                if org_raw:
+                    mapping.setdefault(f"{year_prefix}_総務省_{org_raw}.pdf", item)
+                    org_clean = re.sub(
+                        r"[\s\u3000]*[\(（]\s*略字にて表記しています\s*[\)）]\s*$",
+                        "",
+                        strip_pdf_noise(org_raw),
+                    ).strip()
+                    if org_clean and org_clean != org_raw:
+                        mapping.setdefault(f"{year_prefix}_総務省_{org_clean}.pdf", item)
+        except Exception:
+            continue
     _SOUMU_INDEX_META_CACHE = mapping
     return mapping
 
