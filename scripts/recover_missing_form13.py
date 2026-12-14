@@ -34,7 +34,12 @@ from pipeline.base_db import (  # noqa: E402
 )
 from pipeline.io_utils import utc_now_iso  # noqa: E402
 from pipeline.extractor import NdlOcrEngine, _looks_like_usable_text, extract_structured_form_page  # noqa: E402
-from pipeline.forms import detect_form_number, reconcile_son13_with_summary2  # noqa: E402
+from pipeline.forms import (  # noqa: E402
+    detect_form_number,
+    parse_son13_expense_summary_structured,
+    parse_son2_summary_structured,
+    reconcile_son13_with_summary2,
+)
 
 DEFAULT_BASE_DB = os.path.join(BASE_DIR, "data", "private", "phase1_r7_refresh", "base.db")
 
@@ -67,9 +72,12 @@ def find_missing_form13_targets(
           LEFT JOIN form_02_summary f2 ON f2.report_uid = r.report_uid
           LEFT JOIN form_13_expense_summary f13 ON f13.report_uid = r.report_uid
          WHERE COALESCE(vs.total_expense, 0) > ?
-           AND f2.ordinary_expense_total IS NULL
-           AND f2.political_expense_total IS NULL
-           AND (f13.report_uid IS NULL OR LENGTH(COALESCE(f13.raw_text, '')) < 30)
+           AND COALESCE(vs.ordinary_expense_total, 0) = 0
+           AND COALESCE(vs.political_expense_total, 0) = 0
+           AND (
+                f13.report_uid IS NULL
+                OR (COALESCE(f13.ordinary_expense_total, 0) = 0 AND COALESCE(f13.political_expense_total, 0) = 0)
+           )
          ORDER BY total_expense DESC, r.report_uid ASC
          {lim_sql}
         """,
@@ -101,6 +109,14 @@ def select_form13_candidate_pages(
     total_files = len(pfs)
     plan: List[Dict[str, Any]] = []
 
+    existing_f13_pages = {
+        (int(r["file_id"]), int(r["page_no"]))
+        for r in conn.execute(
+            "SELECT file_id, page_no FROM form_13_expense_summary WHERE report_uid = ? AND file_id IS NOT NULL AND page_no IS NOT NULL",
+            (report_uid,),
+        ).fetchall()
+    }
+
     for pf in pfs:
         fid = int(pf["file_id"])
         fpath = str(pf["file_path"] or "")
@@ -127,13 +143,18 @@ def select_form13_candidate_pages(
         ordered_pages: List[int] = []
         seen = set()
 
-        def _add_page(p: int) -> None:
+        def _add_page(p: int, allow_f12: bool = False) -> None:
             if p < 1 or p > n_pages or p in seen:
                 return
-            if fmap.get(p) in (1, 2):
+            if not allow_f12 and fmap.get(p) in (1, 2):
                 return
             seen.add(p)
             ordered_pages.append(p)
+
+        # 0) Existing registered form_13 page(s) first (e.g. empty/damaged form_13 rows)
+        for efid, epno in sorted(existing_f13_pages):
+            if efid == fid:
+                _add_page(epno, allow_f12=True)
 
         # 1) Already classified as form 13
         for p, fn in sorted(fmap.items()):
@@ -200,13 +221,72 @@ def is_form13_header_or_text(page_no: int, text: str) -> bool:
     return False
 
 
+def _render_page_bgr(file_path: str, page_no: int, dpi: int = 300) -> Optional[np.ndarray]:
+    doc = pdfium.PdfDocument(file_path)
+    try:
+        if page_no < 1 or page_no > len(doc):
+            return None
+        bmp = doc[page_no - 1].render(scale=dpi / 72.0)
+        pil_img = bmp.to_pil().convert("RGB")
+        return np.ascontiguousarray(np.array(pil_img)[:, :, ::-1])
+    finally:
+        try:
+            doc.close()
+        except Exception:
+            pass
+
+
+def _build_deim_row_grid(
+    img_bgr: np.ndarray,
+    ocr_engine: Any,
+    y_tol: int = 18,
+) -> Tuple[List[List[Tuple[str, float]]], str]:
+    """Pass B: Run DEIM page line detection and cluster crops into horizontal row cells."""
+    dets = ocr_engine.detect_page_lines(img_bgr)
+    if not dets:
+        return [], ""
+    enriched: List[Tuple[float, int, int, int, int, float, float]] = []
+    for d in dets:
+        x1, y1, x2, y2 = [int(v) for v in d["box"]]
+        cy = (y1 + y2) / 2.0
+        enriched.append((cy, x1, y1, x2, y2, float(d.get("pred_char_count", 30.0)), float(d.get("confidence", 0.9))))
+    enriched.sort(key=lambda item: (item[0], item[1]))
+    rows_clusters: List[List[Tuple[float, int, int, int, int, float, float]]] = []
+    row_cys: List[float] = []
+    for item in enriched:
+        cy = item[0]
+        if rows_clusters and abs(cy - row_cys[-1]) <= y_tol:
+            cl = rows_clusters[-1]
+            cl.append(item)
+            row_cys[-1] = sum(x[0] for x in cl) / len(cl)
+        else:
+            rows_clusters.append([item])
+            row_cys.append(cy)
+    grid: List[List[Tuple[str, float]]] = []
+    lines: List[str] = []
+    for cl in rows_clusters:
+        cl_sorted = sorted(cl, key=lambda x: x[1])
+        row_cells: List[Tuple[str, float]] = []
+        row_txts: List[str] = []
+        for _cy, x1, y1, x2, y2, pcc, dconf in cl_sorted:
+            crop = img_bgr[y1:y2, x1:x2]
+            txt, conf = ocr_engine.recognize_crop(crop, pred_char_cnt=pcc, det_conf=dconf)
+            if txt and txt.strip():
+                row_cells.append((txt.strip(), float(conf)))
+                row_txts.append(txt.strip())
+        if row_cells:
+            grid.append(row_cells)
+            lines.append(" | ".join(row_txts))
+    return grid, "\n".join(lines)
+
+
 def _probe_page_as_form13(
     file_path: str,
     page_no: int,
     pj_form_no: Optional[int],
     ocr_engine: Optional[Any],
 ) -> Optional[Dict[str, Any]]:
-    """Probe one candidate page for その13; extract full structured data only when confirmed."""
+    """Probe one candidate page for その13; run Pass A (trim_cell_border) and Pass B (DEIM) when confirmed."""
     page_text = ""
     try:
         with pdfplumber.open(file_path) as pdoc:
@@ -249,8 +329,27 @@ def _probe_page_as_form13(
     if not confirmed:
         return None
 
-    res = extract_structured_form_page(file_path, page_no, form_no=13, ocr_engine=ocr_engine, dpi=300)
+    res = extract_structured_form_page(file_path, page_no, form_no=13, ocr_engine=ocr_engine, dpi=300, trim_cell_border=True)
     data = res.get("data")
+    if (
+        isinstance(data, dict)
+        and (data.get("ordinary_expense_total") is not None or data.get("political_expense_total") is not None)
+    ):
+        return data
+
+    # Pass B (DEIM row grid) when Pass A failed to recover ordinary/political expense totals
+    img_full = _render_page_bgr(file_path, page_no, dpi=300)
+    if img_full is not None:
+        grid_b, txt_b = _build_deim_row_grid(img_full, ocr_engine)
+        if grid_b:
+            data_b = parse_son13_expense_summary_structured(grid_b, fallback_text=txt_b)
+            if isinstance(data_b, dict) and (
+                data_b.get("ordinary_expense_total") is not None
+                or data_b.get("political_expense_total") is not None
+                or data_b.get("expense_grand_total") is not None
+            ):
+                return data_b
+
     return data if isinstance(data, dict) else None
 
 
@@ -401,6 +500,85 @@ def recover_report_form13(
             conn.execute("ROLLBACK TO SAVEPOINT sp_f13")
             conn.execute("RELEASE SAVEPOINT sp_f13")
 
+    # Tokyo combined その2/13 (layout_variant = 'prefecture') fallback when standard その13 pages fail
+    f2_pref = conn.execute(
+        """
+        SELECT f2.file_id, f2.page_no, f2.layout_variant, pf.file_path
+          FROM form_02_summary f2
+          JOIN pdf_files pf ON pf.file_id = f2.file_id
+         WHERE f2.report_uid = ?
+           AND f2.layout_variant = 'prefecture'
+        """,
+        (report_uid,),
+    ).fetchone()
+    if f2_pref is not None and f2_pref["page_no"] and f2_pref["file_path"] and os.path.exists(str(f2_pref["file_path"])):
+        f2_path = str(f2_pref["file_path"])
+        f2_pno = int(f2_pref["page_no"])
+        tok_cands: List[Dict[str, Any]] = []
+        try:
+            with pdfplumber.open(f2_path) as pdoc:
+                ptxt = pdoc.pages[f2_pno - 1].extract_text() or "" if 1 <= f2_pno <= len(pdoc.pages) else ""
+        except Exception:
+            ptxt = ""
+        if _looks_like_usable_text(ptxt):
+            res_t = extract_structured_form_page(f2_path, f2_pno, form_no=2, ocr_engine=None)
+            if isinstance(res_t.get("data"), dict):
+                tok_cands.append(res_t["data"])
+        elif ocr_engine is not None:
+            res_ta = extract_structured_form_page(f2_path, f2_pno, form_no=2, ocr_engine=ocr_engine, dpi=300, trim_cell_border=True)
+            data_ta = res_ta.get("data")
+            if isinstance(data_ta, dict):
+                tok_cands.append(data_ta)
+            if not isinstance(data_ta, dict) or (
+                data_ta.get("ordinary_expense_total") is None and data_ta.get("political_expense_total") is None
+            ):
+                img_t = _render_page_bgr(f2_path, f2_pno, dpi=300)
+                if img_t is not None:
+                    grid_tb, txt_tb = _build_deim_row_grid(img_t, ocr_engine)
+                    if grid_tb:
+                        data_tb = parse_son2_summary_structured(grid_tb, fallback_text=txt_tb)
+                        if isinstance(data_tb, dict):
+                            tok_cands.append(data_tb)
+
+        for td in tok_cands:
+            ord_t = td.get("ordinary_expense_total")
+            pol_t = td.get("political_expense_total")
+            if ord_t is None and pol_t is None:
+                continue
+            conn.execute("SAVEPOINT sp_f2_tok")
+            try:
+                conn.execute(
+                    """
+                    UPDATE form_02_summary
+                       SET ordinary_expense_total = COALESCE(?, ordinary_expense_total),
+                           political_expense_total = COALESCE(?, political_expense_total)
+                     WHERE report_uid = ?
+                    """,
+                    (ord_t, pol_t, report_uid),
+                )
+                sanitize_form02_impossible_amounts(conn, report_uid)
+                _reconcile_report_cross_forms(conn, report_uid)
+                sanitize_form02_impossible_amounts(conn, report_uid)
+                new_diff, new_oe, new_pe = _compute_exp_diff(conn, report_uid)
+                if (new_oe is not None or new_pe is not None) and new_diff < old_diff:
+                    conn.execute("RELEASE SAVEPOINT sp_f2_tok")
+                    return {
+                        "recovered": True,
+                        "report_uid": report_uid,
+                        "page_no": f2_pno,
+                        "old_diff": old_diff,
+                        "new_diff": new_diff,
+                    }
+                conn.execute("ROLLBACK TO SAVEPOINT sp_f2_tok")
+                conn.execute("RELEASE SAVEPOINT sp_f2_tok")
+            except sqlite3.OperationalError:
+                conn.execute("ROLLBACK TO SAVEPOINT sp_f2_tok")
+                conn.execute("RELEASE SAVEPOINT sp_f2_tok")
+                raise
+            except Exception:
+                conn.execute("ROLLBACK TO SAVEPOINT sp_f2_tok")
+                conn.execute("RELEASE SAVEPOINT sp_f2_tok")
+
     return {"recovered": False, "report_uid": report_uid, "candidates_checked": len(candidates)}
 
 
@@ -411,7 +589,14 @@ def main() -> int:
     parser.add_argument("--limit", type=int, default=0, help="Limit target count (0 = all)")
     parser.add_argument("--device", default="auto", choices=["auto", "npu", "gpu", "cpu"], help="OCR device")
     parser.add_argument("--commit-batch-size", type=int, default=50, help="Commit every N recovered reports (default 50)")
-    parser.add_argument("--max-candidates", type=int, default=6, help="Max candidate pages per PDF (default 6)")
+    parser.add_argument(
+        "--max-candidates",
+        "--max-candidates-per-pdf",
+        dest="max_candidates",
+        type=int,
+        default=6,
+        help="Max candidate pages per PDF (default 6)",
+    )
     parser.add_argument("--ov-cache-dir", default=os.path.join(BASE_DIR, "data", "private", "ov_cache"), help="OpenVINO cache dir")
     parser.add_argument("--text-only", action="store_true", help="Do not initialize image OCR engine (pdfplumber only)")
     parser.add_argument("--dry-run", action="store_true", help="Roll back DB updates after testing")

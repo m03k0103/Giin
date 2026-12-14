@@ -104,6 +104,65 @@ class RecoverMissingForm13Test(unittest.TestCase):
             pj4 = conn.execute("SELECT form_no FROM page_jobs WHERE job_id = 13").fetchone()
             self.assertEqual(pj4["form_no"], 13)
 
+    def test_empty_f13_with_long_raw_text_targeted_and_tokyo_prefecture_fallback(self) -> None:
+        """Drop 92: empty form_13 (with raw_text>=30) is targeted, populated is skipped, and Tokyo prefecture fallback works."""
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "tokyo_report.pdf"
+            p.write_bytes(b"%PDF-1.4 dummy")
+            conn = self._seed_db(str(p))
+
+            # Populated report 102 should be skipped
+            conn.execute(
+                "INSERT INTO base_reports(report_uid, fiscal_year, report_group_key, created_at, updated_at) "
+                "VALUES (102, 'R7', 'R7_102', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')"
+            )
+            p2 = Path(td) / "report2.pdf"
+            p2.write_bytes(b"%PDF-1.4 dummy2")
+            conn.execute(
+                "INSERT INTO pdf_files(file_id, report_uid, file_path, file_hash, total_pages, registered_at) "
+                "VALUES (2, 102, ?, 'h2', 5, '2026-01-01T00:00:00Z')",
+                (str(p2),),
+            )
+            conn.execute(
+                "INSERT INTO form_02_summary(report_uid, file_id, job_id, page_no, row_index, extracted_at, income_current_year, total_expense) "
+                "VALUES (102, 2, 20, 2, 0, '2026-01-01T00:00:00Z', 1000000, 900000)"
+            )
+            conn.execute(
+                "INSERT INTO form_13_expense_summary(report_uid, file_id, job_id, page_no, row_index, extracted_at, ordinary_expense_total, political_expense_total, raw_text) "
+                "VALUES (102, 2, 21, 4, 0, '2026-01-01T00:00:00Z', 400000, 500000, '3.支出項目別金額の内訳 合計 900000')"
+            )
+
+            # Empty form_13 with long raw_text (>=30 chars) on report 101 MUST be included
+            conn.execute(
+                "INSERT INTO form_13_expense_summary(report_uid, file_id, job_id, page_no, row_index, extracted_at, ordinary_expense_total, political_expense_total, raw_text) "
+                "VALUES (101, 1, 13, 4, 0, '2026-01-01T00:00:00Z', NULL, NULL, '3.支出項目別金額の内訳 経常経費 政治活動費 長文ダミーテキスト30文字以上')"
+            )
+            tgts = find_missing_form13_targets(conn)
+            self.assertEqual([t["report_uid"] for t in tgts], [101])
+
+            # Tokyo combined (layout_variant='prefecture') fallback recovers form_02 expense totals
+            conn.execute("DELETE FROM form_13_expense_summary WHERE report_uid = 101")
+            conn.execute("UPDATE form_02_summary SET layout_variant = 'prefecture' WHERE report_uid = 101")
+            with (
+                patch("scripts.recover_missing_form13._probe_page_as_form13", return_value=None),
+                patch("scripts.recover_missing_form13.extract_structured_form_page") as mock_ext,
+                patch("pdfplumber.open", side_effect=RuntimeError("no text layer")),
+            ):
+                mock_ext.return_value = {
+                    "data": {
+                        "income_current_year": 9999999,
+                        "ordinary_expense_total": 1500000,
+                        "political_expense_total": 2000000,
+                    }
+                }
+                res = recover_report_form13(conn, 101, ocr_engine=object())
+            self.assertTrue(res["recovered"])
+            self.assertEqual(res["new_diff"], 0)
+            f2 = conn.execute("SELECT income_current_year, ordinary_expense_total, political_expense_total FROM form_02_summary WHERE report_uid = 101").fetchone()
+            self.assertEqual(f2["income_current_year"], 5000000)
+            self.assertEqual(f2["ordinary_expense_total"], 1500000)
+            self.assertEqual(f2["political_expense_total"], 2000000)
+
 
 if __name__ == "__main__":
     unittest.main()

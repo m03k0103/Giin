@@ -1254,6 +1254,163 @@ class TestSummaryTop10Fixes(unittest.TestCase):
 
         conn.close()
 
+    def test_drop92_pattern_i_inflated_single_inc_col(self) -> None:
+        """Drop 92: Pattern I (I1 double-count, I2 detail match, I3 prefix/suffix, and core5 guard)."""
+        from pipeline.base_db import repair_form02_summary_identities
+
+        conn = sqlite3.connect(":memory:")
+        conn.row_factory = sqlite3.Row
+        init_base_db_schema(conn)
+        conn.execute("PRAGMA foreign_keys = OFF")
+
+        # I1: double-count on other_income_total (23230 == 2 * 11615)
+        conn.execute(
+            """
+            INSERT INTO form_02_summary(
+                report_uid, file_id, job_id, page_no, row_index, extracted_at,
+                total_income, carry_over_prev, income_current_year,
+                total_expense, carry_over_next, other_income_total
+            ) VALUES (
+                9201, 1, 1, 2, 0, '2026-01-01T00:00:00Z',
+                21615, 10000, 11615, 5000, 16615, 23230
+            )
+            """
+        )
+        repair_form02_summary_identities(conn, 9201)
+        r9201 = conn.execute("SELECT other_income_total FROM form_02_summary WHERE report_uid = 9201").fetchone()
+        self.assertEqual(r9201["other_income_total"], 11615)
+
+        # I2: detail-table exact match (grant_income_total inflated vs form_05 detail sum + form_07 match)
+        conn.execute(
+            """
+            INSERT INTO form_02_summary(
+                report_uid, file_id, job_id, page_no, row_index, extracted_at,
+                total_income, carry_over_prev, income_current_year,
+                total_expense, carry_over_next, dues_amount, grant_income_total
+            ) VALUES (
+                9202, 2, 2, 2, 0, '2026-01-01T00:00:00Z',
+                2500000, 500000, 2000000, 1000000, 1500000, 500000, 15000000
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO form_05_grant_income(
+                report_uid, file_id, job_id, page_no, row_index, extracted_at,
+                row_kind, grantor_name_raw, amount
+            ) VALUES (9202, 2, 2, 4, 0, '2026-01-01T00:00:00Z', 'detail', '本部', 1500000)
+            """
+        )
+        repair_form02_summary_identities(conn, 9202)
+        r9202 = conn.execute("SELECT grant_income_total FROM form_02_summary WHERE report_uid = 9202").fetchone()
+        self.assertEqual(r9202["grant_income_total"], 1500000)
+
+        # I2b: form_07 donor_category match recalculates donation_subtotal and donation_total
+        conn.execute(
+            """
+            INSERT INTO form_02_summary(
+                report_uid, file_id, job_id, page_no, row_index, extracted_at,
+                total_income, carry_over_prev, income_current_year,
+                total_expense, carry_over_next, dues_amount,
+                donation_individual, donation_subtotal, donation_total
+            ) VALUES (
+                9203, 3, 3, 2, 0, '2026-01-01T00:00:00Z',
+                3000000, 0, 3000000, 1000000, 2000000, 1000000,
+                19920000, 19920000, 19920000
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO form_07_donations(
+                report_uid, file_id, job_id, page_no, row_index, extracted_at,
+                row_kind, donor_category, donor_name_raw, amount
+            ) VALUES (9203, 3, 3, 5, 0, '2026-01-01T00:00:00Z', 'detail', '個人', '寄附者A', 2000000)
+            """
+        )
+        repair_form02_summary_identities(conn, 9203)
+        r9203 = conn.execute(
+            "SELECT donation_individual, donation_subtotal, donation_total FROM form_02_summary WHERE report_uid = 9203"
+        ).fetchone()
+        self.assertEqual(r9203["donation_individual"], 2000000)
+        self.assertEqual(r9203["donation_subtotal"], 2000000)
+        self.assertEqual(r9203["donation_total"], 2000000)
+
+        # I3: empty-box leading prefix / trailing noise trim (1016 -> 16, 9314 -> 93)
+        conn.execute(
+            """
+            INSERT INTO form_02_summary(
+                report_uid, file_id, job_id, page_no, row_index, extracted_at,
+                total_income, carry_over_prev, income_current_year,
+                total_expense, carry_over_next, other_income_total
+            ) VALUES (
+                9204, 4, 4, 2, 0, '2026-01-01T00:00:00Z',
+                10016, 10000, 16, 0, 10016, 1016
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO form_02_summary(
+                report_uid, file_id, job_id, page_no, row_index, extracted_at,
+                total_income, carry_over_prev, income_current_year,
+                total_expense, carry_over_next, dues_amount
+            ) VALUES (
+                9205, 5, 5, 2, 0, '2026-01-01T00:00:00Z',
+                93, 0, 93, 0, 93, 9314
+            )
+            """
+        )
+        repair_form02_summary_identities(conn, 9204)
+        repair_form02_summary_identities(conn, 9205)
+        self.assertEqual(conn.execute("SELECT other_income_total FROM form_02_summary WHERE report_uid = 9204").fetchone()[0], 16)
+        self.assertEqual(conn.execute("SELECT dues_amount FROM form_02_summary WHERE report_uid = 9205").fetchone()[0], 93)
+
+        # Negative test: core5 carryover identity broken -> Pattern I must NOT trigger
+        conn.execute(
+            """
+            INSERT INTO form_02_summary(
+                report_uid, file_id, job_id, page_no, row_index, extracted_at,
+                total_income, carry_over_prev, income_current_year,
+                total_expense, carry_over_next, other_income_total
+            ) VALUES (
+                9206, 6, 6, 2, 0, '2026-01-01T00:00:00Z',
+                99999, 10000, 11615, 5000, 16615, 23230
+            )
+            """
+        )
+        repair_form02_summary_identities(conn, 9206)
+        self.assertEqual(conn.execute("SELECT other_income_total FROM form_02_summary WHERE report_uid = 9206").fetchone()[0], 23230)
+
+        # Reject candidate that sets income_current_year=0 when old_ic=180M & inc_bd=80M even though total_diff drops (100M -> 80M)
+        from scripts.reocr_100m_targets import _try_apply_form02_candidate, compute_effective_summary_diff
+
+        conn.execute(
+            """
+            INSERT INTO form_02_summary(
+                report_uid, file_id, job_id, page_no, row_index, extracted_at,
+                total_income, carry_over_prev, income_current_year,
+                total_expense, carry_over_next, grant_income_total
+            ) VALUES (
+                9207, 7, 7, 2, 0, '2026-01-01T00:00:00Z',
+                200000000, 20000000, 180000000, 100000000, 100000000, 80000000
+            )
+            """
+        )
+        st_9207 = compute_effective_summary_diff(conn, 9207)
+        bad_zero_cand = {
+            "carry_over_prev": 20000000,
+            "income_current_year": 0,
+            "total_income": 20000000,
+            "total_expense": 100000000,
+            "carry_over_next": 0,
+            "grant_income_total": 80000000,
+        }
+        self.assertFalse(_try_apply_form02_candidate(conn, 9207, 7, 2, bad_zero_cand, st_9207))
+        self.assertEqual(conn.execute("SELECT income_current_year FROM form_02_summary WHERE report_uid = 9207").fetchone()[0], 180000000)
+
+        conn.close()
+
 
 if __name__ == "__main__":
     unittest.main()

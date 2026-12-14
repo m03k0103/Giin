@@ -387,14 +387,14 @@ def _try_apply_form02_candidate(
         _reconcile_report_cross_forms(conn, uid)
         sanitize_form02_impossible_amounts(conn, uid)
         new_state = compute_effective_summary_diff(conn, uid)
-        accepted = new_state["total_diff"] < base_state["total_diff"]
+        old_zi = base_state["ic"] == 0 and base_state["inc_bd"] > 0
+        old_ze = base_state["te"] == 0 and base_state["exp_bd"] > 0
+        new_zi = new_state["ic"] == 0 and new_state["inc_bd"] > 0
+        new_ze = new_state["te"] == 0 and new_state["exp_bd"] > 0
+        no_new_zero = (not new_zi or old_zi) and (not new_ze or old_ze)
+        accepted = (new_state["total_diff"] < base_state["total_diff"]) and no_new_zero
         if not accepted and allow_zero_denom_identity:
-            old_zi = base_state["ic"] == 0 and base_state["inc_bd"] > 0
-            old_ze = base_state["te"] == 0 and base_state["exp_bd"] > 0
-            new_zi = new_state["ic"] == 0 and new_state["inc_bd"] > 0
-            new_ze = new_state["te"] == 0 and new_state["exp_bd"] > 0
             resolved = (old_zi and not new_zi) or (old_ze and not new_ze)
-            no_new_zero = (not new_zi or old_zi) and (not new_ze or old_ze)
             no_corrupt_ic = base_state["ic"] == 0 or new_state["ic"] == base_state["ic"]
             no_corrupt_te = base_state["te"] == 0 or new_state["te"] == base_state["te"]
             if (

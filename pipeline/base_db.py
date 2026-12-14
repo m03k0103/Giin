@@ -3246,6 +3246,136 @@ def repair_form02_summary_identities(
                         if tot_inc_h is not None and int(tot_inc_h) >= exp_bd_h and next_co_h is None:
                             f2["carry_over_next"] = int(tot_inc_h) - exp_bd_h
 
+    # Pattern I (Drop 92): 5-column carryover identity holds while a single income column exceeds income_current_year
+    tot_inc_i = _clean_val(f2.get("total_income"))
+    cur_inc_i = _clean_val(f2.get("income_current_year"))
+    tot_exp_i = _clean_val(f2.get("total_expense"))
+    next_co_i = _clean_val(f2.get("carry_over_next"))
+    if (
+        tot_inc_i is not None
+        and int(tot_inc_i) > 0
+        and prev_co is not None
+        and int(prev_co) >= 0
+        and cur_inc_i is not None
+        and int(cur_inc_i) > 0
+        and tot_exp_i is not None
+        and int(tot_exp_i) >= 0
+        and next_co_i is not None
+        and int(next_co_i) >= 0
+        and int(prev_co) + int(cur_inc_i) == int(tot_inc_i)
+        and int(tot_inc_i) - int(tot_exp_i) == int(next_co_i)
+    ):
+        inc_cols_i = (
+            "dues_amount",
+            "donation_individual",
+            "donation_corp",
+            "donation_political_org",
+            "donation_anonymous",
+            "business_income_total",
+            "loan_income_total",
+            "grant_income_total",
+            "other_income_total",
+        )
+        vals_i = {c: int(_clean_val(f2.get(c)) or 0) for c in inc_cols_i}
+        inc_bd_i = sum(vals_i.values())
+        cur_ic_val = int(cur_inc_i)
+        if inc_bd_i > cur_ic_val:
+            big_cols = [(c, v) for c, v in vals_i.items() if v > cur_ic_val]
+            if len(big_cols) == 1:
+                col_i, val_i = big_cols[0]
+                rem_i = cur_ic_val - (inc_bd_i - val_i)
+                if rem_i > 0:
+                    repaired_reason_i: Optional[str] = None
+                    # I1: double-count (val == 2 * rem) on sub-income columns
+                    if (
+                        col_i in ("business_income_total", "loan_income_total", "grant_income_total", "other_income_total")
+                        and val_i == 2 * rem_i
+                    ):
+                        repaired_reason_i = "drop92_inflated_inc_col_double_count"
+
+                    # I2: detail-table exact match
+                    if repaired_reason_i is None:
+                        tbl_map_i = {
+                            "business_income_total": "form_03_business_income",
+                            "loan_income_total": "form_04_loans",
+                            "grant_income_total": "form_05_grant_income",
+                            "other_income_total": "form_06_other_income",
+                        }
+                        if col_i in tbl_map_i:
+                            drows_i = t_conn.execute(
+                                f"SELECT row_kind, amount FROM {tbl_map_i[col_i]} WHERE report_uid = ?",
+                                (report_uid,),
+                            ).fetchall()
+                            det_sum_i = sum(
+                                int(dr["amount"])
+                                for dr in drows_i
+                                if (dr["row_kind"] or "detail") in ("detail", "other_aggregate") and dr["amount"] is not None
+                            )
+                            has_tot_match_i = any(
+                                dr["row_kind"] in ("total", "page_subtotal", "subtotal")
+                                and dr["amount"] is not None
+                                and int(dr["amount"]) == rem_i
+                                for dr in drows_i
+                            )
+                            if (drows_i and det_sum_i == rem_i) or has_tot_match_i:
+                                repaired_reason_i = "drop92_inflated_inc_col_detail_match"
+                        elif col_i in ("donation_individual", "donation_corp", "donation_political_org"):
+                            cat_map_i = {
+                                "donation_individual": ("個人", "1", "1.個人"),
+                                "donation_corp": ("法人その他の団体", "2", "2.法人・その他の団体", "法人"),
+                                "donation_political_org": ("政治団体", "3", "3.政治団体"),
+                            }
+                            drows_7 = t_conn.execute(
+                                "SELECT row_kind, donor_category, amount FROM form_07_donations WHERE report_uid = ?",
+                                (report_uid,),
+                            ).fetchall()
+                            matched_7 = [
+                                dr for dr in drows_7
+                                if (dr["donor_category"] or "").strip() in cat_map_i[col_i]
+                            ]
+                            det_sum_7 = sum(
+                                int(dr["amount"])
+                                for dr in matched_7
+                                if (dr["row_kind"] or "detail") in ("detail", "other_aggregate") and dr["amount"] is not None
+                            )
+                            has_tot_7 = any(
+                                dr["row_kind"] in ("total", "page_subtotal", "subtotal")
+                                and dr["amount"] is not None
+                                and int(dr["amount"]) == rem_i
+                                for dr in matched_7
+                            )
+                            if (matched_7 and det_sum_7 == rem_i) or has_tot_7:
+                                repaired_reason_i = "drop92_inflated_inc_col_form07_match"
+
+                    # I3: empty-box prefix (<=3 digits) or trailing noise (<=2 digits) containment
+                    if repaired_reason_i is None and rem_i >= 10:
+                        s_val_i = str(val_i)
+                        s_rem_i = str(rem_i)
+                        if len(s_val_i) > len(s_rem_i) and (
+                            (s_val_i.endswith(s_rem_i) and (len(s_val_i) - len(s_rem_i)) <= 3)
+                            or (s_val_i.startswith(s_rem_i) and (len(s_val_i) - len(s_rem_i)) <= 2)
+                        ):
+                            repaired_reason_i = "drop92_inflated_inc_col_prefix_suffix_trim"
+
+                    if repaired_reason_i is not None:
+                        f2[col_i] = rem_i
+                        if col_i in ("donation_individual", "donation_corp", "donation_political_org", "donation_anonymous"):
+                            di_n = int(_clean_val(f2.get("donation_individual")) or 0)
+                            dc_n = int(_clean_val(f2.get("donation_corp")) or 0)
+                            dp_n = int(_clean_val(f2.get("donation_political_org")) or 0)
+                            da_n = int(_clean_val(f2.get("donation_anonymous")) or 0)
+                            f2["donation_subtotal"] = di_n + dc_n + dp_n
+                            f2["donation_total"] = di_n + dc_n + dp_n + da_n
+                        added_flags.append(f"AUTO_REPAIRED_INFLATED_INC_COL_CORE5:{col_i}:{val_i}->{rem_i}")
+                        actions.append({
+                            "report_uid": report_uid,
+                            "table_name": "form_02_summary",
+                            "column_name": col_i,
+                            "old_value": val_i,
+                            "new_value": rem_i,
+                            "reason": repaired_reason_i,
+                        })
+
     if actions:
         identity_prefixes = (
             "SUMMARY_INCOME_MISMATCH",
@@ -3263,8 +3393,45 @@ def repair_form02_summary_identities(
         for af in added_flags:
             cur_flags_json = _append_flag(cur_flags_json, af)
         t_conn.execute(
-            "UPDATE form_02_summary SET income_current_year = ?, total_income = ?, total_expense = ?, carry_over_next = ?, confidence_flags = ? WHERE report_uid = ?",
-            (f2.get("income_current_year"), f2.get("total_income"), f2.get("total_expense"), f2.get("carry_over_next"), cur_flags_json, report_uid),
+            """
+            UPDATE form_02_summary
+               SET income_current_year = ?,
+                   total_income = ?,
+                   total_expense = ?,
+                   carry_over_next = ?,
+                   dues_amount = ?,
+                   donation_individual = ?,
+                   donation_corp = ?,
+                   donation_political_org = ?,
+                   donation_anonymous = ?,
+                   donation_subtotal = ?,
+                   donation_total = ?,
+                   business_income_total = ?,
+                   loan_income_total = ?,
+                   grant_income_total = ?,
+                   other_income_total = ?,
+                   confidence_flags = ?
+             WHERE report_uid = ?
+            """,
+            (
+                f2.get("income_current_year"),
+                f2.get("total_income"),
+                f2.get("total_expense"),
+                f2.get("carry_over_next"),
+                f2.get("dues_amount"),
+                f2.get("donation_individual"),
+                f2.get("donation_corp"),
+                f2.get("donation_political_org"),
+                f2.get("donation_anonymous"),
+                f2.get("donation_subtotal"),
+                f2.get("donation_total"),
+                f2.get("business_income_total"),
+                f2.get("loan_income_total"),
+                f2.get("grant_income_total"),
+                f2.get("other_income_total"),
+                cur_flags_json,
+                report_uid,
+            ),
         )
     return actions
 
