@@ -3023,6 +3023,120 @@ def repair_form02_summary_identities(
                 "reason": "total_income_verified_solve_expense",
             })
 
+    # Pattern E: missing/stale total_expense + noisy income_current_year resolved jointly via f13 + breakdown sum
+    tot_inc_e = _clean_val(f2.get("total_income"))
+    cur_inc_e = _clean_val(f2.get("income_current_year"))
+    tot_exp_e = _clean_val(f2.get("total_expense"))
+    if tot_inc_e is not None and prev_co is not None and next_co is not None:
+        don_e = _clean_val(f2.get("donation_total"))
+        if don_e is None:
+            don_e = _clean_val(f2.get("donation_subtotal"))
+        inc_bd_e = int(don_e or 0) + sum(
+            int(_clean_val(f2.get(c)) or 0)
+            for c in ("dues_amount", "business_income_total", "loan_income_total", "grant_income_total", "other_income_total")
+        )
+        expected_inc_e = int(tot_inc_e) - int(prev_co)
+        f13_e = t_conn.execute(
+            "SELECT ordinary_expense_total, political_expense_total, expense_grand_total FROM form_13_expense_summary WHERE report_uid = ?",
+            (report_uid,),
+        ).fetchone()
+        f13_exp_ok = False
+        f13_val_e: Optional[int] = None
+        if f13_e is not None:
+            o13_e = _clean_val(f13_e["ordinary_expense_total"])
+            p13_e = _clean_val(f13_e["political_expense_total"])
+            g13_e = _clean_val(f13_e["expense_grand_total"])
+            if o13_e is not None and p13_e is not None and g13_e is not None and int(o13_e) + int(p13_e) == int(g13_e):
+                if int(tot_inc_e) - int(g13_e) == int(next_co):
+                    f13_exp_ok = True
+                    f13_val_e = int(g13_e)
+        if (
+            f13_exp_ok
+            and f13_val_e is not None
+            and expected_inc_e > 0
+            and expected_inc_e == inc_bd_e
+            and (
+                cur_inc_e is None
+                or (
+                    int(cur_inc_e) > expected_inc_e
+                    and len(str(expected_inc_e)) >= 3
+                    and str(int(cur_inc_e)).startswith(str(expected_inc_e)[:3])
+                )
+            )
+        ):
+            old_ic_e = cur_inc_e
+            old_te_e = tot_exp_e
+            f2["income_current_year"] = expected_inc_e
+            if old_ic_e != expected_inc_e:
+                added_flags.append(f"AUTO_REPAIRED_INCOME_WITH_F13_AND_BREAKDOWN:{old_ic_e}->{expected_inc_e}")
+                actions.append({
+                    "report_uid": report_uid,
+                    "table_name": "form_02_summary",
+                    "column_name": "income_current_year",
+                    "old_value": old_ic_e,
+                    "new_value": expected_inc_e,
+                    "reason": "carryover_eq_and_breakdown_and_form13_exact",
+                })
+            if old_te_e is None or int(old_te_e) != f13_val_e:
+                f2["total_expense"] = f13_val_e
+                added_flags.append(f"AUTO_REPAIRED_EXPENSE_FROM_F13_CARRYOVER:{old_te_e}->{f13_val_e}")
+                actions.append({
+                    "report_uid": report_uid,
+                    "table_name": "form_02_summary",
+                    "column_name": "total_expense",
+                    "old_value": old_te_e,
+                    "new_value": f13_val_e,
+                    "reason": "carryover_eq_and_form13_exact",
+                })
+
+    # Pattern F (Drop 90): total_expense >= 100M inflated by leading empty-box prefix while form_13 ord+pol is < 10M
+    cur_te_f = _clean_val(f2.get("total_expense"))
+    if cur_te_f is not None and int(cur_te_f) >= 100_000_000:
+        f13_f = t_conn.execute(
+            "SELECT ordinary_expense_total, political_expense_total, expense_grand_total FROM form_13_expense_summary WHERE report_uid = ?",
+            (report_uid,),
+        ).fetchone()
+        if f13_f is not None:
+            o13_f = _clean_val(f13_f["ordinary_expense_total"])
+            p13_f = _clean_val(f13_f["political_expense_total"])
+            g13_f = _clean_val(f13_f["expense_grand_total"])
+            if o13_f is not None and p13_f is not None:
+                s13_f = int(o13_f) + int(p13_f)
+                if 0 < s13_f < 10_000_000:
+                    tot_inc_f = _clean_val(f2.get("total_income"))
+                    cur_inc_f = _clean_val(f2.get("income_current_year"))
+                    matches_suffix_or_eq = (
+                        str(int(cur_te_f)).endswith(str(s13_f))
+                        or abs(int(cur_te_f) - s13_f) == 100_000_000
+                        or (int(p13_f) >= 1000 and str(int(cur_te_f)).endswith(str(int(p13_f))))
+                        or (
+                            prev_co is not None
+                            and cur_inc_f is not None
+                            and tot_inc_f is not None
+                            and next_co is not None
+                            and int(prev_co) + int(cur_inc_f) == int(tot_inc_f)
+                            and int(tot_inc_f) - s13_f == int(next_co)
+                        )
+                    )
+                    grand_ok = (
+                        g13_f is None
+                        or int(g13_f) == s13_f
+                        or str(int(g13_f)).endswith(str(s13_f))
+                        or (int(p13_f) >= 1000 and str(int(g13_f)).endswith(str(int(p13_f))))
+                    )
+                    if matches_suffix_or_eq and grand_ok:
+                        old_te_f = int(cur_te_f)
+                        f2["total_expense"] = s13_f
+                        added_flags.append(f"AUTO_REPAIRED_TOTAL_EXPENSE_PREFIX_SUB10M_F13:{old_te_f}->{s13_f}")
+                        actions.append({
+                            "report_uid": report_uid,
+                            "table_name": "form_02_summary",
+                            "column_name": "total_expense",
+                            "old_value": old_te_f,
+                            "new_value": s13_f,
+                            "reason": "drop90_sub10m_f13_suffix_or_carryover_repair",
+                        })
+
     if actions:
         identity_prefixes = (
             "SUMMARY_INCOME_MISMATCH",
@@ -3296,6 +3410,7 @@ def validate_income_breakdown_consistency(
                 continue
             if cur_inc is not None and (
                 (int(cur_inc) < 1_000_000_000 and tbl_sum >= 1_000_000_000)
+                or (int(cur_inc) < 100_000_000 and tbl_sum >= 100_000_000)
                 or (tbl_sum >= 10_000_000_000 and tbl_sum > max(int(cur_inc), 0))
             ):
                 continue
@@ -3748,6 +3863,11 @@ def sanitize_form02_impossible_amounts(
                     reason = "f02_field_ge_1B_exceeds_sub1B_income"
                 elif iv >= 500_000_000 and (cur_inc_lt_500m_known or (is_pref and cur_inc is None and not identities_valid)):
                     reason = "f02_pref_field_ge_500M_exceeds_income"
+                elif iv >= 100_000_000 and cur_inc is not None and int(cur_inc) == 0 and (
+                    (tot_inc_v is not None and int(tot_inc_v) == 0)
+                    or (prev_co_v is not None and tot_inc_v is not None and int(prev_co_v) == int(tot_inc_v))
+                ):
+                    reason = "f02_field_ge_100M_when_verified_zero_income"
             elif col in other_income_cols:
                 if iv >= 100_000_000_000:
                     reason = "f02_field_ge_100B_yen"
@@ -3757,6 +3877,11 @@ def sanitize_form02_impossible_amounts(
                     reason = "f02_field_ge_1B_exceeds_sub1B_income"
                 elif iv >= 500_000_000 and (cur_inc_lt_500m_known or (is_pref and cur_inc is None and not identities_valid)):
                     reason = "f02_pref_field_ge_500M_exceeds_income"
+                elif iv >= 100_000_000 and cur_inc is not None and int(cur_inc) == 0 and (
+                    (tot_inc_v is not None and int(tot_inc_v) == 0)
+                    or (prev_co_v is not None and tot_inc_v is not None and int(prev_co_v) == int(tot_inc_v))
+                ):
+                    reason = "f02_field_ge_100M_when_verified_zero_income"
             elif col in expense_cols:
                 if iv >= 100_000_000_000:
                     reason = "f02_expense_ge_100B_yen"
@@ -3835,6 +3960,30 @@ def sanitize_form02_impossible_amounts(
                     "old_value": iv13,
                     "new_value": None,
                     "reason": r13,
+                })
+        # Clear duplicated half-column leak when ordinary_expense_total == political_expense_total >= 10M > total_expense
+        o13_dup = _clean_val(f13.get("ordinary_expense_total"))
+        p13_dup = _clean_val(f13.get("political_expense_total"))
+        if (
+            "ordinary_expense_total" not in f13_upd
+            and "political_expense_total" not in f13_upd
+            and o13_dup is not None
+            and p13_dup is not None
+            and int(o13_dup) == int(p13_dup) >= 10_000_000
+            and eff_tot_exp is not None
+            and (int(o13_dup) + int(p13_dup)) > 2 * max(int(eff_tot_exp), 1)
+        ):
+            for col13_dup in ("ordinary_expense_total", "political_expense_total"):
+                iv_dup = int(f13[col13_dup])
+                f13_upd[col13_dup] = None
+                f13_flags = _append_flag(f13_flags, f"OUTLIER_F13_DUPLICATED_HALF_CLEARED:{col13_dup}:{iv_dup}")
+                actions.append({
+                    "report_uid": report_uid,
+                    "table_name": "form_13_expense_summary",
+                    "column_name": f"{col13_dup}(outlier_cleared)",
+                    "old_value": iv_dup,
+                    "new_value": None,
+                    "reason": "f13_ord_eq_pol_duplicated_exceeds_expense",
                 })
         if f13_upd:
             set_sql13 = ", ".join(f"{c} = NULL" for c in f13_upd) + ", confidence_flags = ?"
@@ -4390,6 +4539,49 @@ def reconcile_form02_and_form07_by_category(
                     "old_value": old_v,
                     "new_value": 0,
                     "reason": "W5_other_inc_eq_cur_inc_implies_zero_donations",
+                })
+
+    # (f4 / Drop 90) Single corrupted donation component when d_sub == d_tot > 0 and other two are consistent
+    d_sub_f4 = _clean_val(f2.get("donation_subtotal"))
+    d_tot_f4 = _clean_val(f2.get("donation_total"))
+    d_anon_f4 = _clean_val(f2.get("donation_anonymous"))
+    if (
+        d_sub_f4 is not None
+        and d_tot_f4 is not None
+        and int(d_sub_f4) == int(d_tot_f4) > 0
+        and (d_anon_f4 is None or int(d_anon_f4) == 0)
+    ):
+        sub_f4 = int(d_sub_f4)
+        don_cat_cols = ("donation_individual", "donation_corp", "donation_political_org")
+        cur_sum_f4 = sum(int(_clean_val(f2.get(k)) or 0) for k in don_cat_cols)
+        if cur_sum_f4 != sub_f4:
+            rep_f4: List[Tuple[str, int, int]] = []
+            for k in don_cat_cols:
+                others = [_clean_val(f2.get(o)) for o in don_cat_cols if o != k]
+                if any(o is None for o in others):
+                    continue
+                rem = sub_f4 - sum(int(o) for o in others if o is not None)
+                if rem < 0:
+                    continue
+                kv = _clean_val(f2.get(k))
+                if kv is not None and int(kv) > rem:
+                    kvs, rs = str(int(kv)), str(rem)
+                    if (
+                        (rem == 0 and int(kv) < 1000)
+                        or (rem > 0 and len(rs) >= 4 and (kvs.endswith(rs[-4:]) or kvs.startswith(rs[:4]) or rs in kvs))
+                    ):
+                        rep_f4.append((k, int(kv), rem))
+            if len(rep_f4) == 1:
+                col_f4, old_f4, new_f4 = rep_f4[0]
+                f2[col_f4] = new_f4
+                repair_flags.append(f"AUTO_REPAIRED_DON_COMPONENT_{col_f4.upper()}:{old_f4}->{new_f4}")
+                actions.append({
+                    "report_uid": report_uid,
+                    "table_name": "form_02_summary",
+                    "column_name": col_f4,
+                    "old_value": old_f4,
+                    "new_value": new_f4,
+                    "reason": "drop90_single_corrupted_don_component_with_d_sub_eq_d_tot",
                 })
 
     # (g) T4d2: all 3 categories match s7 individually, no anon, d_sub has digit-drop/extra-digit OCR error

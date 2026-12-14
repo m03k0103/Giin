@@ -13,6 +13,8 @@ if BASE_DIR not in sys.path:
 
 from pipeline.base_db import (
     init_base_db_schema,
+    reconcile_form02_and_form07_by_category,
+    repair_form02_summary_identities,
     sanitize_form02_impossible_amounts,
     validate_income_breakdown_consistency,
 )
@@ -850,6 +852,252 @@ class TestSummaryTop10Fixes(unittest.TestCase):
         )
         self.assertEqual(s2_7808["income_current_year"], 8487400)
         self.assertEqual(s2_7808["dues_amount"], 2108400)
+
+    def test_drop90_tier1_l2_guards_and_donation_recovery(self) -> None:
+        # 1. Slash strikethrough empty-box guard (UID 5635) & dotted empty-box noise (UID 2192)
+        self.assertIsNone(join_split_amount_cells(["1/////11/11//1/111"]))
+        self.assertIsNone(join_split_amount_cells(["1 001 0 00.00"]))
+        # 2. PARSEQ English gibberish blank-cell rejection & double empty-box '100|100|000' guard (UID 3000)
+        self.assertIsNone(join_split_amount_cells(["100", "100", "MOTER CORES", "000"], allow_zero=True))
+        self.assertIsNone(join_split_amount_cells(["CON CON CON CONTENTENTERES"]))
+        # 3. Generalized 特定寄附 lookahead (UID 9583) & single-corrupted donation component repair (UID 9465 / 11621)
+        s2_9583 = parse_son2_summary_structured(
+            _grid([
+                "収入総額 | 5 0 4 | 5 0 4 | 9 1 1",
+                "(前年からの繰越額) | 3 2 7 | 0 3 6 | 4 0 6",
+                "(本年の収入額) | 1 7 7 | 4 6 8 | 5 0 5",
+                "支出総額 | 1 5 3 | 9 3 4 | 2 5 7",
+                "翌年への繰越額 | 3 5 0 | 5 7 0 | 6 5 4",
+                "2)寄附",
+                "ア 寄附(イを除く。)の区分 | 金額 | 備考",
+                "(7) (7) 附 | 1 2 | 1 7 8 | 5 0 | 5",
+                "(うち特定寄附) | 0",
+                "(イ)法人その他の団体からの寄附 | 0",
+                "(ウ)政治団体からの寄附 | 0",
+                "合計(ア+イ) | 1 2 | 1 7 8 | 5 0 | 5",
+            ])
+        )
+        self.assertEqual(s2_9583["donation_individual"], 12178505)
+
+        s2_9465 = parse_son2_summary_structured(
+            _grid([
+                "収入総額 | 6 | 2 7 0 | 3 1 4",
+                "(前年からの繰越額) | 0",
+                "(本年の収入額) | 6 | 2 7 0 | 3 1 4",
+                "支出総額 | 6 | 2 1 8 | 7 6 4",
+                "翌年への繰越額 | 5 1 | 5 5 0",
+                "2)寄附",
+                "(ア)個人からの寄附 | 3 | 2 2 0 | 0 0 | 0",
+                "(イ)法人その他の団体からの寄附 | 0",
+                "(ウ)政治団体からの寄附 | 1 3 1 | 0 5 0 | 2 6 | 4",
+                "小計(ア)+(イ)+(ウ) | 6 | 2 7 0 | 2 6 | 4",
+                "合計(ア+イ) | 6 | 2 7 0 | 2 6 | 4",
+            ])
+        )
+        self.assertEqual(s2_9465["donation_political_org"], 3050264)
+
+        # 4. Pattern E (UID 13331): missing total_expense + noisy income_current_year resolved via f13 + breakdown
+        conn = sqlite3.connect(":memory:")
+        conn.row_factory = sqlite3.Row
+        init_base_db_schema(conn)
+        conn.execute("PRAGMA foreign_keys = OFF")
+        conn.execute(
+            "INSERT INTO base_reports(report_uid, fiscal_year, report_group_key, created_at, updated_at) "
+            "VALUES (13331, 'R7', 'R7|40|後援会13331|regular|0', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),"
+            "       (11621, 'R7', 'R7|00|政経11621|regular|0', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')"
+        )
+        conn.execute(
+            """
+            INSERT INTO form_02_summary(
+                report_uid, file_id, job_id, page_no, row_index, extracted_at,
+                total_income, carry_over_prev, income_current_year,
+                total_expense, carry_over_next, dues_amount, donation_individual,
+                donation_corp, donation_political_org, donation_subtotal, donation_anonymous,
+                donation_total, other_income_total
+            ) VALUES (
+                13331, 1, 1, 2, 0, '2026-01-01T00:00:00Z',
+                1255370, 1000055, 255351975, NULL, 646030, 0, 200000, 0, 0, 200000, 0, 200000, 55315
+            ), (
+                11621, 2, 2, 2, 0, '2026-01-01T00:00:00Z',
+                333831318, 167089061, 166742257, 116131196, 217700122,
+                0, 4564836, 0, 56000010, 10164836, 0, 10164836, 208466
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO form_13_expense_summary(
+                report_uid, file_id, job_id, page_no, row_index, extracted_at,
+                ordinary_expense_total, political_expense_total, expense_grand_total
+            ) VALUES (13331, 1, 1, 6, 0, '2026-01-01T00:00:00Z', 660, 608680, 609340)
+            """
+        )
+        repair_form02_summary_identities(conn, 13331)
+        repaired = conn.execute(
+            "SELECT income_current_year, total_expense FROM form_02_summary WHERE report_uid = 13331"
+        ).fetchone()
+        self.assertEqual(repaired["income_current_year"], 255315)
+        self.assertEqual(repaired["total_expense"], 609340)
+        reconcile_form02_and_form07_by_category(conn, 11621)
+        rep_11621 = conn.execute(
+            "SELECT donation_political_org FROM form_02_summary WHERE report_uid = 11621"
+        ).fetchone()
+        self.assertEqual(rep_11621["donation_political_org"], 5600000)
+        conn.close()
+
+    def test_drop90_extractor_interior_dark_ink_and_reocr_helpers(self):
+        import numpy as np
+        from pipeline.extractor import _has_interior_dark_ink
+        from scripts.reocr_100m_targets import build_deim_row_grid, _merge_preserve_existing_f2
+
+        # 1. Border-only dark frame inside 4px margin -> False
+        blank_bordered = np.full((32, 48, 3), 255, dtype=np.uint8)
+        blank_bordered[:2, :, :] = 0
+        blank_bordered[-2:, :, :] = 0
+        blank_bordered[:, :2, :] = 0
+        blank_bordered[:, -2:, :] = 0
+        self.assertFalse(_has_interior_dark_ink(blank_bordered))
+
+        # 2. Dark ink stroke inside interior -> True
+        inked = blank_bordered.copy()
+        inked[10:22, 16:22, :] = 0
+        self.assertTrue(_has_interior_dark_ink(inked))
+
+        # 3. Tiny crop <= 2*margin passes safe pass-through -> True
+        tiny = np.zeros((6, 6, 3), dtype=np.uint8)
+        self.assertTrue(_has_interior_dark_ink(tiny))
+
+        # 4. build_deim_row_grid clusters detections by Y-tolerance and sorts by X
+        class _MockOcr:
+            def detect_page_lines(self, _img):
+                return [
+                    {"box": [120, 12, 190, 32], "pred_char_count": 5, "confidence": 0.9},
+                    {"box": [10, 10, 80, 30], "pred_char_count": 4, "confidence": 0.95},
+                    {"box": [15, 60, 95, 80], "pred_char_count": 4, "confidence": 0.88},
+                ]
+
+            def recognize_crop(self, crop, pred_char_cnt=30.0, det_conf=0.9):
+                h, w = crop.shape[:2]
+                return f"w{w}h{h}", float(det_conf)
+
+        dummy_img = np.full((100, 220, 3), 255, dtype=np.uint8)
+        grid, joined = build_deim_row_grid(dummy_img, _MockOcr(), y_tol=18)
+        self.assertEqual(len(grid), 2)
+        self.assertEqual([c[0] for c in grid[0]], ["w70h20", "w70h20"])
+        self.assertEqual(joined, "w70h20 | w70h20\nw80h20")
+
+        # 5. _merge_preserve_existing_f2 keeps manual core5 & plausible sub-income
+        merged = _merge_preserve_existing_f2(
+            {"income_current_year": 500000, "grant_income_total": None, "other_income_total": None},
+            {
+                "total_income": 1500000,
+                "carry_over_prev": 500000,
+                "income_current_year": 1000000,
+                "total_expense": 200000,
+                "carry_over_next": 1300000,
+                "grant_income_total": 300000,
+                "other_income_total": 999999999,
+            },
+            is_manual=True,
+        )
+        self.assertEqual(merged["income_current_year"], 1000000)
+        self.assertEqual(merged["grant_income_total"], 300000)
+        self.assertIsNone(merged.get("other_income_total"))
+
+    def test_drop90_phase2a_l2_guards(self):
+        from pipeline.base_db import (
+            sanitize_form02_impossible_amounts,
+            validate_income_breakdown_consistency,
+        )
+
+        conn = sqlite3.connect(":memory:")
+        conn.row_factory = sqlite3.Row
+        init_base_db_schema(conn)
+        conn.execute("PRAGMA foreign_keys = OFF")
+        conn.execute(
+            "INSERT INTO base_reports(report_uid, fiscal_year, report_group_key, created_at, updated_at) "
+            "VALUES (9001, 'R7', 'R7|00|t9001|regular|0', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),"
+            "       (9002, 'R7', 'R7|00|t9002|regular|0', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),"
+            "       (9003, 'R7', 'R7|00|t9003|regular|0', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')"
+        )
+        # 1. Pattern F: inflated >=100M total_expense vs small f13 matching suffix & carryover
+        conn.execute(
+            """
+            INSERT INTO form_02_summary(
+                report_uid, file_id, job_id, page_no, row_index, extracted_at,
+                total_income, carry_over_prev, income_current_year,
+                total_expense, carry_over_next, dues_amount
+            ) VALUES (
+                9001, 1, 1, 2, 0, '2026-01-01T00:00:00Z',
+                2500000, 1000000, 1500000, 100123456, 2376544, 1500000
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO form_13_expense_summary(
+                report_uid, file_id, job_id, page_no, row_index, extracted_at,
+                ordinary_expense_total, political_expense_total, expense_grand_total
+            ) VALUES (9001, 1, 1, 5, 0, '2026-01-01T00:00:00Z', 100000, 23456, 123456)
+            """
+        )
+        repair_form02_summary_identities(conn, 9001)
+        f2_9001 = conn.execute("SELECT total_expense FROM form_02_summary WHERE report_uid = 9001").fetchone()
+        self.assertEqual(f2_9001["total_expense"], 123456)
+
+        # 2. validate_income_breakdown_consistency <100M guard: refuse >=100M detail backfill onto <100M report
+        conn.execute(
+            """
+            INSERT INTO form_02_summary(
+                report_uid, file_id, job_id, page_no, row_index, extracted_at,
+                total_income, carry_over_prev, income_current_year,
+                total_expense, carry_over_next, grant_income_total
+            ) VALUES (
+                9002, 2, 2, 2, 0, '2026-01-01T00:00:00Z',
+                500000, 0, 500000, 100000, 400000, NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO form_05_grant_income(
+                report_uid, file_id, job_id, page_no, row_index, extracted_at,
+                row_kind, grantor_name_raw, amount
+            ) VALUES (9002, 2, 2, 3, 0, '2026-01-01T00:00:00Z', 'detail', '本部', 150000000)
+            """
+        )
+        validate_income_breakdown_consistency(conn, 9002)
+        f2_9002 = conn.execute("SELECT grant_income_total FROM form_02_summary WHERE report_uid = 9002").fetchone()
+        self.assertIsNone(f2_9002["grant_income_total"])
+
+        # 3. Duplicated form_13 half-column sanitizer: ord == pol >= 10M > 2 * tot_exp -> cleared
+        conn.execute(
+            """
+            INSERT INTO form_02_summary(
+                report_uid, file_id, job_id, page_no, row_index, extracted_at,
+                total_income, carry_over_prev, income_current_year,
+                total_expense, carry_over_next
+            ) VALUES (
+                9003, 3, 3, 2, 0, '2026-01-01T00:00:00Z',
+                1000000, 0, 1000000, 500000, 500000
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO form_13_expense_summary(
+                report_uid, file_id, job_id, page_no, row_index, extracted_at,
+                ordinary_expense_total, political_expense_total, expense_grand_total
+            ) VALUES (9003, 3, 3, 5, 0, '2026-01-01T00:00:00Z', 15000000, 15000000, 30000000)
+            """
+        )
+        sanitize_form02_impossible_amounts(conn, 9003)
+        f13_9003 = conn.execute(
+            "SELECT ordinary_expense_total, political_expense_total FROM form_13_expense_summary WHERE report_uid = 9003"
+        ).fetchone()
+        self.assertIsNone(f13_9003["ordinary_expense_total"])
+        self.assertIsNone(f13_9003["political_expense_total"])
+        conn.close()
 
 
 if __name__ == "__main__":

@@ -193,6 +193,19 @@ def _has_dark_ink(img_bgr: np.ndarray, min_pixels: int = 18) -> bool:
     return int(np.sum(gray < 210)) >= min_pixels
 
 
+def _has_interior_dark_ink(img_bgr: np.ndarray, margin: int = 4, min_pixels: int = 18) -> bool:
+    """Return True if the interior of a cell crop (excluding outer border frame pixels) has dark ink."""
+    if img_bgr is None or img_bgr.size == 0:
+        return False
+    h, w = img_bgr.shape[:2]
+    target = (
+        img_bgr[margin : h - margin, margin : w - margin]
+        if (h > 2 * margin + 6 and w > 2 * margin + 6)
+        else img_bgr
+    )
+    return _has_dark_ink(target, min_pixels=min_pixels)
+
+
 def _crop_tight_ink_box(img_bgr: np.ndarray, pad: int = 4) -> Optional[np.ndarray]:
     gray = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY) if img_bgr.ndim == 3 else img_bgr
     ys, xs = np.where(gray < 215)
@@ -2089,6 +2102,7 @@ def extract_structured_form_page(
     form_no: int,
     ocr_engine: Optional[OcrEngineProtocol] = None,
     dpi: int = 300,
+    trim_cell_border: bool = False,
 ) -> Dict[str, Any]:
     """Re-parse a single page into a structured dictionary/list for Base DB fixed forms (1, 2, 13, 17, 20)."""
     from .forms import (
@@ -2138,10 +2152,20 @@ def extract_structured_form_page(
                 ocr_img_grid: List[List[Tuple[str, float]]] = []
                 if cells_grid and ocr_engine is not None:
                     cell_fn = getattr(ocr_engine, "recognize_cell", ocr_engine.recognize_region)
-                    ocr_img_grid = [
-                        [_call_cell_ocr(cell_fn, img_bgr[y1:y2, x1:x2], "free") for (x1, y1, x2, y2) in rboxes]
-                        for rboxes in cells_grid
-                    ]
+                    ocr_img_grid = []
+                    for rboxes in cells_grid:
+                        row_cells: List[Tuple[str, float]] = []
+                        for (x1, y1, x2, y2) in rboxes:
+                            crop = img_bgr[y1:y2, x1:x2]
+                            if trim_cell_border:
+                                if not _has_interior_dark_ink(crop):
+                                    row_cells.append(("", 1.0))
+                                    continue
+                                ch, cw = crop.shape[:2]
+                                if ch > 14 and cw > 14:
+                                    crop = crop[3 : ch - 3, 3 : cw - 3]
+                            row_cells.append(_call_cell_ocr(cell_fn, crop, "free"))
+                        ocr_img_grid.append(row_cells)
                 if not has_text and ocr_img_grid:
                     recognized_grid = ocr_img_grid
 

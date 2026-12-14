@@ -1521,13 +1521,13 @@
     "note": "旧SG検算確定引き継ぎ(exact)"
   },
   "105430_0116.pdf": {
-    "income_total": 76382069,
-    "carried_over_prev": 74390355,
-    "income_current_year": 1991714,
-    "expenditure_total": 24323328,
-    "carried_over_next": 52058741,
+    "income_total": 276382069,
+    "carried_over_prev": 174390355,
+    "income_current_year": 101991714,
+    "expenditure_total": 124323328,
+    "carried_over_next": 152058741,
     "page_used": 2,
-    "note": "旧SG検算確定引き継ぎ(exact)"
+    "note": "原本PDF(その2/その3)目視確定・旧8桁切り捨て(76M->276M等)是正"
   },
   "101540_0049.pdf": {
     "income_total": 136006042,
@@ -1719,13 +1719,13 @@
     "note": "旧SG検算確定引き継ぎ(exact_zero_inferred)"
   },
   "103140_0055.pdf": {
-    "income_total": 85593670,
-    "carried_over_prev": 30883296,
+    "income_total": 185593670,
+    "carried_over_prev": 130883296,
     "income_current_year": 54710374,
-    "expenditure_total": 5144849,
+    "expenditure_total": 105144849,
     "carried_over_next": 80448821,
     "page_used": 2,
-    "note": "旧SG検算確定引き継ぎ(exact)"
+    "note": "原本PDF(その2/その13)目視確定・旧8桁切り捨て(85M->185M/5M->105M等)是正"
   },
   "103340_0038.pdf": {
     "income_total": 27829641,

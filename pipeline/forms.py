@@ -349,6 +349,15 @@ def _extract_digits_from_cell(raw: str, strip_units: bool = True) -> Optional[st
             re.fullmatch(r"\s*\d+\.\d{2,}\s*", norm)
             or re.fullmatch(r"\s*\(\d{2,4}\)\s*", norm)
             or re.fullmatch(r"\s*(?:0|1|10),\s*00\s*|\s*0,\s*|\s*\$+\d[,\.]\d{2,4},?\s*", norm)
+            or re.fullmatch(r"\s*1\s+001\s+0\s+00\.00\s*", norm)
+            or re.search(r"(?:^|\s)[01]\s+00\.00\s*$", norm)
+            or (re.fullmatch(r"\s*[1Il|｜/\s]+\s*", norm) and (norm.count("/") + norm.count("|") + norm.count("｜")) >= 3)
+            or (
+                "円" not in norm
+                and "¥" not in norm
+                and "￥" not in norm
+                and (len(re.findall(r"[A-Za-z]{3,}", norm)) >= 2 or re.search(r"[A-Za-z]{6,}", norm))
+            )
             or re.search(r"\d\s*[+＋~〜=＝]\s*\d|-{3,}|\){3,}", norm)
             or re.fullmatch(r"\s*\d{1,2}(?:\s*[+\-＋]\s*\d{1,2})+\s*", norm)
         ):
@@ -726,6 +735,15 @@ def join_split_amount_cells(cells: List[str], allow_zero: bool = False) -> Optio
         ):
             cleaned_boxes.pop(0)
             cleaned_raw_kept.pop(0)
+        if (
+            len(cleaned_boxes) == 3
+            and cleaned_boxes[0] in ("100", "111", "196", "197", "198", "199", "200", "202")
+            and cleaned_boxes[1] in ("100", "111", "196", "197", "198", "199", "200", "202")
+            and not re.search(r"\d\s+\d", cleaned_raw_kept[0])
+            and not re.search(r"\d\s+\d", cleaned_raw_kept[1])
+        ):
+            cleaned_boxes = cleaned_boxes[2:]
+            cleaned_raw_kept = cleaned_raw_kept[2:]
         elif (
             len(cleaned_boxes) == 3
             and cleaned_boxes[0] in ("196", "197", "198", "199", "200", "202")
@@ -1026,6 +1044,17 @@ def extract_row_amount_candidates(
             rem_hi3 = "".join(b_hi).lstrip("0")
             if rem_hi3:
                 _add(int(rem_hi3))
+        if (
+            len(boxes) >= 3
+            and boxes[0] in ("100", "111", "196", "197", "198", "199", "200", "202")
+            and boxes[1] in ("100", "111", "196", "197", "198", "199", "200", "202")
+            and not re.search(r"\d\s+\d", box_raws[0])
+            and not re.search(r"\d\s+\d", box_raws[1])
+            and set("".join(boxes[2:])) != {"0"}
+        ):
+            rem_hi4 = "".join(boxes[2:]).lstrip("0")
+            if rem_hi4:
+                _add(int(rem_hi4))
         if include_summary_trims:
             if len(boxes[0]) >= 2 and boxes[0].startswith(("1", "4")):
                 alt_first = boxes[0][1:]
@@ -3414,7 +3443,9 @@ def parse_son2_summary_structured(
 
             if in_donation_block and half_idx == 0 and out["donation_individual"] is None:
                 first_c_comp = re.sub(r"[\s\.・:：()（）]+", "", unicodedata.normalize("NFKC", row_texts[0] if row_texts else ""))
-                if first_c_comp == "附":
+                if first_c_comp and not any(
+                    bad in first_c_comp for bad in ("寄附の区分", "除く", "特定", "法人", "政治団体", "小計", "あっせん", "匿名", "合計", "区分")
+                ):
                     lookahead_txt = "".join(
                         re.sub(r"\s+", "", unicodedata.normalize("NFKC", str(c[0] or "")))
                         for lr in (recognized_grid or [])[r_idx + 1 : min(len(recognized_grid or []), r_idx + 3)]
@@ -3513,7 +3544,13 @@ def parse_son2_summary_structured(
         if in_donation_fb and out["donation_individual"] is None:
             cells_fb = [c.strip() for c in ln_norm.split("|") if c.strip()]
             first_fb_comp = re.sub(r"[\s\.・:：()（）]+", "", cells_fb[0]) if cells_fb else ""
-            if first_fb_comp == "附" and len(cells_fb) >= 2:
+            if (
+                first_fb_comp
+                and len(cells_fb) >= 2
+                and not any(
+                    bad in first_fb_comp for bad in ("寄附の区分", "除く", "特定", "法人", "政治団体", "小計", "あっせん", "匿名", "合計", "区分")
+                )
+            ):
                 la_fb = "".join(re.sub(r"\s+", "", x) for x in fb_lines[fb_idx + 1 : min(len(fb_lines), fb_idx + 3)])
                 if "特定寄附" in la_fb or "特定寄付" in la_fb:
                     rc_fb_ind = [
@@ -3697,6 +3734,38 @@ def parse_son2_summary_structured(
             out["donation_total"] = cur_sub2
     elif out.get("donation_total") is not None and d_anon in (None, 0) and out.get("donation_subtotal") is None:
         out["donation_subtotal"] = int(out["donation_total"])
+
+    # Repair single OCR-inflated donation component when donation_subtotal == donation_total is confirmed
+    if (
+        out.get("donation_subtotal") is not None
+        and out.get("donation_total") is not None
+        and int(out["donation_subtotal"]) == int(out["donation_total"]) > 0
+        and out.get("donation_anonymous") in (None, 0)
+    ):
+        sub_v = int(out["donation_subtotal"])
+        don_cat_cols = ("donation_individual", "donation_corp", "donation_political_org")
+        cur_sum_3 = sum(int(out.get(k) or 0) for k in don_cat_cols)
+        if cur_sum_3 != sub_v:
+            rep_cands: List[Tuple[str, int]] = []
+            for k in don_cat_cols:
+                others = [out.get(o) for o in don_cat_cols if o != k]
+                if any(o is None for o in others):
+                    continue
+                other_s = sum(int(o) for o in others if o is not None)
+                rem = sub_v - other_s
+                if rem < 0:
+                    continue
+                kv = out.get(k)
+                if kv is not None and int(kv) > rem:
+                    kvs, rs = str(int(kv)), str(rem)
+                    if (
+                        (rem == 0 and int(kv) < 1000)
+                        or rem in (cands_by_col.get(k) or [])
+                        or (rem > 0 and len(rs) >= 4 and (kvs.endswith(rs[-4:]) or kvs.startswith(rs[:4]) or rs in kvs))
+                    ):
+                        rep_cands.append((k, rem))
+            if len(rep_cands) == 1:
+                out[rep_cands[0][0]] = rep_cands[0][1]
 
     # If その2都 already confirmed total_expense and ordinary_expense_total, infer political_expense_total when unambiguous
     if out.get("total_expense") is not None:
@@ -4056,11 +4125,12 @@ def parse_son13_expense_summary_structured(
             or ("小" in lbl_comp and "計" in lbl_comp)
             or "ノ計" in lbl_comp
             or "ノ言" in lbl_comp
+            or "ノ」、計" in lbl_comp
             or lbl_comp == "小"
-            or bool(re.match(r"^(?:小|ノ)[|｜]?(?:計|言|1|\(1\)|[（(]1[)）])", lbl_comp))
+            or bool(re.match(r"^(?:小|ノ)[、」,\.\s・]*(?:[|｜])?(?:計|言|1|\(1\)|[（(]1[)）])", lbl_comp))
         ):
             return True
-        if raw_line and re.match(r"^(?:ノ|小)\s*[|｜]\s*(?:計|言|1)\b", unicodedata.normalize("NFKC", raw_line.strip())):
+        if raw_line and re.match(r"^(?:ノ|小)[、」,\.\s・]*(?:[|｜]\s*)?(?:計|言|1)\b", unicodedata.normalize("NFKC", raw_line.strip())):
             return True
         return False
 
