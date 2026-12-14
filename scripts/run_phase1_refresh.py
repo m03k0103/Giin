@@ -168,7 +168,7 @@ def _triage_pool_task(pdf_path: str) -> Tuple[str, Dict[str, Any]]:
 def load_full_inventory(
     giin_root: Path = _GIIN_ROOT,
 ) -> Tuple[List[Dict[str, Any]], Dict[str, List[str]], Dict[str, List[str]]]:
-    """Load SS20261127 (665) + Reports/2025_download_list.csv (54k) existing PDFs & lookup maps."""
+    """Load Reports/2025_download_list.csv (unified Reports/2025 source) + SS20261127 index_meta lookup."""
     records: List[Dict[str, Any]] = []
     seen_paths: Set[str] = set()
     by_org_group: Dict[str, List[str]] = {}
@@ -192,48 +192,45 @@ def load_full_inventory(
             if cv and cv != c:
                 by_norm_name.setdefault(cv, []).append(abs_path)
 
-    # 1. SS20261127 Soumu 国会議員関係政治団体
-    ss26_meta_path = giin_root / "seijishikin_reports" / "SS20261127" / "index_meta.json"
+    # 1. SS20261127 Soumu 国会議員関係政治団体メタ索引（Reports/2025/index_meta.json 優先、旧パスフォールバック）
+    ss26_by_url: Dict[str, Dict[str, Any]] = {}
+    ss26_by_norm_org: Dict[str, Dict[str, Any]] = {}
+    ss26_meta_candidates = (
+        giin_root / "Reports" / "2025" / "index_meta.json",
+        giin_root / "seijishikin_reports" / "SS20261127" / "index_meta.json",
+    )
+    ss26_meta_path = next((p for p in ss26_meta_candidates if p.exists()), ss26_meta_candidates[0])
     if ss26_meta_path.exists():
         meta_obj = json.loads(ss26_meta_path.read_text(encoding="utf-8"))
         for entry in meta_obj.get("entries") or []:
-            rel = str(entry.get("local_rel_path") or "").strip()
-            if not rel:
+            if not isinstance(entry, dict):
                 continue
-            p = (giin_root / rel).resolve()
-            if not p.is_file():
-                continue
-            ap = str(p)
-            if ap in seen_paths:
-                continue
-            seen_paths.add(ap)
+            src_url = str(entry.get("source_url") or "").strip()
+            if src_url:
+                ss26_by_url[src_url] = entry
             org_nm = strip_pdf_noise(str(entry.get("org_name") or ""))
-            grp_key = f"SS20261127|{_norm_org_key(org_nm)}"
-            rec = {
-                "path": ap,
-                "source": "総務省_SS20261127",
-                "category": "国会議員関係政治団体",
-                "raw_name": org_nm,
-                "norm_name": _norm_org_key(org_nm),
-                "org_group_key": grp_key,
-                "is_ss2026": True,
-                "index_candidate_name": str(entry.get("index_candidate_name") or ""),
-            }
-            records.append(rec)
-            by_org_group.setdefault(grp_key, []).append(ap)
-            _index_name_keys(org_nm, ap)
+            if org_nm:
+                ss26_by_norm_org.setdefault(_norm_org_key(org_nm), entry)
 
-    # 2. Reports/2025_download_list.csv (総務省一般 + 47都道府県)
+    # 2. Reports/2025_download_list.csv（総務省＋47都道府県 一元化済み）
     dl_csv = giin_root / "Reports" / "2025_download_list.csv"
     if not dl_csv.exists():
         raise FileNotFoundError(f"[FAIL-FAST] Required download list CSV not found: {dl_csv}")
     with open(dl_csv, "r", encoding="utf-8-sig") as f:
         for row in csv.DictReader(f):
             raw_p = str(row.get("保存先パス") or "").strip()
-            if not raw_p:
-                continue
-            p = Path(raw_p).resolve()
-            if not p.is_file():
+            p: Optional[Path] = None
+            if raw_p:
+                cand = Path(raw_p).resolve()
+                if cand.is_file():
+                    p = cand
+            if p is None:
+                saved_name = str(row.get("保存ファイル名") or "").strip()
+                if saved_name:
+                    cand2 = (giin_root / "Reports" / "2025" / saved_name).resolve()
+                    if cand2.is_file():
+                        p = cand2
+            if p is None:
                 continue
             ap = str(p)
             if ap in seen_paths:
@@ -245,16 +242,24 @@ def load_full_inventory(
             raw_nm = str(row.get("政治団体名/リンク名") or pmeta.get("org_name_listed") or "").strip()
             org_clean = strip_pdf_noise(str(pmeta.get("org_name_listed") or raw_nm))
             grp_key = str(pmeta["report_group_key"])
+
+            dl_url = str(row.get("ダウンロードURL") or "").strip()
+            ss_entry = ss26_by_url.get(dl_url) if dl_url else None
+            if ss_entry is None and src == "総務省" and "国会議員" in cat:
+                ss_entry = ss26_by_norm_org.get(_norm_org_key(org_clean))
+            is_ss2026 = ss_entry is not None
             rec = {
                 "path": ap,
-                "source": src,
+                "source": "総務省_SS20261127" if is_ss2026 else src,
                 "category": cat,
                 "raw_name": org_clean,
                 "norm_name": _norm_org_key(org_clean),
                 "org_group_key": grp_key,
-                "is_ss2026": False,
+                "is_ss2026": is_ss2026,
                 "part_no": int(pmeta.get("part_no") or 1),
             }
+            if ss_entry is not None:
+                rec["index_candidate_name"] = str(ss_entry.get("index_candidate_name") or "")
             records.append(rec)
             by_org_group.setdefault(grp_key, []).append(ap)
             _index_name_keys(org_clean, ap)

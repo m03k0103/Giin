@@ -469,10 +469,18 @@ def load_soumu_index_meta_lookup(
     exact_norm_names: set,
     giin_root: Optional[str] = None,
 ) -> Tuple[Dict[str, Tuple[Optional[int], str]], set]:
-    """総務省公式 index_meta.json（SS20261127 / SS20251128）から公式候補照合テーブル・非現職セットを構築する。"""
+    """総務省公式 index_meta.json（Reports/2025, 2024 優先・旧 SS20261127/SS20251128 フォールバック）から公式候補照合テーブル・非現職セットを構築する。"""
     root = giin_root or str(REPO_ROOT)
-    r7_meta_path = os.path.join(root, "seijishikin_reports", "SS20261127", "index_meta.json")
-    r6_meta_path = os.path.join(root, "seijishikin_reports", "SS20251128", "index_meta.json")
+    r7_candidates = (
+        os.path.join(root, "Reports", "2025", "index_meta.json"),
+        os.path.join(root, "seijishikin_reports", "SS20261127", "index_meta.json"),
+    )
+    r6_candidates = (
+        os.path.join(root, "Reports", "2024", "index_meta.json"),
+        os.path.join(root, "seijishikin_reports", "SS20251128", "index_meta.json"),
+    )
+    r7_meta_path = next((p for p in r7_candidates if os.path.exists(p)), r7_candidates[0])
+    r6_meta_path = next((p for p in r6_candidates if os.path.exists(p)), r6_candidates[0])
 
     by_pdf: Dict[str, Tuple[Optional[int], str]] = {}
     non_incumbent: set = set()
@@ -502,8 +510,25 @@ def load_soumu_index_meta_lookup(
                 if nk and nk not in exact_norm_names:
                     non_incumbent.add(re.sub(r"[\s\u3000]+", "", ic))
                     non_incumbent.add(nk)
-            if is_r7 and fn:
-                by_pdf[fn] = (pid_resolved, ic)
+            if is_r7:
+                val = (pid_resolved, ic)
+                if fn:
+                    by_pdf.setdefault(fn, val)
+                raw_org = str(e.get("org_name") or "").strip()
+                if raw_org:
+                    by_pdf.setdefault(f"2025_総務省_{raw_org}.pdf", val)
+                    clean_org = re.sub(
+                        r"[\s\u3000]*[\(（]\s*略字にて表記しています\s*[\)）]\s*$",
+                        "",
+                        strip_pdf_noise(raw_org),
+                    ).strip()
+                    if clean_org and clean_org != raw_org:
+                        by_pdf.setdefault(f"2025_総務省_{clean_org}.pdf", val)
+                src_url = str(e.get("source_url") or "").strip()
+                if src_url:
+                    url_fn = os.path.basename(src_url.split("?")[0].replace("\\", "/")).strip()
+                    if url_fn:
+                        by_pdf.setdefault(url_fn, val)
 
     return by_pdf, non_incumbent
 
