@@ -148,7 +148,11 @@ def compute_effective_summary_diff(conn: sqlite3.Connection, report_uid: int) ->
         te = int(cr["total_expense"] or 0)
     else:
         ic = int(f2_d.get("income_current_year") or 0)
-        te = int(f2_d.get("total_expense") or 0)
+        te = (
+            int(f2_d["total_expense"])
+            if f2_d.get("total_expense") is not None
+            else int(f13_d.get("expense_grand_total") or 0)
+        )
 
     inc_bd = sum(
         int(f2_d.get(k) or 0)
@@ -194,8 +198,9 @@ def load_target_uids(
     explicit_uids: Optional[Sequence[int]] = None,
     min_diff: int = 100_000_000,
     max_diff: int = 1_000_000_000,
+    zero_denom_only: bool = False,
 ) -> List[int]:
-    """Select target report_uids currently falling in [min_diff, max_diff)."""
+    """Select target report_uids currently falling in [min_diff, max_diff) or zero-denominator state."""
     if explicit_uids:
         return sorted({int(u) for u in explicit_uids})
 
@@ -218,17 +223,31 @@ def load_target_uids(
                 """
             ).fetchall()
             for r in rows:
-                td = abs(int(r["ic"]) - int(r["inc_bd"])) + abs(int(r["te"]) - int(r["exp_bd"]))
-                if min_diff <= td < max_diff:
-                    candidates.append(int(r["report_uid"]))
+                ic = int(r["ic"])
+                ib = int(r["inc_bd"])
+                te = int(r["te"])
+                eb = int(r["exp_bd"])
+                if zero_denom_only:
+                    if (ic == 0 and ib > 0) or (te == 0 and eb > 0):
+                        candidates.append(int(r["report_uid"]))
+                else:
+                    td = abs(ic - ib) + abs(te - eb)
+                    if min_diff <= td < max_diff:
+                        candidates.append(int(r["report_uid"]))
         finally:
             pconn.close()
 
-    # Keep only reports that STILL have >= min_diff in base.db effective metrics
+    # Keep only reports still needing repair in base.db effective metrics
     still_needed: List[int] = []
     for uid in candidates:
         st = compute_effective_summary_diff(base_conn, uid)
-        if st["total_diff"] >= min_diff:
+        if zero_denom_only:
+            eff_te = st["te"]
+            if eff_te == 0 and st["f13"] and st["f13"].get("expense_grand_total"):
+                eff_te = int(st["f13"]["expense_grand_total"] or 0)
+            if (st["ic"] == 0 and st["inc_bd"] > 0) or (eff_te == 0 and st["exp_bd"] > 0):
+                still_needed.append(uid)
+        elif st["total_diff"] >= min_diff:
             still_needed.append(uid)
     return sorted(still_needed, key=lambda u: compute_effective_summary_diff(base_conn, u)["total_diff"], reverse=True)
 
@@ -311,6 +330,29 @@ def _extract_son6_total_from_img(img_bgr: np.ndarray, ocr_engine: Any) -> Option
     return None
 
 
+def _f2_identities_hold(f2_dict: Optional[Dict[str, Any]]) -> bool:
+    """Return True if all 5 core summary fields exist and satisfy exact accounting identities."""
+    if not f2_dict:
+        return False
+    keys = ("carry_over_prev", "income_current_year", "total_income", "total_expense", "carry_over_next")
+    if any(f2_dict.get(k) is None for k in keys):
+        return False
+    prev = int(f2_dict["carry_over_prev"])
+    ic = int(f2_dict["income_current_year"])
+    ti = int(f2_dict["total_income"])
+    te = int(f2_dict["total_expense"])
+    nxt = int(f2_dict["carry_over_next"])
+    return (
+        0 < ti < 50_000_000_000
+        and prev >= 0
+        and ic >= 0
+        and te >= 0
+        and nxt >= 0
+        and (prev + ic == ti)
+        and (ti - te == nxt)
+    )
+
+
 def _try_apply_form02_candidate(
     conn: sqlite3.Connection,
     uid: int,
@@ -318,8 +360,9 @@ def _try_apply_form02_candidate(
     page_no: int,
     data: Dict[str, Any],
     base_state: Dict[str, Any],
+    allow_zero_denom_identity: bool = False,
 ) -> bool:
-    """Test a candidate form_02 dict inside a SAVEPOINT; commit only if discrepancy strictly drops."""
+    """Test a candidate form_02 dict inside a SAVEPOINT; commit only if discrepancy drops or zero-denom resolves safely."""
     if not isinstance(data, dict):
         return False
     old_f2 = base_state["f2"]
@@ -344,7 +387,26 @@ def _try_apply_form02_candidate(
         _reconcile_report_cross_forms(conn, uid)
         sanitize_form02_impossible_amounts(conn, uid)
         new_state = compute_effective_summary_diff(conn, uid)
-        if new_state["total_diff"] < base_state["total_diff"]:
+        accepted = new_state["total_diff"] < base_state["total_diff"]
+        if not accepted and allow_zero_denom_identity:
+            old_zi = base_state["ic"] == 0 and base_state["inc_bd"] > 0
+            old_ze = base_state["te"] == 0 and base_state["exp_bd"] > 0
+            new_zi = new_state["ic"] == 0 and new_state["inc_bd"] > 0
+            new_ze = new_state["te"] == 0 and new_state["exp_bd"] > 0
+            resolved = (old_zi and not new_zi) or (old_ze and not new_ze)
+            no_new_zero = (not new_zi or old_zi) and (not new_ze or old_ze)
+            no_corrupt_ic = base_state["ic"] == 0 or new_state["ic"] == base_state["ic"]
+            no_corrupt_te = base_state["te"] == 0 or new_state["te"] == base_state["te"]
+            if (
+                resolved
+                and no_new_zero
+                and no_corrupt_ic
+                and no_corrupt_te
+                and new_state["total_diff"] < 100_000_000
+                and _f2_identities_hold(new_state["f2"])
+            ):
+                accepted = True
+        if accepted:
             conn.execute("RELEASE SAVEPOINT sp_f02_reocr")
             return True
         conn.execute("ROLLBACK TO SAVEPOINT sp_f02_reocr")
@@ -409,12 +471,14 @@ def reocr_single_report(
     conn: sqlite3.Connection,
     uid: int,
     ocr_engine: Any,
+    form02_only: bool = False,
+    allow_zero_denom_identity: bool = False,
 ) -> Dict[str, Any]:
     """Run targeted Dual-Pass summary re-OCR for a single report_uid."""
     start_state = compute_effective_summary_diff(conn, uid)
     old_diff = start_state["total_diff"]
-    if old_diff == 0:
-        return {"uid": uid, "improved": False, "old_diff": 0, "new_diff": 0, "methods": []}
+    if old_diff == 0 or (form02_only and start_state["is_manual"]):
+        return {"uid": uid, "improved": False, "old_diff": old_diff, "new_diff": old_diff, "methods": []}
 
     pfs = conn.execute("SELECT file_id, file_path, total_pages FROM pdf_files WHERE report_uid = ? ORDER BY file_id", (uid,)).fetchall()
     if not pfs:
@@ -424,7 +488,10 @@ def reocr_single_report(
     cur_state = start_state
 
     # 1) Missing/incomplete form_13 recovery via narrow candidate pages first
-    if cur_state["f13"] is None or (cur_state["f13"].get("ordinary_expense_total") is None and cur_state["f13"].get("political_expense_total") is None):
+    if not form02_only and (
+        cur_state["f13"] is None
+        or (cur_state["f13"].get("ordinary_expense_total") is None and cur_state["f13"].get("political_expense_total") is None)
+    ):
         rec13 = recover_report_form13(conn, uid, ocr_engine, max_candidates_per_pdf=15)
         if rec13.get("recovered"):
             methods.append(f"f13_recover_p{rec13.get('page_no')}")
@@ -441,7 +508,12 @@ def reocr_single_report(
     f2_path = str(primary_pf["file_path"] or "")
 
     # 2) Re-OCR missing or mismatching form_02
-    if f2_path and os.path.exists(f2_path) and (cur_state["f2"] is None or cur_state["inc_diff"] > 0 or (cur_state["exp_diff"] > 0 and cur_state["f13"] is None)):
+    need_f2 = (
+        cur_state["f2"] is None
+        or cur_state["inc_diff"] > 0
+        or (cur_state["exp_diff"] > 0 and (cur_state["f13"] is None or (form02_only and cur_state["te"] == 0)))
+    )
+    if f2_path and os.path.exists(f2_path) and need_f2:
         doc = pdfium.PdfDocument(f2_path)
         n_pages = len(doc)
         doc.close()
@@ -449,14 +521,16 @@ def reocr_single_report(
         f2_cand_pages: List[int] = []
         if cur_state["f2"] is not None and cur_state["f2"].get("page_no"):
             p0 = int(cur_state["f2"]["page_no"])
-            for p in (p0, p0 + 1, p0 - 1):
+            probe_seq = (p0,) if form02_only else (p0, p0 + 1, p0 - 1)
+            for p in probe_seq:
                 if 1 <= p <= n_pages and p not in f2_cand_pages:
                     f2_cand_pages.append(p)
         else:
-            for p in range(2, min(n_pages + 1, 8)):
+            max_probe = 5 if form02_only else 8
+            for p in range(2, min(n_pages + 1, max_probe)):
                 f2_cand_pages.append(p)
 
-        # If f2 is missing, filter candidate pages by header first
+        # If f2 is missing, filter candidate pages by header first (strictly 1 page in form02_only mode)
         if cur_state["f2"] is None:
             confirmed_f2: List[int] = []
             for p in f2_cand_pages:
@@ -469,6 +543,8 @@ def reocr_single_report(
                 if _looks_like_usable_text(ptxt):
                     if _is_son2_header_text(p, ptxt):
                         confirmed_f2.append(p)
+                        if form02_only:
+                            break
                 else:
                     img_b = render_page_bgr(f2_path, p, dpi=180)
                     if img_b is not None:
@@ -476,7 +552,11 @@ def reocr_single_report(
                         btxt, _ = ocr_engine.recognize_region(img_b[0 : max(48, int(ih * 0.25)), 0:iw])
                         if _is_son2_header_text(p, btxt):
                             confirmed_f2.append(p)
+                            if form02_only:
+                                break
             f2_cand_pages = confirmed_f2 or ([2] if n_pages >= 2 else [])
+            if form02_only and len(f2_cand_pages) > 1:
+                f2_cand_pages = f2_cand_pages[:1]
 
         # Evaluate Pass A (trim_cell_border=True) & Pass B (DEIM row grid) on candidate pages
         for pno in f2_cand_pages:
@@ -494,26 +574,42 @@ def reocr_single_report(
             # Pass A
             res_a = extract_structured_form_page(f2_path, pno, form_no=2, ocr_engine=ocr_engine, dpi=300, trim_cell_border=True)
             data_a = res_a.get("data")
-            if isinstance(data_a, dict) and _try_apply_form02_candidate(conn, uid, f2_fid, pno, data_a, cur_state):
+            pass_a_ok = False
+            if isinstance(data_a, dict) and _try_apply_form02_candidate(
+                conn, uid, f2_fid, pno, data_a, cur_state, allow_zero_denom_identity=allow_zero_denom_identity
+            ):
                 methods.append(f"f02_passA_p{pno}")
                 cur_state = compute_effective_summary_diff(conn, uid)
+                pass_a_ok = True
+
+            # Skip Pass B in form02_only fast mode if Pass A already cleared zero-denom cleanly with exact identity
+            skip_pass_b = False
+            if form02_only and pass_a_ok:
+                still_zi = cur_state["ic"] == 0 and cur_state["inc_bd"] > 0
+                still_ze = cur_state["te"] == 0 and cur_state["exp_bd"] > 0
+                if (not still_zi and not still_ze) and (cur_state["total_diff"] == 0 or _f2_identities_hold(cur_state["f2"])):
+                    skip_pass_b = True
 
             # Pass B
-            img_full = render_page_bgr(f2_path, pno, dpi=300)
-            if img_full is not None:
-                grid_b, txt_b = build_deim_row_grid(img_full, ocr_engine)
-                if grid_b:
-                    data_b = parse_son2_summary_structured(grid_b, fallback_text=txt_b)
-                    if _try_apply_form02_candidate(conn, uid, f2_fid, pno, data_b, cur_state):
-                        methods.append(f"f02_passB_p{pno}")
-                        cur_state = compute_effective_summary_diff(conn, uid)
-            if cur_state["inc_diff"] == 0:
+            if not skip_pass_b:
+                img_full = render_page_bgr(f2_path, pno, dpi=300)
+                if img_full is not None:
+                    grid_b, txt_b = build_deim_row_grid(img_full, ocr_engine)
+                    if grid_b:
+                        data_b = parse_son2_summary_structured(grid_b, fallback_text=txt_b)
+                        if _try_apply_form02_candidate(
+                            conn, uid, f2_fid, pno, data_b, cur_state, allow_zero_denom_identity=allow_zero_denom_identity
+                        ):
+                            methods.append(f"f02_passB_p{pno}")
+                            cur_state = compute_effective_summary_diff(conn, uid)
+            if cur_state["inc_diff"] == 0 and (not form02_only or cur_state["exp_diff"] == 0):
                 break
 
         # 2b) If other_income_total >= 100M while eff_ic < 100M (like UID=9521), scan その6 pages
         f2_now = cur_state["f2"]
         if (
-            f2_now is not None
+            not form02_only
+            and f2_now is not None
             and f2_now.get("other_income_total") is not None
             and int(f2_now["other_income_total"]) >= 100_000_000
             and cur_state["ic"] < 100_000_000
@@ -543,7 +639,7 @@ def reocr_single_report(
                         conn.execute("RELEASE SAVEPOINT sp_s6")
 
     # 3) Re-OCR existing broken form_13 page(s) when exp_diff > 0
-    if cur_state["f13"] is not None and cur_state["exp_diff"] > 0:
+    if not form02_only and cur_state["f13"] is not None and cur_state["exp_diff"] > 0:
         f13_fid = int(cur_state["f13"].get("file_id") or f2_fid)
         f13_path = f2_path
         for pf in pfs:
@@ -573,7 +669,7 @@ def reocr_single_report(
     new_diff = cur_state["total_diff"]
     return {
         "uid": uid,
-        "improved": new_diff < old_diff,
+        "improved": bool(methods) or (new_diff < old_diff),
         "old_diff": old_diff,
         "new_diff": new_diff,
         "methods": methods,
@@ -591,6 +687,8 @@ def main() -> int:
     parser.add_argument("--device", default="auto", choices=["auto", "npu", "gpu", "cpu"], help="OCR device")
     parser.add_argument("--ov-cache-dir", default=os.path.join(BASE_DIR, "data", "private", "ov_cache"), help="OpenVINO cache dir")
     parser.add_argument("--commit-batch-size", type=int, default=50, help="Commit every N reports (default 50)")
+    parser.add_argument("--zero-denom-only", action="store_true", help="Select reports where ic=0 & inc_bd>0 or te=0 & exp_bd>0")
+    parser.add_argument("--form02-only", action="store_true", help="Strictly re-OCR only 1 form_02 page per report")
     parser.add_argument("--dry-run", action="store_true", help="Roll back DB changes without committing")
     args = parser.parse_args()
 
@@ -600,10 +698,21 @@ def main() -> int:
     conn.execute("PRAGMA journal_mode=WAL;")
     conn.execute("PRAGMA busy_timeout=60000;")
 
-    targets = load_target_uids(conn, args.public_db, explicit_uids=explicit, min_diff=args.min_diff, max_diff=args.max_diff)
+    targets = load_target_uids(
+        conn,
+        args.public_db,
+        explicit_uids=explicit,
+        min_diff=args.min_diff,
+        max_diff=args.max_diff,
+        zero_denom_only=args.zero_denom_only,
+    )
     if args.limit > 0:
         targets = targets[: args.limit]
-    print(f"[INIT] targets={len(targets)} device={args.device} dry_run={args.dry_run}", flush=True)
+    print(
+        f"[INIT] targets={len(targets)} device={args.device} zero_denom={args.zero_denom_only} "
+        f"form02_only={args.form02_only} dry_run={args.dry_run}",
+        flush=True,
+    )
     if not targets:
         conn.close()
         return 0
@@ -616,7 +725,13 @@ def main() -> int:
     conn.execute("BEGIN")
     try:
         for idx, uid in enumerate(targets, 1):
-            res = reocr_single_report(conn, uid, ocr_engine)
+            res = reocr_single_report(
+                conn,
+                uid,
+                ocr_engine,
+                form02_only=args.form02_only,
+                allow_zero_denom_identity=args.zero_denom_only,
+            )
             if res["improved"]:
                 improved_cnt += 1
                 total_reduced += res["old_diff"] - res["new_diff"]

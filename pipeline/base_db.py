@@ -3137,6 +3137,115 @@ def repair_form02_summary_identities(
                             "reason": "drop90_sub10m_f13_suffix_or_carryover_repair",
                         })
 
+    # Pattern G (Drop 91): zero-denominator income_current_year (NULL/0) recovered from exact identity + inc_bd
+    tot_inc_g = _clean_val(f2.get("total_income"))
+    cur_inc_g = _clean_val(f2.get("income_current_year"))
+    tot_exp_g = _clean_val(f2.get("total_expense"))
+    if cur_inc_g is None or int(cur_inc_g) == 0:
+        don_g = _clean_val(f2.get("donation_total"))
+        if don_g is None:
+            don_g = _clean_val(f2.get("donation_subtotal"))
+        if don_g is None:
+            di_g = _clean_val(f2.get("donation_individual")) or 0
+            dc_g = _clean_val(f2.get("donation_corp")) or 0
+            dp_g = _clean_val(f2.get("donation_political_org")) or 0
+            da_g = _clean_val(f2.get("donation_anonymous")) or 0
+            don_g = int(di_g) + int(dc_g) + int(dp_g) + int(da_g)
+        inc_bd_g = int(don_g or 0) + sum(
+            int(_clean_val(f2.get(c)) or 0)
+            for c in ("dues_amount", "business_income_total", "loan_income_total", "grant_income_total", "other_income_total")
+        )
+        if 0 < inc_bd_g < 100_000_000:
+            if (
+                tot_inc_g is not None
+                and int(tot_inc_g) > 0
+                and prev_co is not None
+                and int(prev_co) >= 0
+                and int(tot_inc_g) - int(prev_co) == inc_bd_g
+            ):
+                f2["income_current_year"] = inc_bd_g
+                added_flags.append(f"AUTO_REPAIRED_ZERO_DENOM_INCOME_FROM_TOTAL:{cur_inc_g}->{inc_bd_g}")
+                actions.append({
+                    "report_uid": report_uid,
+                    "table_name": "form_02_summary",
+                    "column_name": "income_current_year",
+                    "old_value": cur_inc_g,
+                    "new_value": inc_bd_g,
+                    "reason": "drop91_zero_denom_income_from_total_minus_prev",
+                })
+            elif (
+                (prev_co is None or int(prev_co) == 0)
+                and (tot_inc_g is None or int(tot_inc_g) == 0)
+                and tot_exp_g is not None
+                and int(tot_exp_g) > 0
+                and next_co is not None
+                and int(next_co) >= 0
+                and int(tot_exp_g) + int(next_co) == inc_bd_g
+            ):
+                f2["income_current_year"] = inc_bd_g
+                f2["total_income"] = inc_bd_g
+                added_flags.append(f"AUTO_REPAIRED_ZERO_DENOM_INCOME_FROM_EXP_NEXT:{cur_inc_g}->{inc_bd_g}")
+                actions.append({
+                    "report_uid": report_uid,
+                    "table_name": "form_02_summary",
+                    "column_name": "income_current_year",
+                    "old_value": cur_inc_g,
+                    "new_value": inc_bd_g,
+                    "reason": "drop91_zero_denom_income_from_expense_plus_next",
+                })
+
+    # Pattern H (Drop 91): zero-denominator total_expense (NULL/0) recovered from carryover identity or exact f13
+    tot_inc_h = _clean_val(f2.get("total_income"))
+    cur_te_h = _clean_val(f2.get("total_expense"))
+    next_co_h = _clean_val(f2.get("carry_over_next"))
+    if cur_te_h is None or int(cur_te_h) == 0:
+        f13_h = t_conn.execute(
+            "SELECT ordinary_expense_total, political_expense_total, expense_grand_total FROM form_13_expense_summary WHERE report_uid = ?",
+            (report_uid,),
+        ).fetchone()
+        if f13_h is not None:
+            o13_h = _clean_val(f13_h["ordinary_expense_total"])
+            p13_h = _clean_val(f13_h["political_expense_total"])
+            g13_h = _clean_val(f13_h["expense_grand_total"])
+            if o13_h is not None and p13_h is not None:
+                exp_bd_h = int(o13_h) + int(p13_h)
+                if 0 < exp_bd_h < 100_000_000:
+                    if (
+                        tot_inc_h is not None
+                        and int(tot_inc_h) > 0
+                        and next_co_h is not None
+                        and int(next_co_h) >= 0
+                        and int(tot_inc_h) - int(next_co_h) == exp_bd_h
+                    ):
+                        f2["total_expense"] = exp_bd_h
+                        added_flags.append(f"AUTO_REPAIRED_ZERO_DENOM_EXPENSE_FROM_TOTAL:{cur_te_h}->{exp_bd_h}")
+                        actions.append({
+                            "report_uid": report_uid,
+                            "table_name": "form_02_summary",
+                            "column_name": "total_expense",
+                            "old_value": cur_te_h,
+                            "new_value": exp_bd_h,
+                            "reason": "drop91_zero_denom_expense_from_total_minus_next",
+                        })
+                    elif (
+                        cur_te_h is None
+                        and g13_h is not None
+                        and int(g13_h) == exp_bd_h
+                        and (tot_inc_h is None or int(tot_inc_h) == 0 or next_co_h is None or int(tot_inc_h) != int(next_co_h))
+                    ):
+                        f2["total_expense"] = exp_bd_h
+                        added_flags.append(f"AUTO_REPAIRED_ZERO_DENOM_EXPENSE_FROM_F13_GRAND:{cur_te_h}->{exp_bd_h}")
+                        actions.append({
+                            "report_uid": report_uid,
+                            "table_name": "form_02_summary",
+                            "column_name": "total_expense",
+                            "old_value": cur_te_h,
+                            "new_value": exp_bd_h,
+                            "reason": "drop91_zero_denom_expense_from_f13_grand",
+                        })
+                        if tot_inc_h is not None and int(tot_inc_h) >= exp_bd_h and next_co_h is None:
+                            f2["carry_over_next"] = int(tot_inc_h) - exp_bd_h
+
     if actions:
         identity_prefixes = (
             "SUMMARY_INCOME_MISMATCH",
@@ -3154,8 +3263,8 @@ def repair_form02_summary_identities(
         for af in added_flags:
             cur_flags_json = _append_flag(cur_flags_json, af)
         t_conn.execute(
-            "UPDATE form_02_summary SET income_current_year = ?, total_income = ?, total_expense = ?, confidence_flags = ? WHERE report_uid = ?",
-            (f2.get("income_current_year"), f2.get("total_income"), f2.get("total_expense"), cur_flags_json, report_uid),
+            "UPDATE form_02_summary SET income_current_year = ?, total_income = ?, total_expense = ?, carry_over_next = ?, confidence_flags = ? WHERE report_uid = ?",
+            (f2.get("income_current_year"), f2.get("total_income"), f2.get("total_expense"), f2.get("carry_over_next"), cur_flags_json, report_uid),
         )
     return actions
 

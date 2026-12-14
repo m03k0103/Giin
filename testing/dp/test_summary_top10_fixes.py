@@ -1099,6 +1099,161 @@ class TestSummaryTop10Fixes(unittest.TestCase):
         self.assertIsNone(f13_9003["political_expense_total"])
         conn.close()
 
+    def test_drop91_pattern_g_h_and_zero_denom_reocr_helpers(self) -> None:
+        """Drop 91: Pattern G/H zero-denom L2 repair, load_target_uids(zero_denom_only), and allow_zero_denom_identity."""
+        import os
+        import tempfile
+        from pipeline.base_db import repair_form02_summary_identities
+        from scripts.reocr_100m_targets import _try_apply_form02_candidate, load_target_uids, compute_effective_summary_diff
+
+        conn = sqlite3.connect(":memory:")
+        conn.row_factory = sqlite3.Row
+        init_base_db_schema(conn)
+        conn.execute("PRAGMA foreign_keys = OFF")
+
+        # Pattern G1: income_current_year=0 recovered from total_income - carry_over_prev == inc_bd
+        conn.execute(
+            """
+            INSERT INTO form_02_summary(
+                report_uid, file_id, job_id, page_no, row_index, extracted_at,
+                total_income, carry_over_prev, income_current_year,
+                total_expense, carry_over_next, dues_amount, donation_individual, grant_income_total
+            ) VALUES (
+                9101, 1, 1, 2, 0, '2026-01-01T00:00:00Z',
+                3500000, 1000000, 0, 2000000, 1500000, 500000, 1000000, 1000000
+            )
+            """
+        )
+        repair_form02_summary_identities(conn, 9101)
+        r9101 = conn.execute("SELECT income_current_year FROM form_02_summary WHERE report_uid = 9101").fetchone()
+        self.assertEqual(r9101["income_current_year"], 2500000)
+
+        # Pattern G2: income_current_year=NULL recovered from total_expense + carry_over_next == inc_bd when prev=0, tot=0
+        conn.execute(
+            """
+            INSERT INTO form_02_summary(
+                report_uid, file_id, job_id, page_no, row_index, extracted_at,
+                total_income, carry_over_prev, income_current_year,
+                total_expense, carry_over_next, grant_income_total
+            ) VALUES (
+                9102, 2, 2, 2, 0, '2026-01-01T00:00:00Z',
+                0, 0, NULL, 800000, 400000, 1200000
+            )
+            """
+        )
+        repair_form02_summary_identities(conn, 9102)
+        r9102 = conn.execute("SELECT income_current_year, total_income FROM form_02_summary WHERE report_uid = 9102").fetchone()
+        self.assertEqual(r9102["income_current_year"], 1200000)
+        self.assertEqual(r9102["total_income"], 1200000)
+
+        # Pattern H1: total_expense=0 recovered from total_income - carry_over_next == exp_bd
+        conn.execute(
+            """
+            INSERT INTO form_02_summary(
+                report_uid, file_id, job_id, page_no, row_index, extracted_at,
+                total_income, carry_over_prev, income_current_year,
+                total_expense, carry_over_next
+            ) VALUES (
+                9103, 3, 3, 2, 0, '2026-01-01T00:00:00Z',
+                2500000, 500000, 2000000, 0, 1100000
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO form_13_expense_summary(
+                report_uid, file_id, job_id, page_no, row_index, extracted_at,
+                ordinary_expense_total, political_expense_total, expense_grand_total
+            ) VALUES (9103, 3, 3, 5, 0, '2026-01-01T00:00:00Z', 600000, 800000, 1400000)
+            """
+        )
+        repair_form02_summary_identities(conn, 9103)
+        r9103 = conn.execute("SELECT total_expense FROM form_02_summary WHERE report_uid = 9103").fetchone()
+        self.assertEqual(r9103["total_expense"], 1400000)
+
+        # Pattern H2: total_expense=NULL recovered from exact form_13 expense_grand_total == exp_bd
+        conn.execute(
+            """
+            INSERT INTO form_02_summary(
+                report_uid, file_id, job_id, page_no, row_index, extracted_at,
+                total_income, carry_over_prev, income_current_year,
+                total_expense, carry_over_next
+            ) VALUES (
+                9104, 4, 4, 2, 0, '2026-01-01T00:00:00Z',
+                3000000, 500000, 2500000, NULL, NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO form_13_expense_summary(
+                report_uid, file_id, job_id, page_no, row_index, extracted_at,
+                ordinary_expense_total, political_expense_total, expense_grand_total
+            ) VALUES (9104, 4, 4, 5, 0, '2026-01-01T00:00:00Z', 700000, 300000, 1000000)
+            """
+        )
+        repair_form02_summary_identities(conn, 9104)
+        r9104 = conn.execute("SELECT total_expense, carry_over_next FROM form_02_summary WHERE report_uid = 9104").fetchone()
+        self.assertEqual(r9104["total_expense"], 1000000)
+        self.assertEqual(r9104["carry_over_next"], 2000000)
+
+        # load_target_uids(zero_denom_only=True) selects zero-denom reports and excludes repaired ones
+        with tempfile.TemporaryDirectory() as td:
+            pub_path = os.path.join(td, "pub.db")
+            pconn = sqlite3.connect(pub_path)
+            pconn.execute(
+                """
+                CREATE TABLE reports (
+                    report_uid INTEGER PRIMARY KEY,
+                    income_current_year INTEGER,
+                    dues_amount INTEGER, donation_individual INTEGER, donation_corp INTEGER,
+                    donation_political_org INTEGER, donation_anonymous INTEGER,
+                    business_income_total INTEGER, loan_income_total INTEGER,
+                    grant_income_total INTEGER, other_income_total INTEGER,
+                    total_expense INTEGER, ordinary_expense_total INTEGER, political_expense_total INTEGER
+                )
+                """
+            )
+            # 9101 is already repaired in conn -> excluded; 9105 has zero-denom in both pub & base -> included
+            pconn.execute("INSERT INTO reports(report_uid, income_current_year, dues_amount) VALUES (9101, 0, 500000)")
+            pconn.execute("INSERT INTO reports(report_uid, income_current_year, dues_amount) VALUES (9105, 0, 1000000)")
+            pconn.commit()
+            pconn.close()
+
+            conn.execute(
+                """
+                INSERT INTO form_02_summary(
+                    report_uid, file_id, job_id, page_no, row_index, extracted_at,
+                    total_income, carry_over_prev, income_current_year,
+                    total_expense, carry_over_next, dues_amount
+                ) VALUES (
+                    9105, 5, 5, 2, 0, '2026-01-01T00:00:00Z',
+                    500000, 500000, 0, 100000, 400000, 1000000
+                )
+                """
+            )
+            targets = load_target_uids(conn, pub_path, zero_denom_only=True)
+            self.assertEqual(targets, [9105])
+
+            # _try_apply_form02_candidate with allow_zero_denom_identity=True accepts clean identity even when total_diff doesn't drop
+            st_before = compute_effective_summary_diff(conn, 9105)
+            cand = {
+                "carry_over_prev": 500000,
+                "income_current_year": 3000000,
+                "total_income": 3500000,
+                "total_expense": 100000,
+                "carry_over_next": 3400000,
+                "dues_amount": 1000000,
+            }
+            applied_without_flag = _try_apply_form02_candidate(conn, 9105, 5, 2, cand, st_before, allow_zero_denom_identity=False)
+            self.assertFalse(applied_without_flag)
+            applied_with_flag = _try_apply_form02_candidate(conn, 9105, 5, 2, cand, st_before, allow_zero_denom_identity=True)
+            self.assertTrue(applied_with_flag)
+            r9105 = conn.execute("SELECT income_current_year FROM form_02_summary WHERE report_uid = 9105").fetchone()
+            self.assertEqual(r9105["income_current_year"], 3000000)
+
+        conn.close()
+
 
 if __name__ == "__main__":
     unittest.main()
