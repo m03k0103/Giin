@@ -22,6 +22,7 @@ from pathlib import Path
 import re
 import shutil
 import sqlite3
+import subprocess
 import sys
 import time
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
@@ -551,6 +552,46 @@ def _select_curated_pilot_pdfs(
     return selected, {"pilot_target": target_total, "pilot_selected": len(selected)}
 
 
+def _resolve_git_commit_short(repo_root: Path = _GIIN_ROOT) -> str:
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(repo_root), "rev-parse", "--short", "HEAD"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=5,
+            check=False,
+        )
+        if proc.returncode == 0:
+            return proc.stdout.strip()
+    except Exception:
+        pass
+    return ""
+
+
+def _append_discrepancy_history(
+    history_path: Path,
+    summary: Dict[str, Any],
+    repo_root: Path = _GIIN_ROOT,
+) -> Optional[Dict[str, Any]]:
+    audit_obj = summary.get("audit") or {}
+    disc = audit_obj.get("summary_discrepancy")
+    if not isinstance(disc, dict):
+        return None
+    entry = {
+        "completed_at": summary.get("completed_at") or _utc_now(),
+        "mode": summary.get("mode") or "",
+        "git_commit": _resolve_git_commit_short(repo_root),
+        "public_db_size_mb": audit_obj.get("public_db_size_mb"),
+        "summary_discrepancy": disc,
+    }
+    history_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(history_path, "a", encoding="utf-8") as f:
+        f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    return entry
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Drop 65 Phase 1 2-Pass Parallel Pipeline Refresh Orchestrator"
@@ -801,7 +842,10 @@ def main() -> None:
         "pages_per_sec": round(total_pages_proc / max(0.01, p1_elapsed + p2_elapsed), 3),
     }
     _atomic_write_json(work_dir / "refresh_summary.json", summary)
+    history_file = work_dir / "refresh_discrepancy_history.jsonl"
+    _append_discrepancy_history(history_file, summary)
     print(f"[DONE] summary saved to {work_dir / 'refresh_summary.json'}", flush=True)
+    print(f"[DONE] discrepancy history appended to {history_file}", flush=True)
     print(json.dumps(summary, ensure_ascii=False, indent=2), flush=True)
 
 
