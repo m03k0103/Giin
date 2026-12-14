@@ -61,7 +61,12 @@ FORM_SPECS: Dict[int, Dict[str, Any]] = _load_form_specs()
 _SONO_X_RE = re.compile(r"[\(（]?\s*そ\s*の\s*(20|1[0-9]|[1-9])(?![0-9０-９])\s*[\)）]?")
 _STYLE_NO_RE = re.compile(r"第?\s*(15|16)\s*号\s*様\s*式")
 _DATE_CELL_RE = re.compile(
-    r"(?:(?:令和|平成|昭和|[RHS])\s*\d{1,2}\s*[年./\-]\s*\d{1,2}\s*[月./\-]\s*\d{1,2}\s*日?|\d{1,2}/\d{1,2}/\d{1,2})"
+    r"(?:"
+    r"(?:令和|平成|昭和|[RHS])\s*\d{1,2}\s*[年./\-]\s*\d{1,2}\s*[月./\-]\s*\d{1,2}\s*日?"
+    r"|(?:19|20)\d{2}\s*[年./\-]\s*\d{1,2}\s*[月./\-]\s*\d{1,2}\s*日?"
+    r"|(?<!\d)(?:202\d)\s*[./]\s*(?:1[0-2]|0?[1-9])(?=\s*$)"
+    r"|(?<!\d)\d{1,2}/\d{1,2}/\d{1,2}"
+    r")"
 )
 _ADDRESS_HINT_RE = re.compile(r"(?:北海道|東京都|(?:京都|大阪)府|.{2,3}県|[市区町村].*\d)")
 _SUMMARY_ROW_RE = re.compile(r"^(?:合計|小計|ページ計|計|この頁の小計)$")
@@ -352,10 +357,11 @@ def _extract_digits_from_cell(raw: str, strip_units: bool = True) -> Optional[st
         norm = re.sub(r"^([^\n]*?\d[\d,\.\s]*\s*円)\s+\d[\d,\.\s]*\s*人.*$", r"\1", norm)
         # Drop trailing member count after 4-zero typo (e.g. '94, 5000 226' -> '94, 5000')
         norm = re.sub(r"^\s*(\d{1,3},\s*0{4}|\d{1,3},\s*\d0{3})\s+\d{1,4}\s*$", r"\1", norm)
-        # Fix common scanner typos inside numbers: 35)608 -> 35,608; 10,0000,000 -> 10,000,000; 3,0000, 000 -> 3,000,000
+        # Fix common scanner typos inside numbers: 35)608 -> 35,608; 10,0000,000 -> 10,000,000; 8,000,00000 -> 8,000,000; 211, 200,0000 -> 211,200,000
         norm = re.sub(r"(\d)\)\s*(\d{3})", r"\1,\2", norm)
-        norm = re.sub(r"(\d{1,3},\s*)0{4}(?=\s*,\s*\d{3})", r"\g<1>000", norm)
-        norm = re.sub(r"(\d{1,3},\s*)0{4}(?!\d)", r"\g<1>000", norm)
+        norm = re.sub(r"(?<=\d)\s*,\s*(?=\d)", ",", norm)
+        norm = re.sub(r"(\d{1,3},\s*)0{4,5}(?=\s*,\s*\d{3})", r"\g<1>000", norm)
+        norm = re.sub(r"((?:\d{1,3},\s*)+)0{4,5}(?!\d)", r"\g<1>000", norm)
         norm = re.sub(r"(\d,\s*)(\d)\2{3}(?=\s*,\s*\d{3})", r"\g<1>\2\2\2", norm)
         norm = re.sub(r"(\d{1,3}(?:,\s*\d{3})+)\.00(?!\d)", r"\1", norm)
         norm = re.sub(r"(\d{1,3}(?:,\s*\d{3}){2,}),\s*00(?!\d)", r"\1", norm)
@@ -781,9 +787,11 @@ def extract_row_amount_candidates(
             continue
         raw_s = _CELL_HEADER_NOISE_RE.sub(" ", raw_s)
         raw_s = re.sub(r"(\d)\)\s*(\d{3})", r"\1,\2", raw_s)
-        # Handle mid-number 4-zero / 4-repeated-digit comma typo (e.g. '3,0000, 000' -> 3,000,000; '2,2222, 979' -> 2,222,979)
-        if re.search(r",\s*0{4}\s*,", raw_s):
-            fixed_mid = re.sub(r"(\d{1,3},\s*)0{4}(?=\s*,\s*\d{3})", r"\g<1>000", raw_s)
+        raw_s = re.sub(r"(?<=\d)\s*,\s*(?=\d)", ",", raw_s)
+        # Handle mid-number 4..5-zero / 4-repeated-digit comma typo (e.g. '3,0000, 000' -> 3,000,000; '8,000,00000' -> 8,000,000)
+        if re.search(r",\s*0{4,5}\s*(?:,|$)", raw_s):
+            fixed_mid = re.sub(r"(\d{1,3},\s*)0{4,5}(?=\s*,\s*\d{3})", r"\g<1>000", raw_s)
+            fixed_mid = re.sub(r"((?:\d{1,3},\s*)+)0{4,5}(?!\d)", r"\g<1>000", fixed_mid)
             if not include_summary_trims:
                 raw_s = fixed_mid
             else:
@@ -843,12 +851,12 @@ def extract_row_amount_candidates(
                 _add(int(re.sub(r"[,\.\s]", "", m.group(0))))
         if len(comma_vals) >= 2 and len(set(comma_vals)) >= 2:
             _add(sum(comma_vals))
-        if re.search(r"0{4}", raw_s):
-            fixed_zero = re.sub(r"0{4}", "000", raw_s)
+        if re.search(r"0{4,5}", raw_s):
+            fixed_zero = re.sub(r"0{4,5}", "000", raw_s)
             d_fz = re.sub(r"[^\d]", "", fixed_zero)
             if d_fz.isdigit():
                 _add(int(d_fz))
-            m_tail4 = re.fullmatch(r"[¥￥\s円]*(\d{1,3}),\s*0{4}[¥￥\s円]*", raw_s.strip())
+            m_tail4 = re.fullmatch(r"[¥￥\s円]*(\d{1,3}),\s*0{4}(?!0)[¥￥\s円]*", raw_s.strip())
             if m_tail4:
                 _add(int(m_tail4.group(1) + "0000"))
                 _add(int(m_tail4.group(1) + "000000"))
@@ -1660,21 +1668,45 @@ def _is_noisy_field_value(field: str, val: Optional[str]) -> bool:
 def _same_entity_hint(a: Dict[str, Any], b: Dict[str, Any]) -> bool:
     """Heuristic similarity between two rows belonging to the same donor/payee subtotal group."""
     from difflib import SequenceMatcher
+    from .entity_resolution.guards import _extract_municipalities, _extract_prefectures, check_structural_conflict
 
-    addr_a = re.sub(r"\s+", "", _clean_field_tail(a.get("address")) or "")
-    addr_b = re.sub(r"\s+", "", _clean_field_tail(b.get("address")) or "")
-    if len(addr_a) >= 6 and len(addr_b) >= 6:
-        if addr_a == addr_b or SequenceMatcher(None, addr_a, addr_b).ratio() >= 0.72:
-            return True
-
+    ditto_tokens = {"", "〃", '"', "”", "“", "!!", "同上", "上同"}
     name_a = re.sub(r"\s+", "", _clean_field_tail(a.get("payer_or_payee")) or "")
     name_b = re.sub(r"\s+", "", _clean_field_tail(b.get("payer_or_payee")) or "")
     is_num_a = bool(name_a and re.fullmatch(r"[\d\.\*\-,、・]+", name_a))
     is_num_b = bool(name_b and re.fullmatch(r"[\d\.\*\-,、・]+", name_b))
-    if name_a and name_b and not is_num_a and not is_num_b:
+    valid_name_a = bool(name_a and not is_num_a and name_a not in ditto_tokens)
+    valid_name_b = bool(name_b and not is_num_b and name_b not in ditto_tokens)
+
+    # Never merge structurally distinct entities (e.g. different prefectures/municipalities/districts/koenkai names)
+    if valid_name_a and valid_name_b:
+        if check_structural_conflict(name_a, name_b) is not None:
+            return False
+
+    addr_a = re.sub(r"\s+", "", _clean_field_tail(a.get("address")) or "")
+    addr_b = re.sub(r"\s+", "", _clean_field_tail(b.get("address")) or "")
+    if len(addr_a) >= 4 and len(addr_b) >= 4:
+        prefs_a = _extract_prefectures(addr_a)
+        prefs_b = _extract_prefectures(addr_b)
+        if prefs_a and prefs_b and prefs_a != prefs_b:
+            return False
+        munis_a = _extract_municipalities(addr_a)
+        munis_b = _extract_municipalities(addr_b)
+        if munis_a and munis_b and munis_a != munis_b:
+            return False
+
+    if len(addr_a) >= 6 and len(addr_b) >= 6:
+        if addr_a == addr_b or SequenceMatcher(None, addr_a, addr_b).ratio() >= 0.78:
+            if not (valid_name_a and valid_name_b):
+                return True
+            char_overlap = len(set(name_a) & set(name_b)) / max(1, len(set(name_a) | set(name_b)))
+            if SequenceMatcher(None, name_a, name_b).ratio() >= 0.55 or char_overlap >= 0.60:
+                return True
+
+    if valid_name_a and valid_name_b:
         if name_a == name_b:
             return True
-        if SequenceMatcher(None, name_a, name_b).ratio() >= 0.65:
+        if SequenceMatcher(None, name_a, name_b).ratio() >= 0.88:
             return True
     return False
 
@@ -2126,14 +2158,14 @@ def parse_form_detail_grid(
                 for kw in (
                     "この頁の小計", "この頁計", "この頁の計", "この小計", "この計",
                     "頁の小計", "頁の計", "頁の小", "頁の小叶", "この頁の小叶", "の頁の小叶",
-                    "頁計", "ページ計", "の頁の小",
+                    "頁計", "ページ計", "の頁の小", "小言十",
                 )
             )
-            or any(kw in clean_all for kw in ("この頁の小", "の頁の小"))
+            or any(kw in clean_all for kw in ("この頁の小", "の頁の小", "小言十"))
             or (clean_head == "計" and not seen_other_agg_on_page)
         )
         is_category_total = (not is_other_agg) and (not is_page_total) and date_col is None and (
-            any(kw in clean_head for kw in ("合計", "総計", "△計", "Δ計"))
+            any(kw in clean_head for kw in ("合計", "総計", "合合計", "計合計", "△計", "Δ計"))
             or (
                 seen_other_agg_on_page
                 and not any(nf in clean_all for nf in ("記載すること", "最後の頁", "寄附した者", "又は政治団体"))
@@ -2144,7 +2176,9 @@ def parse_form_detail_grid(
                 and ("計" in clean_head or seen_other_agg_on_page)
             )
         )
-        is_group_subtotal = (not is_other_agg) and (not is_page_total) and (not is_category_total) and ("小計" in clean_head)
+        is_group_subtotal = (not is_other_agg) and (not is_page_total) and (not is_category_total) and (
+            "小計" in clean_head or "小言十" in clean_head or clean_head in ("この小", "この小計")
+        )
 
         if is_page_total or is_category_total or is_group_subtotal:
             amt_cells_raw = texts[1:] if date_col is None else texts[1:date_col]
@@ -2327,7 +2361,11 @@ def parse_form_detail_grid(
 
             record["date_str"] = matched_date
             amt_slice = list(texts[amt_start : date_col])
-            if date_prefix and re.search(r"\d", date_prefix):
+            is_western_century_split = (
+                date_prefix in ("19", "20")
+                and bool(re.match(r"^[0129]\d[./\-]", matched_date))
+            )
+            if date_prefix and re.search(r"\d", date_prefix) and not is_western_century_split:
                 amt_slice.append(date_prefix)
             row_cands = extract_row_amount_candidates(amt_slice, allow_zero=False, include_summary_trims=False)
             if row_cands:

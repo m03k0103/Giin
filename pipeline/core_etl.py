@@ -210,6 +210,7 @@ def reconcile_political_org_clusters(
     # Build normalized indexes from canonical submitted orgs
     by_norm: Dict[str, List[Tuple[str, str, str]]] = defaultdict(list)
     by_party_prefix: Dict[str, List[Tuple[str, str, str, str, str, List[int], str]]] = defaultdict(list)
+    hq_alias_candidates: Dict[str, Tuple[str, str, str]] = {}
     for ceid, (cname, cpcode) in canonical_orgs.items():
         cnk = build_political_org_reconcile_key(cname)
         if not cnk:
@@ -217,10 +218,22 @@ def reconcile_political_org_clusters(
         c_pref_nm = _extract_pref47_name(cnk)
         eff_cpcode = _PREF_NAME_TO_CODE.get(c_pref_nm, cpcode) if (cpcode in ("00", "") and c_pref_nm) else cpcode
         by_norm[cnk].append((ceid, cname, eff_cpcode))
+        if eff_cpcode == "00" and cname in _HQ_ORG_TO_PARTY:
+            if cnk.endswith("本部"):
+                alt_nk = cnk[:-2]
+            elif cnk != "日本共産党中央委員会":
+                alt_nk = f"{cnk}本部"
+            else:
+                alt_nk = ""
+            if alt_nk and alt_nk not in hq_alias_candidates:
+                hq_alias_candidates[alt_nk] = (ceid, cname, eff_cpcode)
         for pp in _PARTY_RECONCILE_PREFIXES:
             if cnk.startswith(pp):
                 by_party_prefix[pp].append((ceid, cname, eff_cpcode, cnk, c_pref_nm, _extract_ordinal_numbers(cnk), _strip_party_and_suffix(cnk, pp)))
                 break
+    for alt_nk, tup in hq_alias_candidates.items():
+        if alt_nk not in by_norm:
+            by_norm[alt_nk].append(tup)
 
     # Transaction provenance pref_codes for counterparty D-prefix entities
     tx_prefs: Dict[str, Set[str]] = defaultdict(set)
@@ -278,7 +291,8 @@ def reconcile_political_org_clusters(
                 ceid, _cname, eff_cpcode = cands[0]
                 c_pref_nm = _extract_pref47_name(build_political_org_reconcile_key(_cname))
                 same_pref_nm = bool(e_pref_nm and e_pref_nm == c_pref_nm)
-                if same_pref_nm or epcode in ("00", "") or eff_cpcode in ("00", "") or epcode == eff_cpcode:
+                is_national_hq = bool(eff_cpcode == "00" and _cname in _HQ_ORG_TO_PARTY and not e_pref_nm)
+                if same_pref_nm or is_national_hq or epcode in ("00", "") or eff_cpcode in ("00", "") or epcode == eff_cpcode:
                     merges[eid] = (ceid, "pol_org_exact_reconcile")
                     exact_count += 1
                     continue
@@ -435,6 +449,40 @@ _CORP_NAME_HINT_RE = re.compile(
     r"|(?:（株）|\(株\)|（有）|\(有\)|（同）|\(同\)|（一社）|（公社）|（一財）|（公財）)"
 )
 _GENERIC_UNKNOWN_NAMES = frozenset({"", "-", "―", "ー", "不明", "なし", "無し", "未記載", "計", "計 の 計", "合計", "小計"})
+_DITTO_ONLY_TOKENS = frozenset({"〃", '"', "”", "“", "!!", "!", "同上", "上同", "同上通り", "同左"})
+_SUBTOTAL_OR_SHEET_NOISE_RE = re.compile(
+    r"^(?:小言十|合合計|計合計|このいな|この頁の.*|の頁の小.*|別紙明細書?|別紙.*|明細別紙|[\d\$\s\.,\-+*/=・]+|[A-Za-z0-9]{1,2})$"
+)
+
+
+def _is_ditto_token(name: str) -> bool:
+    comp = re.sub(r"[\s\u3000]+", "", unicodedata.normalize("NFKC", name or ""))
+    if not comp:
+        return False
+    if comp in _DITTO_ONLY_TOKENS:
+        return True
+    return bool(re.fullmatch(r"[〃\"”“,、・!\?]+", comp))
+
+
+def _is_subtotal_leak_name(name: str) -> bool:
+    comp = re.sub(r"[\s\u3000]+", "", unicodedata.normalize("NFKC", name or ""))
+    if not comp:
+        return False
+    return bool(
+        comp in ("小言十", "合合計", "計合計", "このいな", "小計", "合計", "総計", "計", "この小計", "この頁の小計")
+        or comp.startswith(("この頁の", "この頁小", "の頁の小"))
+    )
+
+
+def _is_non_entity_reference_name(name: str) -> bool:
+    comp = re.sub(r"[\s\u3000]+", "", unicodedata.normalize("NFKC", name or ""))
+    if not comp:
+        return True
+    if comp in ("別紙明細書", "別紙明細", "別紙", "明細別紙") or comp.startswith("別紙"):
+        return True
+    if len(comp) <= 2 and not re.search(r"[\u4e00-\u9fff]{2}", comp):
+        return True
+    return bool(_SUBTOTAL_OR_SHEET_NOISE_RE.match(comp))
 
 
 class _AbrCacheOnlyResolver:
@@ -1376,17 +1424,33 @@ def build_core(
 
                 rep_inc_cap = int(sr.get("income_current_year") or 0)
                 rep_exp_cap = int(sr.get("total_expense") or 0)
+                prev_inc_by_form: Dict[int, Tuple[str, str, str, str, str, str]] = {}
 
                 for form_no, raw_row, dtype_in, cat_in, raw_nm, base_nm, raw_addr, pref_in, occ_in, date_in, amt, raw_eid in income_candidates:
                     if _is_impossible_detail_amt(int(amt), rep_inc_cap):
                         stats["impossible_detail_lines_skipped"] += 1
                         continue
+                    eff_base_nm = base_nm
+                    eff_raw_addr = raw_addr
+                    eff_pref_in = pref_in
+                    eff_raw_eid = raw_eid
+                    eff_dtype_in = dtype_in
+                    if _is_subtotal_leak_name(eff_base_nm):
+                        stats["impossible_detail_lines_skipped"] += 1
+                        continue
+                    if _is_ditto_token(eff_base_nm):
+                        prev_i = prev_inc_by_form.get(form_no)
+                        if prev_i is not None:
+                            eff_base_nm, eff_raw_addr, eff_pref_in, eff_raw_eid, eff_dtype_in, _ = prev_i
+                        else:
+                            eff_base_nm = ""
+                            eff_raw_eid = ""
                     line_uid = keys.make_line_uid(uid, form_no, int(raw_row["id"]))
                     file_id = int(raw_row["file_id"]) if raw_row.get("file_id") is not None else None
-                    donor_name = dnn.normalize_org_or_corp_name(base_nm, donor_type=dtype_in) or base_nm
-                    dtype_eff = dtype_in
+                    donor_name = dnn.normalize_org_or_corp_name(eff_base_nm, donor_type=eff_dtype_in) or eff_base_nm
+                    dtype_eff = eff_dtype_in
                     ov_donor = donor_override_resolver.resolve_with_meta(
-                        raw_nm or base_nm,
+                        raw_nm or eff_base_nm,
                         donor_type=dtype_eff,
                         recipient_org_name=org_name,
                         recipient_pref_code=pref_code,
@@ -1398,8 +1462,8 @@ def build_core(
                             dtype_eff = str(ov_donor["donor_type"]).strip()
                         stats["donor_overrides_applied"] += 1
 
-                    pref = _resolve_pref_fast(pref_in, raw_addr, report_pref_name)
-                    if _is_generic_unknown_name(donor_name):
+                    pref = _resolve_pref_fast(eff_pref_in, eff_raw_addr, report_pref_name)
+                    if _is_generic_unknown_name(donor_name) or _is_non_entity_reference_name(donor_name):
                         is_other = 1
                         donor_name = f"その他の{cat_in}（相手先不明）"
                         dtype = "その他集約"
@@ -1409,26 +1473,27 @@ def build_core(
                         stats["synthetic_unknown_aggregates"] += 1
                     else:
                         is_other = 0
-                        dtype = _infer_donor_type(dtype_eff, raw_eid, donor_name)
+                        dtype = _infer_donor_type(dtype_eff, eff_raw_eid, donor_name)
                         occ_raw_clean = occ_in if dtype == "個人" else ""
                         occ_cat = pfdb.normalize_occupation(occ_raw_clean, dtype)
-                        had_valid = bool(raw_eid and is_valid_entity_id(raw_eid) and raw_eid in entity_idx.known_eids)
+                        had_valid = bool(eff_raw_eid and is_valid_entity_id(eff_raw_eid) and eff_raw_eid in entity_idx.known_eids)
                         eclass = _infer_counterparty_entity_class(dtype, donor_name)
                         donor_eid = entity_idx.ensure_counterparty(
-                            raw_eid=raw_eid,
+                            raw_eid=eff_raw_eid,
                             alias_map=alias_cache,
                             entity_type_hint=eclass,
                             name=donor_name,
                             prefecture=pref,
-                            address=raw_addr,
+                            address=eff_raw_addr,
                             occupation=occ_raw_clean,
                             pref_code="00",
                         )
                         if not had_valid:
                             stats["counterparty_entities_allocated"] += 1
+                        prev_inc_by_form[form_no] = (donor_name, eff_raw_addr, pref, donor_eid, dtype, occ_raw_clean)
 
                     tx_date = pfdb.normalize_and_validate_date(date_in)
-                    off_addr = raw_addr if (not is_other and dtype != "個人") else ""
+                    off_addr = eff_raw_addr if (not is_other and dtype != "個人") else ""
                     income_rows_batch.append(
                         (
                             line_uid,
@@ -1439,7 +1504,7 @@ def build_core(
                             dtype,
                             cat_in,
                             donor_name,
-                            raw_addr,
+                            eff_raw_addr,
                             off_addr,
                             pref,
                             occ_raw_clean,
@@ -1458,6 +1523,7 @@ def build_core(
                 grant_itemized_sum = 0
                 grant_other_sum = 0
                 agg_seq = 0
+                prev_exp_by_form: Dict[int, Tuple[str, str, str, str]] = {}
 
                 def _append_expense(
                     *,
@@ -1485,15 +1551,30 @@ def build_core(
 
                     eff_other = is_other
                     b_payee = base_payee
-                    if not eff_other and _is_generic_unknown_name(b_payee):
-                        eff_other = True
-                        b_payee = f"その他の{cat}（相手先不明）"
-                        stats["synthetic_unknown_aggregates"] += 1
+                    eff_addr = raw_addr
+                    eff_pref_in = pref_in
+                    eff_raw_eid = raw_eid
+                    if not eff_other:
+                        if _is_subtotal_leak_name(b_payee):
+                            stats["impossible_detail_lines_skipped"] += 1
+                            return
+                        if _is_ditto_token(b_payee):
+                            prev_e = prev_exp_by_form.get(form_no)
+                            if prev_e is not None:
+                                b_payee, eff_addr, eff_pref_in, eff_raw_eid = prev_e
+                            else:
+                                eff_other = True
+                                b_payee = f"その他の{cat}（相手先不明）"
+                                stats["synthetic_unknown_aggregates"] += 1
+                        elif _is_generic_unknown_name(b_payee) or _is_non_entity_reference_name(b_payee):
+                            eff_other = True
+                            b_payee = f"その他の{cat}（相手先不明）"
+                            stats["synthetic_unknown_aggregates"] += 1
 
                     rec_org_eid = ""
                     if not eff_other:
-                        if raw_eid and raw_eid in org_eids_active:
-                            rec_org_eid = raw_eid
+                        if eff_raw_eid and eff_raw_eid in org_eids_active:
+                            rec_org_eid = eff_raw_eid
                         else:
                             rec_org_eid = (
                                 org_eid_by_name_key.get(pfdb._norm_org_lookup_key(b_payee))
@@ -1514,10 +1595,10 @@ def build_core(
                         rec_type = "政治団体" if rec_org_eid else pfdb.infer_recipient_type(
                             b_payee, is_other_aggregate=False, matched_org_id=None
                         )
-                        if raw_eid and rec_type in ("不明", "個人"):
-                            if raw_eid.startswith("D"):
+                        if eff_raw_eid and rec_type in ("不明", "個人"):
+                            if eff_raw_eid.startswith("D"):
                                 rec_type = "政治団体"
-                            elif raw_eid.startswith("U") or (len(raw_eid) == 13 and raw_eid.isdigit()):
+                            elif eff_raw_eid.startswith("U") or (len(eff_raw_eid) == 13 and eff_raw_eid.isdigit()):
                                 rec_type = "法人その他の団体"
 
                         payee_name = (
@@ -1525,27 +1606,28 @@ def build_core(
                             if rec_type in ("法人その他の団体", "政治団体")
                             else b_payee
                         )
-                        pref_val = _resolve_pref_fast(pref_in, raw_addr, report_pref_name)
-                        off_addr = raw_addr if rec_type in ("法人その他の団体", "政治団体") else ""
+                        pref_val = _resolve_pref_fast(eff_pref_in, eff_addr, report_pref_name)
+                        off_addr = eff_addr if rec_type in ("法人その他の団体", "政治団体") else ""
                         tx_date = pfdb.normalize_and_validate_date(date_in)
 
                         if rec_org_eid:
                             payee_eid = rec_org_eid
                         else:
-                            had_valid = bool(raw_eid and is_valid_entity_id(raw_eid) and raw_eid in entity_idx.known_eids)
+                            had_valid = bool(eff_raw_eid and is_valid_entity_id(eff_raw_eid) and eff_raw_eid in entity_idx.known_eids)
                             eclass = _infer_counterparty_entity_class(rec_type, payee_name)
                             payee_eid = entity_idx.ensure_counterparty(
-                                raw_eid=raw_eid,
+                                raw_eid=eff_raw_eid,
                                 alias_map=alias_cache,
                                 entity_type_hint=eclass,
                                 name=payee_name,
                                 prefecture=pref_val,
-                                address=raw_addr,
+                                address=eff_addr,
                                 occupation="",
                                 pref_code="00",
                             )
                             if not had_valid:
                                 stats["counterparty_entities_allocated"] += 1
+                        prev_exp_by_form[form_no] = (payee_name, eff_addr, pref_val, payee_eid)
 
                     expense_rows_batch.append(
                         (
@@ -1558,7 +1640,7 @@ def build_core(
                             sub_cat or cat,
                             purpose,
                             payee_name,
-                            "" if eff_other else raw_addr,
+                            "" if eff_other else eff_addr,
                             off_addr,
                             pref_val,
                             rec_type,

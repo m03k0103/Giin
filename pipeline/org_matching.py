@@ -240,13 +240,17 @@ def strip_japanese_ocr_spaces(text: Optional[str]) -> str:
 
 
 def normalize_political_org_ocr_name(text: Optional[str]) -> str:
-    """相手先政治団体名の OCR 空白・代表的な誤読文字（覚→党・自臼→自由・選挙又/団→選挙区等）を補正する。"""
+    """相手先政治団体名の OCR 空白・代表的な誤読文字（覚→党・自臼→自由・連合金→連合会・選挙又/団→選挙区等）を補正する。"""
     s = strip_japanese_ocr_spaces(text)
     if not s:
         return ""
     s = s.replace("自臼民主党", "自由民主党")
     s = s.replace("目田民主", "自由民主")
     s = s.replace("目田氏王", "自由民主")
+    s = s.replace("總支部", "総支部")
+    s = s.replace("總連合", "総連合")
+    s = s.replace("連合金", "連合会")
+    s = s.replace("政覚", "政党")
     s = _OCR_PARTY_KAKU_RE.sub(r"\1党", s)
     s = _OCR_SENKYOKU_TYPO_RE.sub("選挙区", s)
     s = _OCR_FU_TYPO_RE.sub(r"\1府", s)
@@ -267,6 +271,8 @@ def build_political_org_reconcile_key(text: Optional[str]) -> str:
     s = _RECONCILE_SENKYOKU_RE.sub("選挙区", s)
     s = s.replace("選挙区区", "選挙区")
     s = s.replace("参議員", "参議院")
+    s = s.replace("総支部連合金", "総支部連合会")
+    s = s.replace("支部連合金", "支部連合会")
     s = s.replace("支部連支部連合会", "支部連合会")
     return s
 

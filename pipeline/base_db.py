@@ -1150,8 +1150,27 @@ def resolve_report_page_forms(pages_info: Sequence[Dict[str, Any]]) -> List[Opti
                 resolved[i] = 0
                 continue
 
-        # Reject erroneous その1 detections on subsequent pages / subsequent parts
+        # Reject erroneous その1 detections on subsequent pages / subsequent parts, and detect duplicate attached report parts
         if part_no >= 2 and page_no == 1 and "収支報告書" in hint and "政治団体の区分" in hint:
+            resolved[i] = 0
+            is_attach_list[i] = True
+            continue
+        has_second_cover = (
+            page_no >= 5
+            and "収支報告書" in hint
+            and "政治団体の区分" in hint
+            and ("政治団体の名称" in hint or "資金管理団体の指定" in hint)
+            and any((candidates[k] is not None and candidates[k][0] >= 13) for k in range(i))
+        )
+        if has_second_cover:
+            # Entire trailing duplicate/amended sub-report attached in one PDF -> mark remaining pages non-form attachment
+            for k in range(i, n):
+                resolved[k] = 0
+                is_attach_list[k] = True
+                candidates[k] = None
+            break
+        # Address-redacted supplement sheets (e.g. 'その7 1.個人 | 1 | 東京都...----') must not become form_15 rows
+        if ("その7" in hint or "寄附の内訳" in hint) and "---" in hint and hint.count("-") >= 15:
             resolved[i] = 0
             is_attach_list[i] = True
             continue
@@ -1162,6 +1181,13 @@ def resolve_report_page_forms(pages_info: Sequence[Dict[str, Any]]) -> List[Opti
 
         chosen_fn = det_fn if det_fn is not None else row_fn
         weight = 2 if det_fn is not None else 1
+        # Prevent genuine その7 pages from being swallowed as その14/その15 continuation pages
+        if chosen_fn in (14, 15, None) and (
+            ("寄附者の区分" in hint and "寄附の内訳" in hint)
+            or ("その他の寄附" in hint and ("1.個人" in hint or "2.法人" in hint or "3.政治団体" in hint))
+        ):
+            chosen_fn = 7
+            weight = 2
         # Guard against その16 false promotion on その15 continuation pages lacking grant/branch wording
         if chosen_fn == 16:
             if "政治活動費の内訳" in hint:
@@ -1295,15 +1321,15 @@ def _classify_row_kind(row: Dict[str, Any], allowed: Sequence[str] = ("detail", 
     ))
     comp = re.sub(r"[\s\|｜]+", "", txt)
     if (
-        any(k in comp for k in ("この頁の小計", "この頁計", "この小計", "この計", "頁の小計", "(小計)"))
-        or comp == "小計"
-        or ("この頁" in comp and any(k in comp for k in ("ハ計", "ハ詳", "小筆", "小量")))
+        any(k in comp for k in ("この頁の小計", "この頁計", "この小計", "この計", "頁の小計", "(小計)", "小言十"))
+        or comp in ("小計", "このいな")
+        or (comp.startswith(("この頁", "の頁")) and any(k in comp for k in ("ハ計", "ハ詳", "小筆", "小量", "い計", "頁の一", "小言", "この")))
     ):
         return "page_subtotal" if "page_subtotal" in allowed else "detail"
     if any(k in comp for k in ("その他の寄附", "の他の寄附", "そ他寄附", "その他寄附", "その他の支出", "の他の支出", "そ他支出", "その他支出", "1件10万円未満", "1件5万円未満")) and not row.get("date_str"):
         return "other_aggregate" if "other_aggregate" in allowed else "detail"
-    if ("合計" in comp or "総計" in comp or "△計" in comp) and not row.get("date_str") and any(
-        k in str(row.get("item_name") or row.get("payer_or_payee") or "") for k in ("合計", "総計", "計")
+    if ("合計" in comp or "総計" in comp or "△計" in comp or "合合計" in comp or "計合計" in comp) and not row.get("date_str") and any(
+        k in str(row.get("item_name") or row.get("payer_or_payee") or "") for k in ("合計", "総計", "計", "合")
     ):
         return "total" if "total" in allowed else "detail"
     return "detail"
@@ -3426,6 +3452,14 @@ def _recover_corrupted_detail_amount_from_raw(
         return None
     norm_rt = unicodedata.normalize("NFKC", str(raw_text))
 
+    # 0) Comma-grouped trailing 4..5-zero inflation typo (e.g. '8,000,00000' -> 8,000,000; '4,400,00000' -> 4,400,000)
+    for m_z5 in re.finditer(r"(\d{1,3}(?:\s*,\s*\d{3})*)\s*,\s*0{4,5}(?!\d)", norm_rt):
+        cand_z5 = re.sub(r"[,\s]", "", m_z5.group(1)) + "000"
+        if cand_z5.isdigit():
+            zv = int(cand_z5)
+            if 0 < zv < cur_amt and zv <= eff_max:
+                return zv
+
     # 1) PARSEQ 3-digit comma group stutter (e.g. '953,839,839' -> 953839, '1,288,413,413' -> 1288413, '11,536,536,883' -> 11536883)
     for m_c in re.finditer(r"(\d{1,3}(?:,\s*\d{3}){2,4})", norm_rt):
         grps = [re.sub(r"\s+", "", g) for g in m_c.group(1).split(",")]
@@ -3557,6 +3591,7 @@ def repair_and_sanitize_detail_outliers(
                   OR (? = 1 AND (? IS NULL OR ? <= 0) AND amount >= 300000000)
                   OR (? IS NULL AND amount >= 100000000 AND raw_text LIKE '(%)%' AND raw_text NOT LIKE '%R[5-8]%' AND raw_text NOT LIKE '%202%')
                   OR (? = 'form_07_donations' AND amount >= 100000000)
+                  OR (amount >= 40000000 AND (raw_text LIKE '%00000%' OR (raw_text LIKE '%|%' AND (raw_text LIKE '%.%.%' OR raw_text LIKE '%| 7.%' OR raw_text LIKE '%| 6.%'))))
               )
             """,
             (report_uid, cap, cap if cap is not None else 0, 1 if is_pref else 0, cap, cap if cap is not None else 0, cap, tbl_name),
@@ -3575,14 +3610,13 @@ def repair_and_sanitize_detail_outliers(
                 and tbl_name in ("form_14_ordinary_expenses", "form_15_political_expenses")
                 and re.match(r"^\(\d+\)\s*(?:人件費|光熱水費|備品|事務所費|組織活動|選挙関係|機関紙誌|調査研究|寄附|その他)", unicodedata.normalize("NFKC", str(r["raw_text"] or "")).strip())
             )
-            if not is_leaked_f13_hdr and not is_ind_gt_limit:
-                if cur_amt <= eff_max and cur_amt < 10_000_000_000:
-                    continue
-                if cap is not None and int(cap) > 0 and cur_amt <= int(cap):
-                    continue
+            within_cap = (cur_amt <= eff_max and cur_amt < 10_000_000_000) or (cap is not None and int(cap) > 0 and cur_amt <= int(cap))
+            is_recover_only = (not is_leaked_f13_hdr and not is_ind_gt_limit and within_cap)
             row_eff_max = min(eff_max, 20_000_000) if is_ind_gt_limit else eff_max
             rec_val = None if is_leaked_f13_hdr else _recover_corrupted_detail_amount_from_raw(r["raw_text"], cur_amt, row_eff_max)
             if is_ind_gt_limit and rec_val is None:
+                continue
+            if is_recover_only and (rec_val is None or rec_val == cur_amt):
                 continue
             if rec_val is not None and rec_val != cur_amt:
                 new_flags = _append_flag(r["confidence_flags"], f"AUTO_REPAIRED_DETAIL_OUTLIER:{cur_amt}->{rec_val}")
