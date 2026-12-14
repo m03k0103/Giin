@@ -67,7 +67,7 @@ _OLD_KANJI_TRANS = str.maketrans({
     "奧": "奥", "黑": "黒", "靑": "青", "戶": "戸", "齒": "歯",
     "澤": "沢", "濱": "浜", "櫻": "桜", "淺": "浅", "德": "徳",
     "國": "国", "學": "学", "齊": "斉", "齋": "斎", "廣": "広",
-    "餘": "余", "吳": "呉", "ヶ": "ケ", "ヵ": "カ",
+    "餘": "余", "吳": "呉", "產": "産", "藏": "蔵", "ヶ": "ケ", "ヵ": "カ",
 })
 _KANSUJI_OCR_1_RE = re.compile(r"([二三四五六七八九])一([一二三四五六七八九])")
 _KANSUJI_OCR_2_RE = re.compile(r"第一([二三四五六七八九])(?=(?:選挙|区|支|総|比))")
@@ -251,6 +251,7 @@ def normalize_political_org_ocr_name(text: Optional[str]) -> str:
     s = s.replace("總連合", "総連合")
     s = s.replace("連合金", "連合会")
     s = s.replace("政覚", "政党")
+    s = s.replace("共產党", "共産党")
     s = _OCR_PARTY_KAKU_RE.sub(r"\1党", s)
     s = _OCR_SENKYOKU_TYPO_RE.sub("選挙区", s)
     s = _OCR_FU_TYPO_RE.sub(r"\1府", s)

@@ -23,7 +23,8 @@ from pipeline.core_etl import (
     reconcile_political_org_clusters,
 )
 from pipeline.core_schema import init_core_schema
-from pipeline.entity_id.registry import register_or_get_entity, sync_clusters_from_entities
+from pipeline.entity_id.registry import init_entity_schema, register_or_get_entity, resolve_unique_entity_id, sync_clusters_from_entities
+from pipeline.entity_resolution.review_workflow import REVIEW_CSV_COLUMNS, apply_approved_merges
 from pipeline.forms import _same_entity_hint, parse_form_detail_grid
 from pipeline.org_matching import build_political_org_reconcile_key, normalize_political_org_ocr_name
 from scripts.repair_inter_org_and_roundtrip_l2 import export_roundtrip_audit_csv
@@ -264,6 +265,74 @@ class InterOrgAndRoundtripFixesTests(unittest.TestCase):
                 self.assertEqual(len(csv_rows), 5)  # 2 header rows + 3 data rows
         finally:
             conn.close()
+
+    def test_kyosanto_old_kanji_norm_and_explicit_target_apply_workflow(self) -> None:
+        self.assertEqual(normalize_political_org_ocr_name("日本共產党中央委員会"), "日本共産党中央委員会")
+        self.assertEqual(
+            build_political_org_reconcile_key("日本共產党北海道委員会"),
+            build_political_org_reconcile_key("日本共産党北海道委員会"),
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = Path(tmp)
+            db_path = str(tdir / "base.db")
+            csv_path = str(tdir / "review.csv")
+            conn = sqlite3.connect(db_path)
+            try:
+                init_entity_schema(conn, is_private=True)
+                init_core_schema(conn)
+                for eid, etype, nm, cn in (
+                    ("1010001112577", "corporation", "日本郵便株式会社", "1010001112577"),
+                    ("9011101031552", "corporation", "KDDI株式会社", "9011101031552"),
+                    ("U000000009340", "unidentified_corp", "日本郵便株式会社]", ""),
+                    ("U000000006070", "unidentified_corp", "NTTファイナンス株式会社 北野耕平 日本郵便株式会社 響不動産リサーチ株式会社", ""),
+                    ("U000000006066", "unidentified_corp", "北野耕平 NTTファイナンス株式会社 1 194", ""),
+                    ("U000000010185", "unidentified_corp", "KDDIN", ""),
+                    ("U000000006565", "unidentified_corp", "KDDI株式会社 <", ""),
+                ):
+                    conn.execute(
+                        "INSERT INTO entities(entity_id, entity_type, canonical_name, entity_key, prefecture, corporate_number, status, created_at, updated_at) VALUES (?, ?, ?, ?, '東京都', ?, 'active', 'now', 'now')",
+                        (eid, etype, nm, nm, cn),
+                    )
+                sync_clusters_from_entities(conn)
+                conn.commit()
+            finally:
+                conn.close()
+
+            phys = [c[0] for c in REVIEW_CSV_COLUMNS]
+            logic = [c[1] for c in REVIEW_CSV_COLUMNS]
+            def _make_row(dec: str, kid: str, aid: str, nk: str, na: str) -> list:
+                row = ["NULL"] * len(phys)
+                row[phys.index("decision")] = dec
+                row[phys.index("priority_rank")] = "A"
+                row[phys.index("keep_unique_id")] = kid
+                row[phys.index("absorb_unique_id")] = aid
+                row[phys.index("name_keep")] = nk
+                row[phys.index("name_absorb")] = na
+                return row
+
+            with open(csv_path, "w", encoding="utf-8-sig", newline="") as f:
+                w = csv.writer(f)
+                w.writerow(phys)
+                w.writerow(logic)
+                w.writerow(_make_row("Approve", "1010001112577 ", "U000000009340", "日本郵便株式会社", "日本郵便株式会社]"))
+                w.writerow(_make_row("1010001112577", "U000000006070", "U000000006066", "NTTファイナンス株式会社 北野耕平 日本郵便株式会社 響不動産リサーチ株式会社", "北野耕平 NTTファイナンス株式会社 1 194"))
+                w.writerow(_make_row("KDDI株式会社", "U000000010185", "U000000006565", "KDDIN", "KDDI株式会社 <"))
+
+            res = apply_approved_merges(csv_path, base_db_path=db_path, execute=True)
+            self.assertEqual(res["unresolved_targets"], [])
+            self.assertEqual(res["approved_candidates"], 3)
+            self.assertEqual(len(res["rejected_by_guard"]), 2)
+            conn2 = sqlite3.connect(db_path)
+            try:
+                self.assertEqual(resolve_unique_entity_id(conn2, "U000000009340"), "1010001112577")
+                self.assertEqual(resolve_unique_entity_id(conn2, "U000000010185"), "9011101031552")
+                self.assertEqual(resolve_unique_entity_id(conn2, "U000000006565"), "9011101031552")
+                # Multi-company concat rows must remain unmerged
+                self.assertEqual(resolve_unique_entity_id(conn2, "U000000006070"), "U000000006070")
+                self.assertEqual(resolve_unique_entity_id(conn2, "U000000006066"), "U000000006066")
+            finally:
+                conn2.close()
 
 
 if __name__ == "__main__":

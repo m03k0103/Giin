@@ -3,13 +3,15 @@
 
 from __future__ import annotations
 
+from difflib import SequenceMatcher
 import csv
 import json
 import os
+import re
 import sqlite3
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
-from ..entity_id.registry import merge_entities_cluster
+from ..entity_id.registry import merge_entities_cluster, resolve_unique_entity_id
 from ..entity_id.validator import is_valid_entity_id
 from ..io_utils import atomic_write_json as _atomic_write_json
 from ..io_utils import safe_replace as _atomic_replace
@@ -99,6 +101,92 @@ def read_review_csv(csv_path: str) -> List[Dict[str, str]]:
     return rows
 
 
+_CORP_ID_OR_ENTITY_RE = re.compile(r"(?:[DUMP]\d{12}|[1-9]\d{12})")
+_CORP_SUFFIX_COUNT_RE = re.compile(r"(?:株式会社|合同会社|有限会社|合資会社|合名会社|一般社団法人|一般財団法人|公益社団法人|公益財団法人)")
+_NOISE_STRIP_RE = re.compile(r"[\s\u3000・･\"”“,、'`\[\]{}()<>〈〉《》【】\.・:：;；!?！？]+")
+_LEGAL_AFFILIATE_RE = re.compile(r"(?:株式会社|合同会社|有限会社|合資会社|合名会社|本部)$|^(?:株式会社|合同会社|有限会社)")
+
+
+def _norm_for_target_check(text: str) -> str:
+    import unicodedata
+    s = unicodedata.normalize("NFKC", str(text or ""))
+    return _NOISE_STRIP_RE.sub("", s)
+
+
+def _check_explicit_target_safety(target_name: str, side_name: str, *, force_skip_guard: bool = False) -> Optional[str]:
+    """Guard against merging unrelated or multi-company concatenated OCR strings into an explicit target."""
+    if force_skip_guard or not target_name or not side_name:
+        return None
+    if len(side_name) >= 30 and (
+        len(_CORP_SUFFIX_COUNT_RE.findall(side_name)) >= 2
+        or len(side_name) > max(len(target_name) * 2, 35)
+    ):
+        return "multi_company_concat_ocr_noise"
+    norm_t = _norm_for_target_check(target_name)
+    norm_s = _norm_for_target_check(side_name)
+    stem_t = _LEGAL_AFFILIATE_RE.sub("", norm_t)
+    stem_s = _LEGAL_AFFILIATE_RE.sub("", norm_s)
+    if len(stem_t) >= 2 and stem_t not in norm_s and stem_s not in norm_t:
+        if SequenceMatcher(None, norm_t, norm_s).ratio() < 0.35:
+            return "explicit_target_name_mismatch"
+    conflict = check_structural_conflict(target_name, side_name)
+    if conflict is not None and conflict != "corp_type_mismatch":
+        return conflict
+    return None
+
+
+def _resolve_explicit_target(
+    conn: Optional[sqlite3.Connection],
+    decision_val: str,
+) -> Optional[Tuple[str, str]]:
+    """Resolve human-entered target ID or canonical name in column A to (unique_entity_id, canonical_name)."""
+    dec = (decision_val or "").strip()
+    if not dec:
+        return None
+    m = _CORP_ID_OR_ENTITY_RE.search(dec)
+    if m and is_valid_entity_id(m.group(0)):
+        cand_id = m.group(0)
+        if conn is None:
+            return cand_id, dec
+        row = conn.execute(
+            "SELECT entity_id, canonical_name FROM entities WHERE entity_id = ?",
+            (cand_id,),
+        ).fetchone()
+        if row:
+            uid = resolve_unique_entity_id(conn, str(row[0]))
+            urow = conn.execute("SELECT canonical_name FROM entities WHERE entity_id = ?", (uid,)).fetchone()
+            return uid, str(urow[0] if urow else row[1])
+        return None
+    if conn is None:
+        return None
+    has_core_orgs = (
+        conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='core_organizations'").fetchone()
+        is not None
+    )
+    order_clause = (
+        "ORDER BY (EXISTS (SELECT 1 FROM core_organizations o WHERE o.entity_id = entities.entity_id)) DESC, "
+        "(CASE WHEN length(corporate_number) = 13 THEN 1 ELSE 0 END) DESC, entity_id ASC"
+        if has_core_orgs
+        else "ORDER BY (CASE WHEN length(corporate_number) = 13 THEN 1 ELSE 0 END) DESC, entity_id ASC"
+    )
+    for cand_name in (dec, f"{dec}株式会社"):
+        row = conn.execute(
+            f"""
+            SELECT entity_id, canonical_name
+              FROM entities
+             WHERE canonical_name = ? OR entity_key = ?
+             {order_clause}
+             LIMIT 1
+            """,
+            (cand_name, cand_name),
+        ).fetchone()
+        if row:
+            uid = resolve_unique_entity_id(conn, str(row[0]))
+            urow = conn.execute("SELECT canonical_name FROM entities WHERE entity_id = ?", (uid,)).fetchone()
+            return uid, str(urow[0] if urow else row[1])
+    return None
+
+
 def apply_approved_merges(
     csv_path: str,
     *,
@@ -109,49 +197,105 @@ def apply_approved_merges(
     execute: bool = False,
     force_skip_guard: bool = False,
 ) -> Dict[str, Any]:
-    """Promote ONLY human-approved rows (decision == 'approve') into cluster/approval/alias stores."""
+    """Promote human-approved rows (decision == 'approve' or explicit target ID/name) into cluster/approval/alias stores."""
     rows = read_review_csv(csv_path)
     approved: List[Dict[str, str]] = []
     skipped_non_approved = 0
     rejected_by_guard: List[Dict[str, str]] = []
+    unresolved_targets: List[Dict[str, str]] = []
+    seen_merge_pairs: Set[Tuple[str, str]] = set()
 
-    for r in rows:
-        dec = (r.get("decision") or "").strip().lower()
-        if dec != "approve":
-            skipped_non_approved += 1
-            continue
+    lookup_conn: Optional[sqlite3.Connection] = None
+    if base_db_path and os.path.exists(base_db_path):
+        lookup_conn = sqlite3.connect(f"file:{base_db_path}?mode=ro", uri=True, timeout=30.0)
 
-        keep_id = (r.get("keep_unique_id") or "").strip()
-        absorb_id = (r.get("absorb_unique_id") or "").strip()
-        name_keep = (r.get("name_keep") or "").strip()
-        name_absorb = (r.get("name_absorb") or "").strip()
-        if not keep_id or not absorb_id or keep_id == absorb_id:
-            skipped_non_approved += 1
-            continue
-        if not is_valid_entity_id(keep_id) or not is_valid_entity_id(absorb_id):
-            skipped_non_approved += 1
-            continue
+    try:
+        for r in rows:
+            dec_raw = (r.get("decision") or "").strip()
+            dec = dec_raw.lower()
+            keep_id = (r.get("keep_unique_id") or "").strip()
+            absorb_id = (r.get("absorb_unique_id") or "").strip()
+            name_keep = (r.get("name_keep") or "").strip()
+            name_absorb = (r.get("name_absorb") or "").strip()
 
-        if not force_skip_guard and name_keep and name_absorb:
-            conflict = check_structural_conflict(name_keep, name_absorb)
-            if conflict is not None:
-                rejected_by_guard.append(
-                    {
-                        "keep_unique_id": keep_id,
-                        "absorb_unique_id": absorb_id,
-                        "name_keep": name_keep,
-                        "name_absorb": name_absorb,
-                        "reason": conflict,
-                    }
-                )
+            if not dec or dec in ("null", "reject", "rejected", "skip", "no", "false", "0"):
+                skipped_non_approved += 1
                 continue
 
-        approved.append(r)
+            if dec == "approve":
+                if not keep_id or not absorb_id or keep_id == absorb_id:
+                    skipped_non_approved += 1
+                    continue
+                if not is_valid_entity_id(keep_id) or not is_valid_entity_id(absorb_id):
+                    skipped_non_approved += 1
+                    continue
+                if not force_skip_guard and name_keep and name_absorb:
+                    conflict = check_structural_conflict(name_keep, name_absorb)
+                    if conflict is not None:
+                        rejected_by_guard.append(
+                            {
+                                "keep_unique_id": keep_id,
+                                "absorb_unique_id": absorb_id,
+                                "name_keep": name_keep,
+                                "name_absorb": name_absorb,
+                                "reason": conflict,
+                            }
+                        )
+                        continue
+                pair = (keep_id, absorb_id)
+                if pair not in seen_merge_pairs:
+                    seen_merge_pairs.add(pair)
+                    approved.append(
+                        {
+                            **r,
+                            "keep_unique_id": keep_id,
+                            "absorb_unique_id": absorb_id,
+                        }
+                    )
+                continue
+
+            # Explicit canonical target entered in column A (13-digit ID or canonical org/corp name)
+            resolved = _resolve_explicit_target(lookup_conn, dec_raw)
+            if resolved is None:
+                unresolved_targets.append({"decision": dec_raw, "keep_unique_id": keep_id, "absorb_unique_id": absorb_id})
+                continue
+            target_uid, target_name = resolved
+            for side_id, side_name in ((keep_id, name_keep), (absorb_id, name_absorb)):
+                if not side_id or not is_valid_entity_id(side_id) or side_id == target_uid:
+                    continue
+                guard_reason = _check_explicit_target_safety(target_name, side_name, force_skip_guard=force_skip_guard)
+                if guard_reason is not None:
+                    rejected_by_guard.append(
+                        {
+                            "keep_unique_id": target_uid,
+                            "absorb_unique_id": side_id,
+                            "name_keep": target_name,
+                            "name_absorb": side_name,
+                            "reason": guard_reason,
+                        }
+                    )
+                    continue
+                pair = (target_uid, side_id)
+                if pair not in seen_merge_pairs:
+                    seen_merge_pairs.add(pair)
+                    approved.append(
+                        {
+                            **r,
+                            "keep_unique_id": target_uid,
+                            "absorb_unique_id": side_id,
+                            "name_keep": target_name,
+                            "name_absorb": side_name,
+                        }
+                    )
+    finally:
+        if lookup_conn is not None:
+            lookup_conn.close()
 
     summary: Dict[str, Any] = {
         "total_rows": len(rows),
         "approved_candidates": len(approved),
         "skipped_non_approved": skipped_non_approved,
+        "unresolved_targets": unresolved_targets,
         "rejected_by_guard": rejected_by_guard,
         "executed": bool(execute),
         "clusters_merged": 0,
