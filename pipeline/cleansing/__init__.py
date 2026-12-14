@@ -16,7 +16,7 @@ from .address import (
     correct_address_ocr_errors,
 )
 from .models import CleansedField, CleansedRecord
-from .name import clean_name
+from .name import clean_name, strip_ocr_edge_symbols
 from .occupation import clean_occupation, levenshtein_distance
 from .preprocess import preprocess_common
 from .validator import validate_records
@@ -38,5 +38,6 @@ __all__ = [
     "parse_abr_json_list",
     "parse_abr_json_payload",
     "preprocess_common",
+    "strip_ocr_edge_symbols",
     "validate_records",
 ]

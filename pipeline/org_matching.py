@@ -15,7 +15,7 @@ import unicodedata
 
 from giin import member_name_db as mndb
 
-from .cleansing.name import clean_name
+from .cleansing.name import clean_name, strip_ocr_edge_symbols
 from .domain import (
     CORP_RECIPIENT_RE,
     PARTY_MATCH_RULES,
@@ -240,8 +240,11 @@ def strip_japanese_ocr_spaces(text: Optional[str]) -> str:
 
 
 def normalize_political_org_ocr_name(text: Optional[str]) -> str:
-    """相手先政治団体名の OCR 空白・代表的な誤読文字（覚→党・自臼→自由・連合金→連合会・選挙又/団→選挙区等）を補正する。"""
+    """相手先政治団体名の OCR 空白・前後記号・代表的な誤読文字（覚→党・自臼→自由・連合金→連合会・選挙又/団→選挙区等）を補正する。"""
     s = strip_japanese_ocr_spaces(text)
+    if not s:
+        return ""
+    s = strip_ocr_edge_symbols(s)
     if not s:
         return ""
     s = s.replace("自臼民主党", "自由民主党")

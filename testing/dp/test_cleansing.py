@@ -20,6 +20,7 @@ from pipeline.cleansing import (
     correct_address_ocr_errors,
     levenshtein_distance,
     preprocess_common,
+    strip_ocr_edge_symbols,
     validate_records,
 )
 
@@ -218,6 +219,49 @@ class CleansingModuleTest(unittest.TestCase):
         self.assertIn("NAME_INVALID_SYMBOL", clean_name("山田$太郎").confidence_flags)
         self.assertIn("NAME_TOO_SHORT", clean_name("林").confidence_flags)
         self.assertIn("NAME_TOO_LONG", clean_name("あ" * 22).confidence_flags)
+
+    def test_strip_ocr_edge_symbols_and_balanced_preservation(self):
+        # User-reported stray OCR edge symbols & trailing line noise
+        cases = [
+            ("自由民主党本部{", "自由民主党本部"),
+            ("東北電力株式会社{", "東北電力株式会社"),
+            ("自由民主党本部■", "自由民主党本部"),
+            ("東北電力株式会社 <", "東北電力株式会社"),
+            ("シャープファイナンス株式会社]", "シャープファイナンス株式会社"),
+            ("自由民主党千葉県支部連合会〈", "自由民主党千葉県支部連合会"),
+            ('" NTTファイナンス', "NTTファイナンス"),
+            ("立憲民主党宮城県第一総支部 □", "立憲民主党宮城県第一総支部"),
+            ("株式会社キクタケ '", "株式会社キクタケ"),
+            ("アスクル株式会社ノ", "アスクル株式会社"),
+            ("丹野壮治税理士事務所-<", "丹野壮治税理士事務所"),
+            ("株式会社民栄堂《", "株式会社民栄堂"),
+        ]
+        for raw, expected in cases:
+            with self.subTest(raw=raw):
+                self.assertEqual(strip_ocr_edge_symbols(raw), expected)
+                res = clean_name(raw)
+                self.assertEqual(res.cleaned_text, expected)
+                self.assertEqual(res.entity_key, expected.replace(" ", ""))
+
+        # Balanced brackets, English abbreviations, '!', and legitimate 'ノ' must be preserved
+        preserved = [
+            "「遠藤のぶひこ」を育てる会",
+            "創和会(宮下一郎後援会)",
+            "地域の声を聞く会【紙本宏幸後援会】",
+            "いのちの党（旧・れいわ新選組）",
+            "Google Japan G.K.",
+            "(株)テスト商事",
+            "高岡愛!",
+            "株式会社タカノ",
+            "協同エンジニアリン) (24)",
+        ]
+        for intact in preserved:
+            with self.subTest(preserved=intact):
+                self.assertEqual(strip_ocr_edge_symbols(intact), intact)
+
+        #clean_name("(株山田") cases with stray quotes still normalize corp prefix
+        self.assertEqual(clean_name('" (株)テスト商事').entity_key, "株式会社テスト商事")
+        self.assertEqual(clean_name("（株山田建設{").entity_key, "株式会社山田建設")
 
     def test_clean_occupation_dictionary_fuzzy_noise_and_boundary_guards(self):
         res = clean_occupation("会社役貝")
