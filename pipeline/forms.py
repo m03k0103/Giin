@@ -493,6 +493,10 @@ def join_split_amount_cells(cells: List[str], allow_zero: bool = False) -> Optio
                 and len(d_str) < 3
                 and "," not in raw_str
                 and "円" not in raw_str
+                and not all(
+                    x in ("100", "111", "196", "197", "198", "199", "200", "202") and not re.search(r"\d\s+\d", rc)
+                    for x, rc in zip(joined_digits, raw_cells_kept)
+                )
             ):
                 if set(d_str) == {"0"} and len(d_str) == 2 and seen_yen_box is False:
                     joined_digits.append(d_str)
@@ -706,8 +710,9 @@ def join_split_amount_cells(cells: List[str], allow_zero: bool = False) -> Optio
             popped_hi_noise = True
         while (
             len(cleaned_boxes) >= 4
-            and cleaned_boxes[0] in ("100", "196", "197", "198", "199")
+            and cleaned_boxes[0] in ("100", "111", "196", "197", "198", "199", "200", "202")
             and not re.search(r"\d\s+\d", cleaned_raw_kept[0])
+            and set("".join(cleaned_boxes[1:])) != {"0"}
         ):
             cleaned_boxes.pop(0)
             cleaned_raw_kept.pop(0)
@@ -715,15 +720,24 @@ def join_split_amount_cells(cells: List[str], allow_zero: bool = False) -> Optio
         if (
             popped_hi_noise
             and len(cleaned_boxes) >= 3
-            and cleaned_boxes[0] in ("100", "196", "197", "198", "199")
+            and cleaned_boxes[0] in ("100", "111", "196", "197", "198", "199", "200", "202")
             and not re.search(r"\d\s+\d", cleaned_raw_kept[0])
+            and set("".join(cleaned_boxes[1:])) != {"0"}
         ):
             cleaned_boxes.pop(0)
             cleaned_raw_kept.pop(0)
-        # Drop trailing unspaced '100'/'196'..'199' right-margin box hallucination after spaced 3-digit money boxes
+        elif (
+            len(cleaned_boxes) == 3
+            and cleaned_boxes[0] in ("196", "197", "198", "199", "200", "202")
+            and not re.search(r"\d\s+\d", cleaned_raw_kept[0])
+            and any(len(b) == 3 and bool(re.search(r"\d\s+\d", rc)) for b, rc in zip(cleaned_boxes[1:], cleaned_raw_kept[1:]))
+        ):
+            cleaned_boxes.pop(0)
+            cleaned_raw_kept.pop(0)
+        # Drop trailing unspaced '100'/'111'/'196'..'199' right-margin box hallucination after spaced 3-digit money boxes
         if (
             len(cleaned_boxes) >= 3
-            and cleaned_boxes[-1] in ("100", "196", "197", "198", "199")
+            and cleaned_boxes[-1] in ("100", "111", "196", "197", "198", "199")
             and not re.search(r"\d\s+\d", cleaned_raw_kept[-1])
             and any(len(b) == 3 and bool(re.search(r"\d\s+\d", rc)) for b, rc in zip(cleaned_boxes[:-1], cleaned_raw_kept[:-1]))
         ):
@@ -898,7 +912,18 @@ def extract_row_amount_candidates(
                 box_raws[-1] = f"{box_raws[-1]} {rs}"
                 seen_yen = True
                 continue
-            if len(boxes) >= 2 and any(len(x) == 3 for x in boxes) and len(boxes[-1]) == 3 and len(d) < 3 and "," not in rs and "円" not in rs:
+            if (
+                len(boxes) >= 2
+                and any(len(x) == 3 for x in boxes)
+                and len(boxes[-1]) == 3
+                and len(d) < 3
+                and "," not in rs
+                and "円" not in rs
+                and not all(
+                    x in ("100", "111", "196", "197", "198", "199", "200", "202") and not re.search(r"\d\s+\d", rc)
+                    for x, rc in zip(boxes, box_raws)
+                )
+            ):
                 if set(d) == {"0"} and len(d) == 2:
                     boxes.append(d)
                     box_raws.append(rs)
@@ -967,24 +992,35 @@ def extract_row_amount_candidates(
             left_main = "".join(boxes[:-2]).lstrip("0")
             if left_main:
                 _add(int(left_main))
-        if len(boxes) >= 3 and boxes[-1] == "100" and not re.search(r"\d\s+\d", box_raws[-1]):
+        if len(boxes) >= 3 and boxes[-1] in ("100", "111", "196", "197", "198", "199") and not re.search(r"\d\s+\d", box_raws[-1]):
             trim_r = "".join(boxes[:-1]).lstrip("0")
             if trim_r:
                 _add(int(trim_r))
         b_hi, br_hi = list(boxes), list(box_raws)
         popped_hi = False
-        while len(b_hi) >= 4 and b_hi[0] in ("100", "196", "197", "198", "199") and not re.search(r"\d\s+\d", br_hi[0]):
+        while (
+            len(b_hi) >= 3
+            and b_hi[0] in ("100", "111", "196", "197", "198", "199", "200", "202")
+            and not re.search(r"\d\s+\d", br_hi[0])
+            and set("".join(b_hi[1:])) != {"0"}
+        ):
             b_hi.pop(0)
             br_hi.pop(0)
             popped_hi = True
             rem_hi = "".join(b_hi).lstrip("0")
             if rem_hi:
                 _add(int(rem_hi))
-            if len(b_hi) >= 3 and b_hi[-1] == "100" and not re.search(r"\d\s+\d", br_hi[-1]):
+            if len(b_hi) >= 3 and b_hi[-1] in ("100", "111", "196", "197", "198", "199") and not re.search(r"\d\s+\d", br_hi[-1]):
                 rem_hi2 = "".join(b_hi[:-1]).lstrip("0")
                 if rem_hi2:
                     _add(int(rem_hi2))
-        if popped_hi and len(b_hi) >= 3 and b_hi[0] in ("100", "196", "197", "198", "199") and not re.search(r"\d\s+\d", br_hi[0]):
+        if (
+            popped_hi
+            and len(b_hi) >= 3
+            and b_hi[0] in ("100", "111", "196", "197", "198", "199", "200", "202")
+            and not re.search(r"\d\s+\d", br_hi[0])
+            and set("".join(b_hi[1:])) != {"0"}
+        ):
             b_hi.pop(0)
             br_hi.pop(0)
             rem_hi3 = "".join(b_hi).lstrip("0")
@@ -3357,6 +3393,10 @@ def parse_son2_summary_structured(
                         amt_d = join_split_amount_cells(row_texts[1:], allow_zero=True)
                         dues_rc = extract_row_amount_candidates([str(c[0] or "") for c in grid_row[1:]], allow_zero=True)
                         if amt_d is not None:
+                            _add_col_cands("dues_amount", [amt_d])
+                        if dues_rc:
+                            _add_col_cands("dues_amount", dues_rc)
+                        if amt_d is not None:
                             out["dues_amount"] = amt_d
                         elif dues_rc:
                             out["dues_amount"] = dues_rc[0]
@@ -3463,6 +3503,9 @@ def parse_son2_summary_structured(
             else:
                 cells_d = [c.strip() for c in ln_norm.split("|") if c.strip()]
                 amt_dj = join_split_amount_cells(cells_d[1:], allow_zero=True) if len(cells_d) > 1 else None
+                dues_rc_fb = extract_row_amount_candidates(cells_d[1:], allow_zero=True) if len(cells_d) > 1 else []
+                if dues_rc_fb:
+                    _add_col_cands("dues_amount", dues_rc_fb)
                 dues_c = [amt_dj] if amt_dj is not None else extract_amount_candidates(tail_d, require_currency_or_hundreds=True)
                 if dues_c:
                     _add_col_cands("dues_amount", [int(dues_c[-1])])
@@ -3540,6 +3583,36 @@ def parse_son2_summary_structured(
             _add_col_cands("income_current_year", [sub_inc])
 
     reconcile_son2_with_identities(out, cands_by_col)
+
+    # Repair dues_amount inflated by leading stray border box when core5 income_current_year is confirmed
+    ic_solved = out.get("income_current_year")
+    dues_cur = out.get("dues_amount")
+    if ic_solved is not None and int(ic_solved) > 0 and dues_cur is not None and int(dues_cur) > int(ic_solved):
+        don_used = out.get("donation_total")
+        if don_used is None:
+            don_used = out.get("donation_subtotal")
+        other_inc = sum(
+            int(v or 0)
+            for v in (
+                don_used,
+                out.get("business_income_total"),
+                out.get("loan_income_total"),
+                out.get("grant_income_total"),
+                out.get("other_income_total"),
+            )
+        )
+        dues_cands = [int(c) for c in (cands_by_col.get("dues_amount") or []) if 0 <= int(c) <= int(ic_solved)]
+        dues_target = int(ic_solved) - other_inc
+        if other_inc <= int(ic_solved) and dues_target in dues_cands:
+            out["dues_amount"] = dues_target
+        elif dues_cands:
+            suffix_cands = [c for c in dues_cands if str(int(dues_cur)).endswith(str(c))]
+            if other_inc <= int(ic_solved):
+                fit = [c for c in (suffix_cands or dues_cands) if c <= dues_target]
+                if fit:
+                    out["dues_amount"] = max(fit)
+            elif suffix_cands:
+                out["dues_amount"] = max(suffix_cands)
 
     # Deterministic donation & zero propagation on その2
     don_keys = ("donation_individual", "donation_corp", "donation_political_org", "donation_subtotal", "donation_anonymous", "donation_total")
@@ -3974,15 +4047,35 @@ def parse_son13_expense_summary_structured(
 
     ord_start = util_idx + 1 if util_idx is not None else 0
     ord_end = pol_start_idx if pol_start_idx is not None and pol_start_idx > ord_start else len(rows)
+
+    def _is_son13_subtotal_row(lbl_comp: str, raw_line: str = "") -> bool:
+        if any(k in lbl_comp for k in ("この頁", "頁の小", "その他の支出")):
+            return False
+        if (
+            "小計" in lbl_comp
+            or ("小" in lbl_comp and "計" in lbl_comp)
+            or "ノ計" in lbl_comp
+            or "ノ言" in lbl_comp
+            or lbl_comp == "小"
+            or bool(re.match(r"^(?:小|ノ)[|｜]?(?:計|言|1|\(1\)|[（(]1[)）])", lbl_comp))
+        ):
+            return True
+        if raw_line and re.match(r"^(?:ノ|小)\s*[|｜]\s*(?:計|言|1)\b", unicodedata.normalize("NFKC", raw_line.strip())):
+            return True
+        return False
+
     for j in range(ord_start, ord_end):
         lbl_j = re.sub(r"\s+", "", unicodedata.normalize("NFKC", rows[j].get("item_name") or ""))
-        if ("小計" in lbl_j or ("小" in lbl_j and "計" in lbl_j)) and not any(k in lbl_j for k in ("この頁", "頁の小", "その他の支出")):
+        src_j = rows[j].get("cleaned_raw_text") or rows[j].get("raw_text") or ""
+        if _is_son13_subtotal_row(lbl_j, str(src_j)):
             cj = list(rows[j].get("amount_candidates") or [])
-            src_j = rows[j].get("cleaned_raw_text") or rows[j].get("raw_text")
             if src_j:
-                for cv in extract_row_amount_candidates(str(src_j).split(" | ")[1:], allow_zero=True):
-                    if cv not in cj:
-                        cj.append(cv)
+                parts_j = str(src_j).split(" | ")
+                for pslice in (parts_j[1:], parts_j[2:]):
+                    if pslice:
+                        for cv in extract_row_amount_candidates(pslice, allow_zero=True):
+                            if cv not in cj:
+                                cj.append(cv)
             if cj:
                 _add13("ordinary_expense_total", cj)
                 has_item_kw_j = any(k in lbl_j for k in ("事務所費", "所費", "人件費", "光熱", "水費", "備品"))
@@ -4001,13 +4094,16 @@ def parse_son13_expense_summary_structured(
     pol_search_start = pol_start_idx if pol_start_idx is not None else ord_start
     for j in range(len(rows) - 1, pol_search_start - 1, -1):
         lbl_j = re.sub(r"\s+", "", unicodedata.normalize("NFKC", rows[j].get("item_name") or ""))
-        if ("小計" in lbl_j or ("小" in lbl_j and "計" in lbl_j)) and not any(k in lbl_j for k in ("この頁", "頁の小", "その他の支出")):
+        src_j = rows[j].get("cleaned_raw_text") or rows[j].get("raw_text") or ""
+        if _is_son13_subtotal_row(lbl_j, str(src_j)):
             cj = list(rows[j].get("amount_candidates") or [])
-            src_j = rows[j].get("cleaned_raw_text") or rows[j].get("raw_text")
             if src_j:
-                for cv in extract_row_amount_candidates(str(src_j).split(" | ")[1:], allow_zero=True):
-                    if cv not in cj:
-                        cj.append(cv)
+                parts_j = str(src_j).split(" | ")
+                for pslice in (parts_j[1:], parts_j[2:]):
+                    if pslice:
+                        for cv in extract_row_amount_candidates(pslice, allow_zero=True):
+                            if cv not in cj:
+                                cj.append(cv)
             if cj:
                 _add13("political_expense_total", cj)
                 has_item_kw_j = any(k in lbl_j for k in ("その他の経費", "調査研究費", "寄附", "選挙", "組織", "事業費"))
@@ -4043,13 +4139,19 @@ def parse_son13_expense_summary_structured(
                 prev_fb13 = pc
                 continue
         matched13 = False
-        if "小計" in comp and fb13_sec in ("ordinary", "political"):
+        if _is_son13_subtotal_row(comp, norm) and fb13_sec in ("ordinary", "political"):
             sub_col13 = "ordinary_expense_total" if fb13_sec == "ordinary" else "political_expense_total"
             matched13 = True
+            tail_sub = re.split(r"[|｜]", norm, maxsplit=1)[1] if "|" in norm or "｜" in norm else ""
+            sub_cands = extract_amount_candidates(tail_sub, require_currency_or_hundreds=True) if tail_sub else []
             if prev_fb13:
                 _add13(sub_col13, [int(c) for c in prev_fb13])
                 if out[sub_col13] is None or out[sub_col13] == 0:
                     out[sub_col13] = int(prev_fb13[-1])
+            elif sub_cands:
+                _add13(sub_col13, [int(c) for c in sub_cands])
+                if out[sub_col13] is None or out[sub_col13] == 0:
+                    out[sub_col13] = int(sub_cands[-1])
             elif re.search(r"0|[〇○゜\u309a°]", comp):
                 _add13(sub_col13, [0])
                 if out[sub_col13] is None:
@@ -4244,6 +4346,7 @@ def reconcile_son13_with_summary2(
                         and (
                             _is_digits_clipped_or_suffix(p_cur, exp_target - int(o_cur))
                             or (calc_pol is not None and calc_pol == exp_target - int(o_cur))
+                            or (calc_ord is not None and calc_ord == int(o_cur) and calc_pol is not None and int(p_cur) < calc_pol <= exp_target - int(o_cur))
                             or (
                                 int(p_cur) > exp_target
                                 and (
@@ -4263,11 +4366,16 @@ def reconcile_son13_with_summary2(
                 p_cur is not None
                 and 0 <= int(p_cur) <= exp_target
                 and o_cur is not None
-                and int(o_cur) > exp_target
                 and (
-                    str(exp_target - int(p_cur)) in str(int(o_cur))
-                    or int(o_cur) >= 10 * max(exp_target, 1)
-                    or (calc_pol is not None and calc_pol == int(p_cur))
+                    (calc_pol is not None and calc_pol == int(p_cur) and calc_ord is not None and int(o_cur) < calc_ord <= exp_target - int(p_cur))
+                    or (
+                        int(o_cur) > exp_target
+                        and (
+                            str(exp_target - int(p_cur)) in str(int(o_cur))
+                            or int(o_cur) >= 10 * max(exp_target, 1)
+                            or (calc_pol is not None and calc_pol == int(p_cur))
+                        )
+                    )
                 )
             ):
                 out["ordinary_expense_total"] = exp_target - int(p_cur)
@@ -4287,6 +4395,7 @@ def reconcile_son13_with_summary2(
                     and (
                         _is_digits_clipped_or_suffix(p_cur, exp_target - int(o_cur))
                         or (calc_pol is not None and calc_pol == exp_target - int(o_cur))
+                        or (calc_ord is not None and calc_ord == int(o_cur) and calc_pol is not None and int(p_cur) < calc_pol <= exp_target - int(o_cur))
                         or (
                             int(p_cur) > exp_target
                             and (
@@ -4312,6 +4421,7 @@ def reconcile_son13_with_summary2(
             and (
                 _is_digits_clipped_or_suffix(o_cur, exp_target - int(p_cur))
                 or (calc_ord is not None and calc_ord == exp_target - int(p_cur))
+                or (calc_pol is not None and calc_pol == int(p_cur) and calc_ord is not None and int(o_cur) < calc_ord <= exp_target - int(p_cur))
                 or (
                     int(o_cur) > exp_target
                     and (
@@ -4365,6 +4475,27 @@ def reconcile_son13_with_summary2(
             out["political_expense_total"] = int(g_cur) - int(o_cur)
         elif p_cur is not None and o_cur is None and 0 <= int(p_cur) <= int(g_cur):
             out["ordinary_expense_total"] = int(g_cur) - int(p_cur)
+
+    # Fix clipped/single-char OCR drop on expense_grand_total when ord + pol differs by edit distance <= 1 (e.g. 144721023 vs 14472023)
+    if (
+        s2_total_expense is None
+        and o_cur is not None
+        and p_cur is not None
+        and g_cur is not None
+        and int(o_cur) + int(p_cur) != int(g_cur)
+    ):
+        sum_op = int(o_cur) + int(p_cur)
+        s_sum = str(sum_op)
+        s_g = str(int(g_cur))
+        is_dist1 = False
+        if abs(len(s_sum) - len(s_g)) == 1 and min(len(s_sum), len(s_g)) >= 5:
+            longer, shorter = (s_sum, s_g) if len(s_sum) > len(s_g) else (s_g, s_sum)
+            for k in range(len(longer)):
+                if longer[:k] + longer[k + 1 :] == shorter:
+                    is_dist1 = True
+                    break
+        if is_dist1:
+            out["expense_grand_total"] = sum_op
 
 
 _SON17_TEMPLATE_ITEMS: Tuple[Tuple[str, str, str], ...] = (

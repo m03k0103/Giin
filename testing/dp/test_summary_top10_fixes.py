@@ -766,6 +766,91 @@ class TestSummaryTop10Fixes(unittest.TestCase):
         hq_row = conn.execute("SELECT amount FROM form_15_political_expenses WHERE report_uid = 9691").fetchone()
         self.assertEqual(hq_row["amount"], 10000000000)
 
+    def test_drop89_osaka_empty_box_son13_subtotals_and_dues_recovery(self) -> None:
+        # 1. Osaka empty-box noise ('196', '100', '111') while preserving '100 | 0 0 0' / '100 | 000'
+        self.assertEqual(join_split_amount_cells(["196", "1 4 2", "2 1 1"]), 142211)
+        self.assertIn(406605, extract_row_amount_candidates(["100", "4 0 6", "6 0 5"]))
+        self.assertEqual(join_split_amount_cells(["100", "100", "16", "5 5 8", "20"]), 16558)
+        self.assertEqual(join_split_amount_cells(["100", "0 0 0"]), 100000)
+        self.assertEqual(join_split_amount_cells(["100", "000"]), 100000)
+        self.assertEqual(join_split_amount_cells(["2 8 8", "5 0 0", "111"]), 288500)
+
+        # 2. form_13 subtotal OCR variants ('ノ | 計', 'ノ 言', '小 1', '小 (1)~(4)', standalone '小', '小小計')
+        s13_10309 = parse_son13_expense_summary_structured(
+            _grid([
+                "1 | 経常経費",
+                "(1) | 人件費 | 24,855,235",
+                "(2) | 光熱水費 | 785,019",
+                "(3) | 備品・消耗品費 | 949,419",
+                "(4) | 事務所費 | 5,364,911",
+                "ノ | 計 | 31,954,584",
+                "2 | 政治活動費",
+                "(1) 組織活動費 | 69,241,705",
+                "小 (1)~(4) | 69,241,705",
+                "合計 | 101,196,289",
+            ])
+        )
+        self.assertEqual(s13_10309["ordinary_expense_total"], 31954584)
+        self.assertEqual(s13_10309["political_expense_total"], 69241705)
+
+        s13_3923 = parse_son13_expense_summary_structured(
+            _grid([
+                "1 経常経費 (4)事務所費 | 8 0 | 0 0 0",
+                "小 1 | 8 0 | 0 0 0",
+                "2 政治活動費 (1)組織活動費 | 1 6 5 | 7 0 0",
+                "(6)その他の経費 | 1 2 2 | 8 0 0 | 111",
+                "合計 | 3 6 8 | 5 0 0",
+            ])
+        )
+        reconcile_son13_with_summary2(s13_3923, 368500)
+        self.assertEqual(s13_3923["ordinary_expense_total"], 80000)
+        self.assertEqual(s13_3923["political_expense_total"], 288500)
+
+        # 3. reconcile_son13_with_summary2: UID 8859 (calc_ord==o_cur & p_cur<calc_pol) & UID 3279 (grand 1-digit drop)
+        out_8859 = {
+            "ordinary_expense_total": 19331346,
+            "exp_personnel": 0,
+            "exp_utility": 2159912,
+            "exp_supplies": 4227901,
+            "exp_office": 12943533,
+            "political_expense_total": 51648998,
+            "exp_org_activity": 25263999,
+            "exp_election": 67763828,
+            "exp_business_total": 90611241,
+            "exp_research": 0,
+            "exp_grants": 0,
+            "exp_other": 58442933,
+            "expense_grand_total": 261413347,
+        }
+        reconcile_son13_with_summary2(out_8859, 261413347)
+        self.assertEqual(out_8859["ordinary_expense_total"], 19331346)
+        self.assertEqual(out_8859["political_expense_total"], 242082001)
+
+        out_3279 = {
+            "ordinary_expense_total": 15810163,
+            "political_expense_total": 128910860,
+            "expense_grand_total": 14472023,
+        }
+        reconcile_son13_with_summary2(out_3279, None)
+        self.assertEqual(out_3279["expense_grand_total"], 144721023)
+
+        # 4. dues_amount > income_current_year suffix recovery (UID 7808)
+        s2_7808 = parse_son2_summary_structured(
+            _grid([
+                "収入総額 | 2 1 | 5 6 3 | 0 8 4",
+                "(前年からの繰越額) | 1 3 | 0 7 5 | 6 8 4",
+                "(本年の収入額) | 8 | 4 8 7 | 4 0 0",
+                "支出総額 | 7 | 5 6 5 | 2 4 5",
+                "翌年への繰越額 | 1 3 | 9 9 7 | 8 3 9",
+                "(1) 個人の負担する党費又は会費",
+                "金額 | 18 | 2 | 1 0 8 | 4 0 0",
+                "(イ)法人その他の団体からの寄附 | 1 | 8 2 4 | 0 0 0",
+                "(6)その他の収入 | 1 | 0 6 0 | 0 0 0",
+            ])
+        )
+        self.assertEqual(s2_7808["income_current_year"], 8487400)
+        self.assertEqual(s2_7808["dues_amount"], 2108400)
+
 
 if __name__ == "__main__":
     unittest.main()
