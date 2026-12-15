@@ -32,7 +32,11 @@ from pipeline.io_utils import atomic_write_text as _atomic_write_text_io
 from pipeline.io_utils import utc_now_iso as _utc_now
 
 DEFAULT_PUBLIC_DB_PATH = os.path.join(BASE_DIR, "data", "political_funds_public.db")
-DEFAULT_INDEX_META_PATH = os.path.join(BASE_DIR, "seijishikin_reports", "SS20261127", "index_meta.json")
+DEFAULT_INDEX_META_PATH = (
+    os.path.join(BASE_DIR, "Reports", "2025", "index_meta.json")
+    if os.path.exists(os.path.join(BASE_DIR, "Reports", "2025", "index_meta.json"))
+    else os.path.join(BASE_DIR, "seijishikin_reports", "SS20261127", "index_meta.json")
+)
 DEFAULT_NTA_INDEX_DB_PATH = os.path.join(BASE_DIR, "data", "private", "nta_corp", "nta_corp_index.db")
 
 VERIFIED_STATUSES: Tuple[str, ...] = (

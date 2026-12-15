@@ -227,6 +227,74 @@ class TestOrgMatching(unittest.TestCase):
         self.assertEqual(match_org_name_member_hint("遠藤敬後援会", tokens), ("遠藤敬", "076"))
         self.assertEqual(match_org_name_member_hint("林芳正を支える会", tokens), ("林芳正", "077"))
 
+    def test_load_soumu_index_meta_lookup_reports_dir_and_renamed_filenames(self) -> None:
+        import json
+        import tempfile
+        from pipeline.org_matching import load_soumu_index_meta_lookup
+
+        member_db = {
+            "lookup_index": {
+                "逢沢一郎": {"id": "001", "house": "衆議院", "match_type": "official_name"},
+                "辻元清美": {"id": "611", "house": "参議院", "match_type": "official_name"},
+            }
+        }
+        by_dmid = {"001": 1, "611": 611}
+        exact_norm = {"逢沢一郎", "辻元清美"}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            rep25 = Path(tmp) / "Reports" / "2025"
+            rep24 = Path(tmp) / "Reports" / "2024"
+            rep25.mkdir(parents=True)
+            rep24.mkdir(parents=True)
+            (rep25 / "index_meta.json").write_text(
+                json.dumps(
+                    {
+                        "release_id": "SS20261127",
+                        "entries": [
+                            {
+                                "index_candidate_name": "逢沢 一郎",
+                                "office_type": "衆議院議員",
+                                "org_name": "自由主義研究会",
+                                "pdf_filename": "102430_0022.pdf",
+                                "source_url": "https://www.soumu.go.jp/senkyo/seiji_s/seijishikin/contents/SS20261127/102430_0022.pdf",
+                            },
+                            {
+                                "index_candidate_name": "辻元 清美",
+                                "office_type": "参議院議員",
+                                "org_name": "辻元清美ネット （略字にて表記しています）",
+                                "pdf_filename": "103700_0060.pdf",
+                                "source_url": "https://www.soumu.go.jp/senkyo/seiji_s/seijishikin/contents/SS20261127/103700_0060.pdf",
+                            },
+                        ],
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            (rep24 / "index_meta.json").write_text(
+                json.dumps(
+                    {
+                        "release_id": "SS20251128",
+                        "entries": [
+                            {
+                                "index_candidate_name": "引退 太郎",
+                                "office_type": "衆議院議員",
+                                "org_name": "引退太郎後援会",
+                                "pdf_filename": "001010_0099.pdf",
+                            }
+                        ],
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+
+            by_pdf, non_inc = load_soumu_index_meta_lookup(member_db, by_dmid, exact_norm, giin_root=tmp)
+            self.assertEqual(by_pdf["102430_0022.pdf"], (1, "逢沢 一郎"))
+            self.assertEqual(by_pdf["2025_総務省_自由主義研究会.pdf"], (1, "逢沢 一郎"))
+            self.assertEqual(by_pdf["2025_総務省_辻元清美ネット.pdf"], (611, "辻元 清美"))
+            self.assertIn("引退太郎", non_inc)
+
 
 if __name__ == "__main__":
     unittest.main()

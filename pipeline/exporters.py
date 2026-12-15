@@ -4,6 +4,7 @@
 import argparse
 from datetime import datetime, timedelta, timezone
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -491,6 +492,7 @@ def audit_ssot_and_public_db(
         inc_tot = core.execute("SELECT COUNT(*), COALESCE(SUM(amount), 0) FROM core_income_lines").fetchone()
         exp_tot = core.execute("SELECT COUNT(*), COALESCE(SUM(amount), 0) FROM core_expense_lines").fetchone()
         rep_cnt = int(core.execute("SELECT COUNT(*) FROM core_reports").fetchone()[0])
+        summary_discrepancy = compute_summary_discrepancy_metrics(pub)
 
         return {
             "core_db_size_mb": round(os.path.getsize(core_db_path) / (1024 * 1024), 2),
@@ -504,6 +506,7 @@ def audit_ssot_and_public_db(
             "public_entities": int(pub.execute("SELECT COUNT(*) FROM entities").fetchone()[0]),
             "public_income_lines": int(pub.execute("SELECT COUNT(*) FROM income_lines").fetchone()[0]),
             "public_expense_lines": int(pub.execute("SELECT COUNT(*) FROM expense_lines").fetchone()[0]),
+            "summary_discrepancy": summary_discrepancy,
             "hq_links_count": len(hq_rows),
             "hq_summary": [
                 {
@@ -520,6 +523,163 @@ def audit_ssot_and_public_db(
     finally:
         pub.close()
         core.close()
+
+
+AMOUNT_DISCREPANCY_BUCKETS: Tuple[str, ...] = (
+    "100億円以上",
+    "10億～100億円未満",
+    "1億～10億円未満",
+    "1,000万～1億円未満",
+    "100万～1,000万円未満",
+    "10万～100万円未満",
+    "10万円未満",
+    "0円完全一致",
+)
+
+RATIO_DISCREPANCY_BUCKETS: Tuple[str, ...] = (
+    "1000倍～以上",
+    "100倍～1000倍未満",
+    "10倍～100倍未満",
+    "100%～10倍未満",
+    "10%～100%未満",
+    "1%～10%未満",
+    "1%未満",
+    "0%完全一致",
+)
+
+_INCOME_BREAKDOWN_COLS: Tuple[str, ...] = (
+    "dues_amount",
+    "donation_individual",
+    "donation_corp",
+    "donation_political_org",
+    "donation_anonymous",
+    "business_income_total",
+    "loan_income_total",
+    "grant_income_total",
+    "other_income_total",
+)
+
+
+def _classify_amount_bucket(diff: int) -> str:
+    if diff == 0:
+        return "0円完全一致"
+    if diff >= 10_000_000_000:
+        return "100億円以上"
+    if diff >= 1_000_000_000:
+        return "10億～100億円未満"
+    if diff >= 100_000_000:
+        return "1億～10億円未満"
+    if diff >= 10_000_000:
+        return "1,000万～1億円未満"
+    if diff >= 1_000_000:
+        return "100万～1,000万円未満"
+    if diff >= 100_000:
+        return "10万～100万円未満"
+    return "10万円未満"
+
+
+def _classify_ratio_bucket(rate: float) -> str:
+    if rate == 0.0:
+        return "0%完全一致"
+    if rate >= 1000.0:
+        return "1000倍～以上"
+    if rate >= 100.0:
+        return "100倍～1000倍未満"
+    if rate >= 10.0:
+        return "10倍～100倍未満"
+    if rate >= 1.0:
+        return "100%～10倍未満"
+    if rate >= 0.10:
+        return "10%～100%未満"
+    if rate >= 0.01:
+        return "1%～10%未満"
+    return "1%未満"
+
+
+def _calc_discrepancy_ratio(total_val: int, breakdown_sum: int) -> float:
+    diff = abs(total_val - breakdown_sum)
+    if diff == 0:
+        return 0.0
+    if total_val <= 0:
+        return math.inf
+    return diff / float(total_val)
+
+
+def compute_summary_discrepancy_metrics(pub_conn: sqlite3.Connection) -> Dict[str, Any]:
+    """Compute summary vs breakdown discrepancy amount & ratio range distributions from reports table."""
+    cols = {str(r[1]) for r in pub_conn.execute("PRAGMA table_info(reports)").fetchall()}
+    avail_inc = [c for c in _INCOME_BREAKDOWN_COLS if c in cols]
+    has_ord = "ordinary_expense_total" in cols
+    has_pol = "political_expense_total" in cols
+
+    sel_cols = ["income_current_year", "total_expense"] + avail_inc
+    if has_ord:
+        sel_cols.append("ordinary_expense_total")
+    if has_pol:
+        sel_cols.append("political_expense_total")
+
+    rows = pub_conn.execute(f"SELECT {', '.join(sel_cols)} FROM reports").fetchall()
+
+    amt_counts = {axis: {k: 0 for k in AMOUNT_DISCREPANCY_BUCKETS} for axis in ("max", "inc", "exp")}
+    ratio_counts = {axis: {k: 0 for k in RATIO_DISCREPANCY_BUCKETS} for axis in ("max", "inc", "exp")}
+    inf_counts = {"max": 0, "inc": 0, "exp": 0}
+    eq_100pct_counts = {"max": 0, "inc": 0, "exp": 0}
+    exact_zero = 0
+    inc_mismatch = 0
+    exp_mismatch = 0
+    max_diff_yen = 0
+
+    for row in rows:
+        ic = int(row[0] or 0)
+        et = int(row[1] or 0)
+        offset = 2
+        ib = sum(int(row[offset + i] or 0) for i in range(len(avail_inc)))
+        offset += len(avail_inc)
+        eb_ord = int(row[offset] or 0) if has_ord else 0
+        if has_ord:
+            offset += 1
+        eb_pol = int(row[offset] or 0) if has_pol else 0
+        eb = eb_ord + eb_pol
+
+        inc_diff = abs(ic - ib)
+        exp_diff = abs(et - eb)
+        max_diff = max(inc_diff, exp_diff)
+        if max_diff > max_diff_yen:
+            max_diff_yen = max_diff
+        if inc_diff > 0:
+            inc_mismatch += 1
+        if exp_diff > 0:
+            exp_mismatch += 1
+        if max_diff == 0:
+            exact_zero += 1
+
+        ir = _calc_discrepancy_ratio(ic, ib)
+        er = _calc_discrepancy_ratio(et, eb)
+        mr = max(ir, er)
+
+        for axis, d_val, r_val in (("max", max_diff, mr), ("inc", inc_diff, ir), ("exp", exp_diff, er)):
+            amt_counts[axis][_classify_amount_bucket(d_val)] += 1
+            ratio_counts[axis][_classify_ratio_bucket(r_val)] += 1
+            if math.isinf(r_val):
+                inf_counts[axis] += 1
+            elif r_val == 1.0:
+                eq_100pct_counts[axis] += 1
+
+    total_reports = len(rows)
+    return {
+        "total_reports": total_reports,
+        "exact_zero": exact_zero,
+        "either_mismatch": total_reports - exact_zero,
+        "inc_mismatch": inc_mismatch,
+        "exp_mismatch": exp_mismatch,
+        "max_diff_yen": max_diff_yen,
+        "amount_ranges": amt_counts,
+        "ratio_ranges": {
+            **ratio_counts,
+            "inf_count": inf_counts,
+            "eq_100pct_count": eq_100pct_counts,
+        },
+    }
 
 
 def export_party_colors_js(
@@ -609,6 +769,11 @@ def _main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--member-name-db", default="", help="Output path for data/giin/member_name_db.json")
     parser.add_argument("--public-db", default="", help="Output path for political_funds_public.db")
     parser.add_argument(
+        "--audit-discrepancy",
+        action="store_true",
+        help="Compute summary discrepancy amount and ratio range metrics from --public-db (or exported DB)",
+    )
+    parser.add_argument(
         "--fiscal-year",
         action="append",
         dest="fiscal_years",
@@ -617,13 +782,18 @@ def _main(argv: Optional[Sequence[str]] = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    if not any((args.summary_js, args.donors_js, args.party_colors_js, args.data_js, args.member_name_db, args.public_db)):
+    if not any((args.summary_js, args.donors_js, args.party_colors_js, args.data_js, args.member_name_db, args.public_db, args.audit_discrepancy)):
         parser.error(
-            "Specify at least one output: --summary-js, --donors-js, --party-colors-js, --data-js, --member-name-db, or --public-db"
+            "Specify at least one output or action: --summary-js, --donors-js, --party-colors-js, --data-js, --member-name-db, --public-db, or --audit-discrepancy"
         )
 
     results: Dict[str, Any] = {}
-    if args.public_db:
+    export_only_public = args.public_db and (
+        not args.audit_discrepancy
+        or not os.path.exists(args.public_db)
+        or any((args.summary_js, args.donors_js, args.party_colors_js, args.data_js, args.member_name_db))
+    )
+    if export_only_public:
         results["public_db"] = export_public_db(args.base_db, args.public_db)
     if args.donors_js:
         fy_donors = args.fiscal_years[0] if args.fiscal_years else "R7"
@@ -636,6 +806,15 @@ def _main(argv: Optional[Sequence[str]] = None) -> int:
         results["data_js"] = export_data_js(args.base_db, args.data_js)
     if args.member_name_db:
         results["member_name_db"] = export_member_name_db_json(args.base_db, args.member_name_db)
+    if args.audit_discrepancy:
+        target_pub = args.public_db or str(Path(__file__).resolve().parents[1] / "data" / "political_funds_public.db")
+        if not os.path.exists(target_pub):
+            raise FileNotFoundError(f"[FAIL-FAST] Required public DB not found for --audit-discrepancy: {target_pub}")
+        pub_conn = sqlite3.connect(target_pub, timeout=30.0)
+        try:
+            results["summary_discrepancy"] = compute_summary_discrepancy_metrics(pub_conn)
+        finally:
+            pub_conn.close()
 
     print(json.dumps(results, ensure_ascii=False, indent=2))
     return 0

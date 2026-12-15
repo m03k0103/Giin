@@ -24,6 +24,7 @@ from pipeline.entity_id.registry import (
 )
 from pipeline.exporters import (
     audit_ssot_and_public_db,
+    compute_summary_discrepancy_metrics,
     export_data_js,
     export_donors_js,
     export_member_name_db_json,
@@ -510,6 +511,100 @@ class TestCoreSsot(unittest.TestCase):
             hit = mndb.lookup_member("試験太郎", house="衆議院", db=loaded_mdb)
             self.assertIsNotNone(hit)
             self.assertEqual(hit["id"], "001")
+
+    def test_summary_discrepancy_amount_and_ratio_ranges_and_history(self) -> None:
+        from scripts.run_phase1_refresh import _append_discrepancy_history
+
+        conn = sqlite3.connect(":memory:")
+        try:
+            conn.execute(
+                """
+                CREATE TABLE reports (
+                    report_uid INTEGER PRIMARY KEY,
+                    income_current_year INTEGER,
+                    total_expense INTEGER,
+                    dues_amount INTEGER,
+                    donation_individual INTEGER,
+                    donation_corp INTEGER,
+                    donation_political_org INTEGER,
+                    donation_anonymous INTEGER,
+                    business_income_total INTEGER,
+                    loan_income_total INTEGER,
+                    grant_income_total INTEGER,
+                    other_income_total INTEGER,
+                    ordinary_expense_total INTEGER,
+                    political_expense_total INTEGER
+                )
+                """
+            )
+            # Test each ratio & amount range via max(inc, exp)
+            rows = [
+                # 1: 0% exact match
+                (1, 1000, 500, 1000, 0, 0, 0, 0, 0, 0, 0, 0, 500, 0),
+                # 2: < 1% (diff=5 on 1000 = 0.5%, amount < 100k)
+                (2, 1000, 500, 995, 0, 0, 0, 0, 0, 0, 0, 0, 500, 0),
+                # 3: 1%..10% (diff=5000 on 100000 = 5%, amount < 100k)
+                (3, 100000, 0, 95000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+                # 4: 10%..100% (diff=150000 on 300000 = 50%, amount 100k..1M)
+                (4, 300000, 0, 150000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+                # 5: 100%..10x exact 1.0 (exp=2000000 vs eb=0 -> 100%, amount 1M..10M)
+                (5, 1000, 2000000, 1000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+                # 6: 10x..100x (ic=1000000 vs ib=21000000 -> 20x, amount 10M..100M)
+                (6, 1000000, 0, 21000000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+                # 7: 100x..1000x (ic=1000000 vs ib=201000000 -> 200x, amount 100M..1B)
+                (7, 1000000, 0, 201000000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+                # 8: >=1000x finite (ic=1000000 vs ib=2001000000 -> 2000x, amount 1B..10B)
+                (8, 1000000, 0, 2001000000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+                # 9: >=1000x denominator=0 inf (ic=0 vs ib=15000000000 -> inf, amount >= 10B)
+                (9, 0, 0, 15000000000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+            ]
+            conn.executemany(
+                "INSERT INTO reports VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                rows,
+            )
+            metrics = compute_summary_discrepancy_metrics(conn)
+            self.assertEqual(metrics["total_reports"], 9)
+            self.assertEqual(metrics["exact_zero"], 1)
+            self.assertEqual(metrics["either_mismatch"], 8)
+            self.assertEqual(metrics["max_diff_yen"], 15_000_000_000)
+
+            ratio_max = metrics["ratio_ranges"]["max"]
+            self.assertEqual(ratio_max["0%完全一致"], 1)
+            self.assertEqual(ratio_max["1%未満"], 1)
+            self.assertEqual(ratio_max["1%～10%未満"], 1)
+            self.assertEqual(ratio_max["10%～100%未満"], 1)
+            self.assertEqual(ratio_max["100%～10倍未満"], 1)
+            self.assertEqual(ratio_max["10倍～100倍未満"], 1)
+            self.assertEqual(ratio_max["100倍～1000倍未満"], 1)
+            self.assertEqual(ratio_max["1000倍～以上"], 2)
+            self.assertEqual(metrics["ratio_ranges"]["inf_count"]["max"], 1)
+            self.assertEqual(metrics["ratio_ranges"]["eq_100pct_count"]["max"], 1)
+
+            amt_max = metrics["amount_ranges"]["max"]
+            self.assertEqual(amt_max["0円完全一致"], 1)
+            self.assertEqual(amt_max["10万円未満"], 2)
+            self.assertEqual(amt_max["10万～100万円未満"], 1)
+            self.assertEqual(amt_max["100万～1,000万円未満"], 1)
+            self.assertEqual(amt_max["1,000万～1億円未満"], 1)
+            self.assertEqual(amt_max["1億～10億円未満"], 1)
+            self.assertEqual(amt_max["10億～100億円未満"], 1)
+            self.assertEqual(amt_max["100億円以上"], 1)
+        finally:
+            conn.close()
+
+        with tempfile.TemporaryDirectory() as td:
+            hist_path = Path(td) / "refresh_discrepancy_history.jsonl"
+            sample_summary = {
+                "completed_at": "2026-12-14T00:00:00Z",
+                "mode": "production",
+                "audit": {"public_db_size_mb": 291.0, "summary_discrepancy": metrics},
+            }
+            _append_discrepancy_history(hist_path, sample_summary, repo_root=Path(td))
+            _append_discrepancy_history(hist_path, sample_summary, repo_root=Path(td))
+            lines = hist_path.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(len(lines), 2)
+            parsed0 = json.loads(lines[0])
+            self.assertEqual(parsed0["summary_discrepancy"]["total_reports"], 9)
 
 
 if __name__ == "__main__":
