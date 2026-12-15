@@ -29,7 +29,7 @@ if sys.platform == 'win32':
 
 # Wikimedia API利用規約に準拠したUser-Agent (連絡先URLを含む)
 WIKI_HEADERS = {
-    'User-Agent': 'DietMemberDataBot/1.0 (https://github.com/m03k0103/Giin; contact: info@example.com)'
+    'User-Agent': 'DietMemberDataBot/1.0 (https://github.com/sibw-dev/Giin; contact: info@example.com)'
 }
 
 def clean_member_name(name):

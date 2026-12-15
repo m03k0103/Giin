@@ -1,0 +1,160 @@
+name: Muse Spreadsheet Sync
+
+on:
+  issues:
+    types: [opened, labeled]
+  workflow_dispatch:
+    inputs:
+      append_top:
+        description: "同期後に追加追記する件数 (0=追記なし)"
+        required: false
+        default: "0"
+        type: string
+      sort_by:
+        description: "追加追記のソート基準 (diff=乖離額降順 / rate=乖離率降順)"
+        required: false
+        default: "diff"
+        type: choice
+        options:
+          - diff
+          - rate
+      skip_push:
+        description: "git commit / push をスキップする (テスト用)"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: muse-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'issues' &&
+       github.event.issue.user.login == 'm03k0103' &&
+       ((github.event.action == 'opened' && contains(github.event.issue.labels.*.name, 'muse-sync')) ||
+        (github.event.action == 'labeled' && github.event.label.name == 'muse-sync')))
+    runs-on: [self-hosted, windows, giin-local]
+
+    env:
+      GIIN_PRIVATE_DATA_DIR: D:\local_data\Giin\private
+      GIIN_BACKUP_DIR: D:\local_data\Giin\backups
+      GIIN_PYTHON_EXE: D:\dev\Giin\.venv\Scripts\python.exe
+      GIIN_LOCAL_PUBLIC_DB_SYNC: D:\dev\Giin\data\political_funds_public.db
+      GOOGLE_SERVICE_ACCOUNT_JSON: D:\local_data\Giin\secrets\muse-service-account.json
+      GOOGLE_SERVICE_ACCOUNT_JSON_CONTENT: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Run Muse Sync and Stage 4 Rebuild
+        id: muse_sync
+        shell: powershell
+        env:
+          INPUT_APPEND_TOP: ${{ inputs.append_top || '0' }}
+          INPUT_SORT_BY: ${{ inputs.sort_by || 'diff' }}
+        run: |
+          $py = if ($env:GIIN_PYTHON_EXE -and (Test-Path $env:GIIN_PYTHON_EXE)) { $env:GIIN_PYTHON_EXE } else { 'python' }
+          $reportPath = Join-Path $env:RUNNER_TEMP 'muse_sync_report.md'
+          $summaryPath = Join-Path $env:RUNNER_TEMP 'muse_sync_summary.json'
+          $appendTop = if ($env:INPUT_APPEND_TOP -match '^\d+$') { $env:INPUT_APPEND_TOP } else { '0' }
+          $sortBy = if ($env:INPUT_SORT_BY -in @('diff', 'rate')) { $env:INPUT_SORT_BY } else { 'diff' }
+
+          & $py scripts/ci_muse_sync.py `
+            --append-top $appendTop `
+            --sort-by $sortBy `
+            --report-md $reportPath `
+            --summary-json $summaryPath
+          $rc = $LASTEXITCODE
+
+          $appliedCount = 0
+          $identityFailed = 0
+          if (Test-Path $summaryPath) {
+            $sum = Get-Content -Path $summaryPath -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($null -ne $sum.sync_overrides.applied_count) { $appliedCount = [int]$sum.sync_overrides.applied_count }
+            if ($null -ne $sum.sync_overrides.identity_failed) { $identityFailed = [int]$sum.sync_overrides.identity_failed }
+          }
+          "report_path=$reportPath" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "applied_count=$appliedCount" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "identity_failed=$identityFailed" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          exit $rc
+
+      - name: Commit and Push Updated Overrides & Exports
+        if: >-
+          success() &&
+          steps.muse_sync.outputs.applied_count != '0' &&
+          inputs.skip_push != true
+        shell: powershell
+        env:
+          ISSUE_NUMBER: ${{ github.event.issue.number || '' }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          $targets = @(
+            'seijishikin_overrides/R7_verified.json',
+            'data.js',
+            'data/giin/member_name_db.json',
+            'party_colors.js',
+            'seijishikin_summary.js',
+            'seijishikin_donors.js'
+          )
+          git add -- $targets
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          git diff --cached --quiet
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host 'No staged changes to commit.'
+            exit 0
+          }
+
+          $suffix = if ($env:ISSUE_NUMBER) { " (#$($env:ISSUE_NUMBER))" } else { "" }
+          git commit -m "chore(muse): sync verified overrides$suffix"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          git pull --rebase origin main
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          git push origin HEAD:main
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Comment and Close Issue on Success
+        if: success() && github.event_name == 'issues'
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          REPORT_PATH: ${{ steps.muse_sync.outputs.report_path }}
+        run: |
+          gh issue comment $env:ISSUE_NUMBER --repo ${{ github.repository }} --body-file $env:REPORT_PATH
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          gh issue close $env:ISSUE_NUMBER --repo ${{ github.repository }} --reason completed
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Comment Failure Details on Issue
+        if: failure() && github.event_name == 'issues'
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          REPORT_PATH: ${{ steps.muse_sync.outputs.report_path }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          $body = if ($env:REPORT_PATH -and (Test-Path $env:REPORT_PATH)) {
+            (Get-Content -Path $env:REPORT_PATH -Raw -Encoding UTF8) + "`n詳細ログ: $env:RUN_URL"
+          } else {
+            "Muse 同期処理が失敗しました。詳細ログを確認してください: $env:RUN_URL"
+          }
+          $tmpBody = Join-Path $env:RUNNER_TEMP 'muse_fail_comment.md'
+          $body | Out-File -FilePath $tmpBody -Encoding utf8
+          gh issue comment $env:ISSUE_NUMBER --repo ${{ github.repository }} --body-file $tmpBody
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

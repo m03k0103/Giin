@@ -33,6 +33,7 @@ from pipeline.base_db import (  # noqa: E402
     sanitize_form02_impossible_amounts,
 )
 from pipeline.io_utils import utc_now_iso  # noqa: E402
+from pipeline.paths import get_default_base_db, get_private_data_dir  # noqa: E402
 from pipeline.extractor import NdlOcrEngine, _looks_like_usable_text, extract_structured_form_page  # noqa: E402
 from pipeline.forms import (  # noqa: E402
     detect_form_number,
@@ -41,7 +42,7 @@ from pipeline.forms import (  # noqa: E402
     reconcile_son13_with_summary2,
 )
 
-DEFAULT_BASE_DB = os.path.join(BASE_DIR, "data", "private", "phase1_r7_refresh", "base.db")
+DEFAULT_BASE_DB = str(get_default_base_db())
 
 if sys.platform == "win32":
     for stream in (sys.stdout, sys.stderr):
@@ -597,7 +598,7 @@ def main() -> int:
         default=6,
         help="Max candidate pages per PDF (default 6)",
     )
-    parser.add_argument("--ov-cache-dir", default=os.path.join(BASE_DIR, "data", "private", "ov_cache"), help="OpenVINO cache dir")
+    parser.add_argument("--ov-cache-dir", default=str(get_private_data_dir() / "ov_cache"), help="OpenVINO cache dir")
     parser.add_argument("--text-only", action="store_true", help="Do not initialize image OCR engine (pdfplumber only)")
     parser.add_argument("--dry-run", action="store_true", help="Roll back DB updates after testing")
     args = parser.parse_args()

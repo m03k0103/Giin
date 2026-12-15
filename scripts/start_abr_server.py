@@ -32,8 +32,11 @@ if sys.platform == "win32":
 GIIN_ROOT = Path(__file__).resolve().parent.parent
 if str(GIIN_ROOT) not in sys.path:
     sys.path.insert(0, str(GIIN_ROOT))
-DEFAULT_MT_TOWN_ZIP = GIIN_ROOT / "data" / "private" / "mt_town_all.csv.zip"
-DEFAULT_ABRG_DIR = GIIN_ROOT / "data" / "private" / "abr_geocoder"
+
+from pipeline.paths import get_default_abr_geocoder_dir, get_default_mt_town_zip
+
+DEFAULT_MT_TOWN_ZIP = get_default_mt_town_zip()
+DEFAULT_ABRG_DIR = get_default_abr_geocoder_dir()
 DEFAULT_NODE_EXE = DEFAULT_ABRG_DIR / "runtime" / "node-v22.23.5-win-x64" / "node.exe"
 DEFAULT_CLI_JS = (
     DEFAULT_ABRG_DIR

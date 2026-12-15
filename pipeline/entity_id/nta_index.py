@@ -13,8 +13,10 @@ import time
 from typing import Dict, List, Optional, Tuple
 import zipfile
 
-DEFAULT_NTA_ZIP_PATH = r"D:\dev\Giin\data\private\nta_corp\00_zenkoku_all_20261130.zip"
-DEFAULT_NTA_INDEX_DB_PATH = r"D:\dev\Giin\data\private\nta_corp\nta_corp_index.db"
+from ..paths import get_default_nta_index_db, get_default_nta_zip
+
+DEFAULT_NTA_ZIP_PATH = str(get_default_nta_zip())
+DEFAULT_NTA_INDEX_DB_PATH = str(get_default_nta_index_db())
 
 _VARIANT_PATH = (
     Path(__file__).resolve().parent.parent / "cleansing" / "dictionaries" / "variant_kanji.json"

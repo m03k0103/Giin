@@ -21,9 +21,10 @@ if BASE_DIR not in sys.path:
 from pipeline.core_etl import build_inter_org_reconciliation  # noqa: E402
 from pipeline.core_schema import init_core_schema  # noqa: E402
 from pipeline.io_utils import write_two_row_csv  # noqa: E402
+from pipeline.paths import get_default_base_db, get_phase1_refresh_dir  # noqa: E402
 
-DEFAULT_BASE_DB = os.path.join(BASE_DIR, "data", "private", "phase1_r7_refresh", "base.db")
-DEFAULT_OUT_CSV = os.path.join(BASE_DIR, "data", "private", "phase1_r7_refresh", "inter_org_reconciliation_R7.csv")
+DEFAULT_BASE_DB = str(get_default_base_db())
+DEFAULT_OUT_CSV = str(get_phase1_refresh_dir() / "inter_org_reconciliation_R7.csv")
 
 if sys.platform == "win32":
     for stream in (sys.stdout, sys.stderr):

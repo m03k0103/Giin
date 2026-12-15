@@ -28,6 +28,7 @@ from pipeline.db import (
     mark_file_enriched,
 )
 from pipeline.entity_id import DEFAULT_NTA_INDEX_DB_PATH, LocalNtaCorporateResolver
+from pipeline.paths import get_default_base_db, get_default_batch_db
 from pipeline.postprocess import enrich_file_rows
 from run_batch import run_batch
 
@@ -248,12 +249,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Diff re-OCR helper for previously skipped form pages.")
     parser.add_argument(
         "--batch-db",
-        default=os.path.join(ROOT_DIR, "data", "private", "phase1_r7_refresh", "batch.db"),
+        default=str(get_default_batch_db()),
         help="Path to batch.db",
     )
     parser.add_argument(
         "--base-db",
-        default=os.path.join(ROOT_DIR, "data", "private", "phase1_r7_refresh", "base.db"),
+        default=str(get_default_base_db()),
         help="Path to base.db (used when syncing extracted pages)",
     )
     parser.add_argument("--forms", default="3,4,6,12", help="Comma-separated form numbers to re-extract")

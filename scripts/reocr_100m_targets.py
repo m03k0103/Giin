@@ -49,9 +49,10 @@ from pipeline.forms import (  # noqa: E402
     reconcile_son13_with_summary2,
 )
 from pipeline.io_utils import utc_now_iso  # noqa: E402
+from pipeline.paths import get_default_base_db, get_private_data_dir  # noqa: E402
 from scripts.recover_missing_form13 import recover_report_form13  # noqa: E402
 
-DEFAULT_BASE_DB = os.path.join(BASE_DIR, "data", "private", "phase1_r7_refresh", "base.db")
+DEFAULT_BASE_DB = str(get_default_base_db())
 DEFAULT_PUBLIC_DB = os.path.join(BASE_DIR, "data", "political_funds_public.db")
 
 if sys.platform == "win32":
@@ -685,7 +686,7 @@ def main() -> int:
     parser.add_argument("--max-diff", type=int, default=1_000_000_000, help="Maximum exclusive discrepancy (default 1,000,000,000)")
     parser.add_argument("--limit", type=int, default=0, help="Optional limit on target count")
     parser.add_argument("--device", default="auto", choices=["auto", "npu", "gpu", "cpu"], help="OCR device")
-    parser.add_argument("--ov-cache-dir", default=os.path.join(BASE_DIR, "data", "private", "ov_cache"), help="OpenVINO cache dir")
+    parser.add_argument("--ov-cache-dir", default=str(get_private_data_dir() / "ov_cache"), help="OpenVINO cache dir")
     parser.add_argument("--commit-batch-size", type=int, default=50, help="Commit every N reports (default 50)")
     parser.add_argument("--zero-denom-only", action="store_true", help="Select reports where ic=0 & inc_bd>0 or te=0 & exp_bd>0")
     parser.add_argument("--form02-only", action="store_true", help="Strictly re-OCR only 1 form_02 page per report")

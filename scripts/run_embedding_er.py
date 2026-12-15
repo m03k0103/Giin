@@ -51,9 +51,11 @@ from pipeline.entity_resolution import (
     load_active_entities,
 )
 
-DEFAULT_BASE_DB = _REPO_ROOT / "data" / "private" / "phase1_r7_refresh" / "base.db"
-DEFAULT_REVIEW_CSV = _REPO_ROOT / "data" / "private" / "er_review_candidates.csv"
-DEFAULT_APPROVAL_LOG = _REPO_ROOT / "data" / "private" / "er_approved_merges.json"
+from pipeline.paths import get_default_base_db, get_private_data_dir
+
+DEFAULT_BASE_DB = get_default_base_db()
+DEFAULT_REVIEW_CSV = get_private_data_dir() / "er_review_candidates.csv"
+DEFAULT_APPROVAL_LOG = get_private_data_dir() / "er_approved_merges.json"
 DEFAULT_ALIASES_JSON = _REPO_ROOT / "pipeline" / "cleansing" / "dictionaries" / "donor_name_aliases.json"
 
 

@@ -32,8 +32,9 @@ if BASE_DIR not in sys.path:
 from pipeline.cleansing.name import clean_name, strip_ocr_edge_symbols  # noqa: E402
 from pipeline.entity_id.registry import merge_entities_cluster, sync_clusters_from_entities  # noqa: E402
 from pipeline.io_utils import utc_now_iso  # noqa: E402
+from pipeline.paths import get_default_base_db  # noqa: E402
 
-DEFAULT_BASE_DB = os.path.join(BASE_DIR, "data", "private", "phase1_r7_refresh", "base.db")
+DEFAULT_BASE_DB = str(get_default_base_db())
 DETAIL_TABLES: Tuple[str, ...] = (
     "form_05_grant_income",
     "form_07_donations",

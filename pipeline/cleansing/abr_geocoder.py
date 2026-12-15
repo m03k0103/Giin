@@ -16,12 +16,17 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from ..paths import (
+    get_default_abr_cache_db,
+    get_default_abr_geocoder_dir,
+    get_default_irregular_log,
+)
 from .address import AddressResolverProtocol, ParsedAddressParts, _VALID_PREFS
 
 _GIIN_ROOT = Path(__file__).resolve().parent.parent.parent
-DEFAULT_ABRG_DIR = str(_GIIN_ROOT / "data" / "private" / "abr_geocoder")
-DEFAULT_ABR_CACHE_DB = str(_GIIN_ROOT / "data" / "private" / "abr_geocode_cache.db")
-DEFAULT_IRREGULAR_LOG_PATH = str(_GIIN_ROOT / "data" / "private" / "irregular_records.jsonl")
+DEFAULT_ABRG_DIR = str(get_default_abr_geocoder_dir())
+DEFAULT_ABR_CACHE_DB = str(get_default_abr_cache_db())
+DEFAULT_IRREGULAR_LOG_PATH = str(get_default_irregular_log())
 DEFAULT_ABR_PORT = 8013
 DEFAULT_ABR_ENDPOINT = f"http://127.0.0.1:{DEFAULT_ABR_PORT}/geocode"
 _CANARY_PROBE_ADDRESS = "東京都千代田区永田町1-7-1"

@@ -56,9 +56,10 @@ from pipeline.entity_resolution.guards import (  # noqa: E402
 from pipeline.forms import parse_form_detail_grid, parse_son13_expense_summary_structured  # noqa: E402
 from pipeline.io_utils import utc_now_iso, write_two_row_csv  # noqa: E402
 from pipeline.org_matching import build_political_org_reconcile_key  # noqa: E402
+from pipeline.paths import get_default_base_db, get_phase1_refresh_dir  # noqa: E402
 
-DEFAULT_BASE_DB = os.path.join(BASE_DIR, "data", "private", "phase1_r7_refresh", "base.db")
-DEFAULT_ROUNDTRIP_CSV = os.path.join(BASE_DIR, "data", "private", "phase1_r7_refresh", "roundtrip_audit_R7.csv")
+DEFAULT_BASE_DB = str(get_default_base_db())
+DEFAULT_ROUNDTRIP_CSV = str(get_phase1_refresh_dir() / "roundtrip_audit_R7.csv")
 
 DETAIL_TABLE_SPECS: Tuple[Tuple[int, str, str, str, str], ...] = (
     # (form_no, table_name, name_col, addr_col, date_col)
@@ -538,59 +539,196 @@ def _fix_phase_d_outliers_and_subtotals(conn: sqlite3.Connection, dry_run: bool,
     return stats
 
 
-def _fix_phase_e_ditto_inherit(conn: sqlite3.Connection, dry_run: bool, commit_batch_size: int = 50) -> Dict[str, int]:
+_SUBTOTAL_BOUNDARY_RE = re.compile(r"^(?:その他の|計|合計|小計)")
+
+
+def _prune_orphan_ditto_entities(
+    conn: sqlite3.Connection,
+    dry_run: bool,
+    commit_batch_size: int = 50,
+) -> int:
+    """Delete unreferenced ditto-only entities and their cluster links."""
+    cand_rows = conn.execute(
+        "SELECT entity_id, canonical_name FROM entities WHERE LENGTH(TRIM(COALESCE(canonical_name, ''))) <= 8"
+    ).fetchall()
+    ditto_eids = [str(r["entity_id"]) for r in cand_rows if _is_ditto_token(str(r["canonical_name"] or ""))]
+    if not ditto_eids:
+        return 0
+
+    existing_tbls = {
+        str(r[0])
+        for r in conn.execute("SELECT name FROM sqlite_master WHERE type IN ('table', 'view')").fetchall()
+    }
+    ref_specs = [
+        ("form_04_loans", ("entity_id",)),
+        ("form_05_grant_income", ("entity_id",)),
+        ("form_07_donations", ("entity_id",)),
+        ("form_11_party_payments", ("entity_id",)),
+        ("form_14_ordinary_expenses", ("entity_id",)),
+        ("form_15_political_expenses", ("entity_id",)),
+        ("form_16_grants_detail", ("entity_id",)),
+        ("core_organizations", ("entity_id",)),
+        ("core_politicians", ("entity_id",)),
+        ("core_parties", ("entity_id",)),
+        ("core_reports", ("org_entity_id",)),
+        ("unique_entity_redirects", ("old_unique_entity_id", "new_unique_entity_id")),
+    ]
+    referenced: set[str] = set()
+    ditto_set = set(ditto_eids)
+    for tbl, cols in ref_specs:
+        if tbl not in existing_tbls:
+            continue
+        tbl_cols = {str(r[1]) for r in conn.execute(f"PRAGMA table_info({tbl})").fetchall()}
+        for col in cols:
+            if col not in tbl_cols:
+                continue
+            for (val,) in conn.execute(f"SELECT DISTINCT {col} FROM {tbl} WHERE COALESCE({col}, '') != ''"):
+                sv = str(val)
+                if sv in ditto_set:
+                    referenced.add(sv)
+
+    orphan_eids = [eid for eid in ditto_eids if eid not in referenced]
+    if not orphan_eids or dry_run:
+        return len(orphan_eids)
+
+    chunk_sz = max(50, int(commit_batch_size) * 4)
+    for idx in range(0, len(orphan_eids), chunk_sz):
+        chunk = orphan_eids[idx : idx + chunk_sz]
+        placeholders = ",".join("?" * len(chunk))
+        conn.execute(f"DELETE FROM entity_clusters WHERE entity_id IN ({placeholders})", chunk)
+        conn.execute(f"DELETE FROM entities WHERE entity_id IN ({placeholders})", chunk)
+        conn.commit()
+    return len(orphan_eids)
+
+
+def _fix_phase_e_ditto_inherit(conn: sqlite3.Connection, dry_run: bool, commit_batch_size: int = 50) -> Dict[str, Any]:
     """Inherit counterparty name/address/entity_id from previous valid row in same (report_uid, file_id, form)."""
-    stats = {"ditto_rows_found": 0, "ditto_inherited": 0}
+    stats: Dict[str, Any] = {
+        "ditto_rows_found": 0,
+        "ditto_inherited": 0,
+        "ditto_remaining_no_prev": 0,
+        "orphan_ditto_entities_pruned": 0,
+        "by_table": {},
+    }
     ops: List[Tuple[str, Tuple[Any, ...]]] = []
 
-    for fno, tbl, ncol, acol, _dcol in DETAIL_TABLE_SPECS:
+    ditto_entity_ids = {
+        str(r["entity_id"])
+        for r in conn.execute(
+            "SELECT entity_id, canonical_name FROM entities WHERE LENGTH(TRIM(COALESCE(canonical_name, ''))) <= 8"
+        ).fetchall()
+        if _is_ditto_token(str(r["canonical_name"] or ""))
+    }
+
+    phase_e_tables: List[Tuple[str, str, Optional[str], bool]] = [
+        ("form_04_loans", "lender_name_raw", None, False),
+    ] + [(tbl, ncol, acol, True) for _fno, tbl, ncol, acol, _dcol in DETAIL_TABLE_SPECS]
+
+    for tbl, ncol, acol, has_addr in phase_e_tables:
+        tbl_cols = {str(r[1]) for r in conn.execute(f"PRAGMA table_info({tbl})").fetchall()}
+        has_dcat = "donor_category" in tbl_cols
+        sel_cols = [
+            "id", "report_uid", "file_id", "page_no", "row_index",
+            f"{ncol} AS nm",
+            f"{acol} AS addr" if (has_addr and acol) else "NULL AS addr",
+            "donor_category AS dcat" if has_dcat else "'' AS dcat",
+            "cleaned_name", "name_entity_key",
+            "cleaned_address" if has_addr else "NULL AS cleaned_address",
+            "address_entity_key" if has_addr else "NULL AS address_entity_key",
+            "postal_code" if has_addr else "NULL AS postal_code",
+            "prefecture" if has_addr else "NULL AS prefecture",
+            "entity_id",
+        ]
         rows = conn.execute(
             f"""
-            SELECT id, report_uid, file_id, page_no, row_index, {ncol} AS nm, {acol} AS addr,
-                   cleaned_name, name_entity_key, cleaned_address, address_entity_key,
-                   postal_code, prefecture, entity_id
+            SELECT {', '.join(sel_cols)}
             FROM {tbl}
             WHERE row_kind = 'detail'
             ORDER BY report_uid ASC, file_id ASC, page_no ASC, row_index ASC, id ASC
             """
         ).fetchall()
+
         prev_key: Optional[Tuple[int, int]] = None
+        prev_dcat: str = ""
         prev_valid: Optional[Tuple[Any, ...]] = None
+        t_found = 0
+        t_inh = 0
+
         for r in rows:
             cur_key = (int(r["report_uid"]), int(r["file_id"]))
+            cur_dcat = str(r["dcat"] or "").strip() if has_dcat else ""
             if cur_key != prev_key:
                 prev_key = cur_key
+                prev_dcat = cur_dcat
                 prev_valid = None
+            elif has_dcat and cur_dcat and prev_dcat and cur_dcat != prev_dcat:
+                prev_dcat = cur_dcat
+                prev_valid = None
+            elif has_dcat and cur_dcat and not prev_dcat:
+                prev_dcat = cur_dcat
+
             nm_s = str(r["nm"] or "").strip()
-            if _is_ditto_token(nm_s):
+            cln_s = str(r["cleaned_name"] or "").strip()
+            if _is_ditto_token(nm_s) or (not nm_s and _is_ditto_token(cln_s)):
                 stats["ditto_rows_found"] += 1
+                t_found += 1
                 if prev_valid is not None:
                     stats["ditto_inherited"] += 1
+                    t_inh += 1
                     if not dry_run:
-                        ops.append((
-                            f"""
-                            UPDATE {tbl}
-                               SET {ncol} = ?, {acol} = COALESCE(NULLIF({acol}, ''), ?),
-                                   cleaned_name = ?, name_entity_key = ?,
-                                   cleaned_address = COALESCE(NULLIF(cleaned_address, ''), ?),
-                                   address_entity_key = COALESCE(NULLIF(address_entity_key, ''), ?),
-                                   postal_code = COALESCE(NULLIF(postal_code, ''), ?),
-                                   prefecture = COALESCE(NULLIF(prefecture, ''), ?),
-                                   entity_id = ?
-                             WHERE id = ?
-                            """,
-                            prev_valid + (int(r["id"]),),
-                        ))
+                        if has_addr and acol:
+                            ops.append((
+                                f"""
+                                UPDATE {tbl}
+                                   SET {ncol} = ?, {acol} = COALESCE(NULLIF({acol}, ''), ?),
+                                       cleaned_name = ?, name_entity_key = ?,
+                                       cleaned_address = COALESCE(NULLIF(cleaned_address, ''), ?),
+                                       address_entity_key = COALESCE(NULLIF(address_entity_key, ''), ?),
+                                       postal_code = COALESCE(NULLIF(postal_code, ''), ?),
+                                       prefecture = COALESCE(NULLIF(prefecture, ''), ?),
+                                       entity_id = ?
+                                 WHERE id = ?
+                                """,
+                                prev_valid + (int(r["id"]),),
+                            ))
+                        else:
+                            ops.append((
+                                f"""
+                                UPDATE {tbl}
+                                   SET {ncol} = ?,
+                                       cleaned_name = ?, name_entity_key = ?,
+                                       entity_id = ?
+                                 WHERE id = ?
+                                """,
+                                (prev_valid[0], prev_valid[2], prev_valid[3], prev_valid[8], int(r["id"])),
+                            ))
                         if len(ops) >= commit_batch_size * 5:
                             for q, params in ops:
                                 conn.execute(q, params)
                             conn.commit()
                             ops.clear()
-            elif nm_s and not _is_subtotal_leak_name(nm_s) and str(r["entity_id"] or "").strip():
+                else:
+                    stats["ditto_remaining_no_prev"] += 1
+                    cur_eid = str(r["entity_id"] or "").strip()
+                    if not dry_run and cur_eid and cur_eid in ditto_entity_ids:
+                        ops.append((f"UPDATE {tbl} SET entity_id = NULL WHERE id = ?", (int(r["id"]),)))
+                        if len(ops) >= commit_batch_size * 5:
+                            for q, params in ops:
+                                conn.execute(q, params)
+                            conn.commit()
+                            ops.clear()
+            elif not nm_s and not cln_s:
+                # Intervening blank-name row must not clear prev_valid
+                continue
+            elif _is_subtotal_leak_name(nm_s or cln_s) or _SUBTOTAL_BOUNDARY_RE.match(nm_s or cln_s):
+                prev_valid = None
+            else:
+                eff_nm = nm_s or cln_s
+                eff_cln = cln_s or nm_s
                 prev_valid = (
-                    nm_s,
+                    eff_nm,
                     r["addr"],
-                    r["cleaned_name"],
+                    eff_cln,
                     r["name_entity_key"],
                     r["cleaned_address"],
                     r["address_entity_key"],
@@ -598,13 +736,18 @@ def _fix_phase_e_ditto_inherit(conn: sqlite3.Connection, dry_run: bool, commit_b
                     r["prefecture"],
                     r["entity_id"],
                 )
-            else:
-                prev_valid = None
+
+        if t_found:
+            stats["by_table"][tbl] = {"found": t_found, "inherited": t_inh}
 
     if not dry_run and ops:
         for q, params in ops:
             conn.execute(q, params)
         conn.commit()
+
+    stats["orphan_ditto_entities_pruned"] = _prune_orphan_ditto_entities(
+        conn, dry_run=dry_run, commit_batch_size=commit_batch_size
+    )
     return stats
 
 
@@ -711,6 +854,7 @@ def run_repair(
     *,
     execute: bool = False,
     audit_only: bool = False,
+    phase_e_only: bool = False,
     commit_batch_size: int = 50,
     abr_cache_db: str = DEFAULT_ABR_CACHE_DB,
 ) -> Dict[str, Any]:
@@ -727,9 +871,20 @@ def run_repair(
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA busy_timeout=60000")
-    resolver = _AbrCacheOnlyResolver(abr_cache_db)
+    resolver = _AbrCacheOnlyResolver(abr_cache_db) if not phase_e_only else None
     dry_run = not execute
     try:
+        if phase_e_only:
+            res_e = _fix_phase_e_ditto_inherit(conn, dry_run=dry_run, commit_batch_size=commit_batch_size)
+            if dry_run and conn.in_transaction:
+                conn.rollback()
+            return {
+                "execute": execute,
+                "phase_e_only": True,
+                "phase_e_ditto_inherit": res_e,
+                "elapsed_sec": round(time.perf_counter() - t0, 2),
+            }
+
         res_a = _fix_phase_a_cr_ir_04(conn, dry_run=dry_run)
         if not dry_run:
             conn.commit()
@@ -753,7 +908,8 @@ def run_repair(
             conn.rollback()
         raise
     finally:
-        resolver.close()
+        if resolver is not None:
+            resolver.close()
         conn.close()
 
 
@@ -763,6 +919,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--roundtrip-csv", default=DEFAULT_ROUNDTRIP_CSV, help="Path to roundtrip audit CSV")
     parser.add_argument("--execute", action="store_true", help="Persist repairs to base.db (default: dry-run)")
     parser.add_argument("--audit-only", action="store_true", help="Only export roundtrip_audit_R7.csv after Stage 4")
+    parser.add_argument("--phase-e-only", action="store_true", help="Only execute Phase E ditto-mark inheritance and entity cleanup")
     parser.add_argument("--commit-batch-size", type=int, default=50, help="Commit batch size")
     args = parser.parse_args(argv)
 
@@ -771,6 +928,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         roundtrip_csv_path=args.roundtrip_csv,
         execute=bool(args.execute),
         audit_only=bool(args.audit_only),
+        phase_e_only=bool(args.phase_e_only),
         commit_batch_size=max(1, int(args.commit_batch_size)),
     )
     print(summary, flush=True)

@@ -1710,12 +1710,29 @@ def _clean_field_tail(val: Optional[str], field_name: Optional[str] = None) -> O
     return s or None
 
 
+_DITTO_ONLY_TOKENS = frozenset({
+    "〃", '"', "”", "“", "″", "′", "'", "''", "’", "‘", "〝", "〞",
+    "!!", "!", "同上", "上同", "同上通り", "同左",
+})
+_DITTO_ONLY_RE = re.compile(r"^[〃\"””“″′'’‘〝〞,、・!\?]+$")
+
+
+def _is_standalone_ditto(val: Optional[str]) -> bool:
+    """Return True when a cell value is solely a ditto mark / repeat token."""
+    comp = re.sub(r"[\s\u3000]+", "", unicodedata.normalize("NFKC", val or ""))
+    if not comp:
+        return False
+    if comp in _DITTO_ONLY_TOKENS:
+        return True
+    return bool(_DITTO_ONLY_RE.fullmatch(comp))
+
+
 def _is_noisy_field_value(field: str, val: Optional[str]) -> bool:
     """Return True when an extracted field value is recognizable OCR noise rather than real data."""
     if not val:
         return True
     s = val.strip()
-    if not s or s == "〃":
+    if not s or _is_standalone_ditto(s):
         return True
     if _NOISY_PAREN_NUM_RE.match(s):
         return True
@@ -1735,13 +1752,12 @@ def _same_entity_hint(a: Dict[str, Any], b: Dict[str, Any]) -> bool:
     from difflib import SequenceMatcher
     from .entity_resolution.guards import _extract_municipalities, _extract_prefectures, check_structural_conflict
 
-    ditto_tokens = {"", "〃", '"', "”", "“", "!!", "同上", "上同"}
     name_a = re.sub(r"\s+", "", _clean_field_tail(a.get("payer_or_payee")) or "")
     name_b = re.sub(r"\s+", "", _clean_field_tail(b.get("payer_or_payee")) or "")
     is_num_a = bool(name_a and re.fullmatch(r"[\d\.\*\-,、・]+", name_a))
     is_num_b = bool(name_b and re.fullmatch(r"[\d\.\*\-,、・]+", name_b))
-    valid_name_a = bool(name_a and not is_num_a and name_a not in ditto_tokens)
-    valid_name_b = bool(name_b and not is_num_b and name_b not in ditto_tokens)
+    valid_name_a = bool(name_a and not is_num_a and not _is_standalone_ditto(name_a))
+    valid_name_b = bool(name_b and not is_num_b and not _is_standalone_ditto(name_b))
 
     # Never merge structurally distinct entities (e.g. different prefectures/municipalities/districts/koenkai names)
     if valid_name_a and valid_name_b:
@@ -2459,8 +2475,17 @@ def parse_form_detail_grid(
                     if not raw_val:
                         continue
                     if fname in ("payer_or_payee", "address", "occupation"):
-                        if raw_val.strip() == "〃" and raw_rows and raw_rows[-1].get(fname):
-                            record[fname] = raw_rows[-1][fname]
+                        if _is_standalone_ditto(raw_val):
+                            prev_val = next(
+                                (
+                                    r.get(fname)
+                                    for r in reversed(raw_rows)
+                                    if r.get(fname) and not _is_standalone_ditto(str(r.get(fname)))
+                                ),
+                                None,
+                            )
+                            if prev_val:
+                                record[fname] = prev_val
                         else:
                             cleaned_val = _clean_field_tail(raw_val, field_name=fname)
                             if fname == "occupation" and _is_noisy_field_value("occupation", cleaned_val):
@@ -2487,6 +2512,33 @@ def parse_form_detail_grid(
                 ):
                     record["address"] = _clean_field_tail(p_cur2, field_name="address")
                     record["payer_or_payee"] = None
+            elif "address" in after_fields and "occupation" in after_fields and "remarks" in after_fields:
+                addr_v = str(record.get("address") or "").strip()
+                occ_v = str(record.get("occupation") or "").strip()
+                rem_v = str(record.get("remarks") or "").strip()
+                if addr_v and occ_v and rem_v:
+                    from .cleansing.occupation import is_address_like_occupation
+
+                    rem_norm = unicodedata.normalize("NFKC", rem_v).strip()
+                    is_non_occ_rem = bool(
+                        re.search(
+                            r"(?:無償提供|無償貸与|寄附|滞在費|調査研究広報|領収書|按分|振込|現金|小切手|備考|注\d|[※＊])",
+                            rem_norm,
+                        )
+                        or re.fullmatch(r"[\d,.\-/\s]+", rem_norm)
+                    )
+                    if (
+                        is_address_like_occupation(occ_v, address_raw=addr_v)
+                        and not is_non_occ_rem
+                        and not is_address_like_occupation(rem_norm)
+                    ):
+                        combined_addr = addr_v if occ_v in addr_v else f"{addr_v}{occ_v}"
+                        record["address"] = _clean_field_tail(combined_addr, field_name="address")
+                        cleaned_occ = _clean_field_tail(rem_norm, field_name="occupation")
+                        if cleaned_occ and _is_noisy_field_value("occupation", cleaned_occ):
+                            cleaned_occ = None
+                        record["occupation"] = cleaned_occ
+                        record["remarks"] = None
         else:
             # No date column (e.g. その3/4/6/17/18): merge numeric cells after left_col (or start_c if label missing)
             amt_slice = texts[amt_start :]
@@ -2498,7 +2550,12 @@ def parse_form_detail_grid(
                     record["address"] = _clean_field_tail(t)
 
             # Drop empty/border-noise/header/subcategory lines that have neither date nor valid item/address
-            if record["address"] is None:
+            can_ditto_left = bool(
+                left_val
+                and _is_standalone_ditto(left_val)
+                and any(r.get(left_field) and not _is_standalone_ditto(str(r.get(left_field))) for r in raw_rows)
+            )
+            if record["address"] is None and not (can_ditto_left and record["amount_candidates"]):
                 if _is_pure_noise_detail_label(left_val):
                     continue
                 if re.fullmatch(r"[1一Iｌ\|\s,\.\"'\"()（）\[\]]+", clean_all):
@@ -2509,7 +2566,7 @@ def parse_form_detail_grid(
                     continue
                 if form_no in (5, 7, 8, 9, 10, 11, 12, 14, 15, 16) and (
                     not record["amount_candidates"]
-                    or len(re.sub(r"\s+", "", str(left_val or ""))) <= 2
+                    or (len(re.sub(r"\s+", "", str(left_val or ""))) <= 2 and not can_ditto_left)
                     or (
                         form_no in (7, 14, 15)
                         and (
@@ -2520,9 +2577,18 @@ def parse_form_detail_grid(
                 ):
                     continue
 
-        # Carry forward standalone ditto left label when previous row had a value
-        if left_val and left_val.strip() == "〃" and raw_rows and raw_rows[-1].get(left_field):
-            record[left_field] = raw_rows[-1][left_field]
+        # Carry forward standalone ditto left label when any previous row had a valid value
+        if left_val and _is_standalone_ditto(left_val):
+            prev_left = next(
+                (
+                    r.get(left_field)
+                    for r in reversed(raw_rows)
+                    if r.get(left_field) and not _is_standalone_ditto(str(r.get(left_field)))
+                ),
+                None,
+            )
+            if prev_left:
+                record[left_field] = prev_left
 
         raw_rows.append(record)
 

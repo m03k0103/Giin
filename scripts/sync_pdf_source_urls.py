@@ -59,9 +59,11 @@ if sys.platform == "win32":
             except Exception:
                 pass
 
-DEFAULT_BASE_DB_PATH = str(DOMAIN_REPO_ROOT / "data" / "private" / "phase1_r7_refresh" / "base.db")
+from pipeline.paths import get_default_base_db, get_private_data_dir  # noqa: E402
+
+DEFAULT_BASE_DB_PATH = str(get_default_base_db())
 DEFAULT_DOWNLOAD_LIST_PATH = str(DOMAIN_REPO_ROOT / "Reports" / "2025_download_list.csv")
-DEFAULT_REPORT_DIR = str(DOMAIN_REPO_ROOT / "data" / "private" / "url_sync_reports")
+DEFAULT_REPORT_DIR = str(get_private_data_dir() / "url_sync_reports")
 
 AUDIT_CSV_COLUMNS: List[Tuple[str, str]] = [
     ("report_uid", "論理報告書ID"),

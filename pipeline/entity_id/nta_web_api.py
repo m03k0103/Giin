@@ -12,11 +12,12 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 from ..cleansing.name import clean_name
+from ..paths import get_default_nta_webapi_cache_db
 from .nta_index import DEFAULT_NTA_INDEX_DB_PATH, normalize_corp_key
 from .resolver import CorporateNumberResolverProtocol, LocalNtaCorporateResolver
 from .validator import is_valid_corporate_number
 
-DEFAULT_NTA_WEBAPI_CACHE_DB = r"D:\dev\Giin\data\private\nta_corp\nta_webapi_cache.db"
+DEFAULT_NTA_WEBAPI_CACHE_DB = str(get_default_nta_webapi_cache_db())
 NTA_API_NAME_URL = "https://api.houjin-bangou.nta.go.jp/4/name"
 NTA_API_NUM_URL = "https://api.houjin-bangou.nta.go.jp/4/num"
 

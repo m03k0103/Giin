@@ -46,6 +46,7 @@ from pipeline.cleansing import AbrGeocoderResolver
 from pipeline.cleansing.loader import load_dictionary
 from pipeline.cleansing.name import clean_name
 from pipeline.core_etl import build_core
+from pipeline.db_guard import verify_sqlite_db_health, warn_if_inside_cloud_sync_dir
 from pipeline.diet_members_db import build_member_name_db_dict_from_db, count_diet_members
 from pipeline.domain import STD_7_ORG_CATEGORIES, strip_pdf_noise
 from pipeline.entity_id import LocalNtaCorporateResolver
@@ -62,6 +63,11 @@ from pipeline.extractor import NdlOcrEngine, _looks_like_usable_text
 from pipeline.forms import parse_son1_cover_structured
 from pipeline.io_utils import atomic_write_json as _atomic_write_json
 from pipeline.io_utils import utc_now_iso as _utc_now
+from pipeline.paths import (
+    get_default_abr_cache_db,
+    get_phase1_refresh_dir,
+    get_private_data_dir,
+)
 from run_batch import run_batch
 
 
@@ -601,9 +607,9 @@ def main() -> None:
         Path(args.out_dir).resolve()
         if args.out_dir
         else (
-            _GIIN_ROOT / "data" / "private" / "eval_benchmark" / f"drop65_pilot{args.pilot}"
+            get_private_data_dir() / "eval_benchmark" / f"drop65_pilot{args.pilot}"
             if is_pilot
-            else _GIIN_ROOT / "data" / "private" / "phase1_r7_refresh"
+            else get_phase1_refresh_dir()
         )
     )
     work_dir.mkdir(parents=True, exist_ok=True)
@@ -615,28 +621,49 @@ def main() -> None:
 
     # Stage 0: Fail-Fast preflight & backup
     if args.stage4_only:
-        print("[STAGE 0] Checking base.db (base_diet_members) (--stage4-only skips ABR/NTA server preflight)...", flush=True)
+        print("[STAGE 0] Checking base.db integrity, WAL freshness & core row counts (--stage4-only skips ABR/NTA preflight)...", flush=True)
     else:
-        print("[STAGE 0] Running Fail-Fast preflight checks (ABR / NTA / base.db base_diet_members)...", flush=True)
+        print("[STAGE 0] Running Fail-Fast preflight checks (ABR / NTA / base.db integrity & row counts)...", flush=True)
         abr_res = AbrGeocoderResolver(mode="rest")
         abr_res.preflight_check()
         abr_res.close()
         nta_res = LocalNtaCorporateResolver()
         nta_res.preflight_check()
         nta_res.close()
-    if not Path(base_db).exists():
-        raise FileNotFoundError(f"[FAIL-FAST] Required base.db not found: {base_db}")
-    chk_conn = sqlite3.connect(base_db, timeout=30.0)
-    try:
-        if count_diet_members(chk_conn) == 0:
-            raise RuntimeError(
-                f"[FAIL-FAST] base_diet_members is empty in {base_db}; run scraper.py first to populate base.db."
-            )
-    finally:
-        chk_conn.close()
+
+    cloud_warn = warn_if_inside_cloud_sync_dir(base_db, repo_root=_GIIN_ROOT)
+    if cloud_warn:
+        print(cloud_warn, flush=True)
+
+    if is_pilot:
+        verify_sqlite_db_health(
+            base_db,
+            min_rows_by_table={"base_diet_members": 1},
+            run_quick_check=True,
+        )
+    else:
+        health = verify_sqlite_db_health(
+            base_db,
+            min_bytes=10 * 1024 * 1024,
+            min_rows_by_table={"base_reports": 1000, "base_diet_members": 1},
+            run_quick_check=True,
+        )
+        print(
+            f"[STAGE 0] base.db OK: size={health['size_bytes']:,}B "
+            f"base_reports={health['table_counts'].get('base_reports', 0):,} "
+            f"base_diet_members={health['table_counts'].get('base_diet_members', 0):,}",
+            flush=True,
+        )
+        if Path(batch_db).exists():
+            b_health = verify_sqlite_db_health(batch_db, run_quick_check=True)
+            print(f"[STAGE 0] batch.db OK: size={b_health['size_bytes']:,}B", flush=True)
+        abr_cache_path = get_default_abr_cache_db()
+        if abr_cache_path.exists():
+            a_health = verify_sqlite_db_health(abr_cache_path, run_quick_check=True)
+            print(f"[STAGE 0] abr_geocode_cache.db OK: size={a_health['size_bytes']:,}B", flush=True)
 
     prod_pub = _GIIN_ROOT / "data" / "political_funds_public.db"
-    backup_dir = _GIIN_ROOT / "data" / "private" / "backup_pre_ssot"
+    backup_dir = get_private_data_dir() / "backup_pre_ssot"
     if is_pilot:
         master_pub = str(work_dir / "political_funds_public.db")
         donors_js = str(work_dir / "seijishikin_donors.js")

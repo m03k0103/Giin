@@ -449,7 +449,10 @@ _CORP_NAME_HINT_RE = re.compile(
     r"|(?:（株）|\(株\)|（有）|\(有\)|（同）|\(同\)|（一社）|（公社）|（一財）|（公財）)"
 )
 _GENERIC_UNKNOWN_NAMES = frozenset({"", "-", "―", "ー", "不明", "なし", "無し", "未記載", "計", "計 の 計", "合計", "小計"})
-_DITTO_ONLY_TOKENS = frozenset({"〃", '"', "”", "“", "!!", "!", "同上", "上同", "同上通り", "同左"})
+_DITTO_ONLY_TOKENS = frozenset({
+    "〃", '"', "”", "“", "″", "′", "'", "''", "’", "‘", "〝", "〞",
+    "!!", "!", "同上", "上同", "同上通り", "同左",
+})
 _SUBTOTAL_OR_SHEET_NOISE_RE = re.compile(
     r"^(?:小言十|合合計|計合計|このいな|この頁の.*|の頁の小.*|別紙明細書?|別紙.*|明細別紙|[\d\$\s\.,\-+*/=・]+|[A-Za-z0-9]{1,2})$"
 )
@@ -461,7 +464,7 @@ def _is_ditto_token(name: str) -> bool:
         return False
     if comp in _DITTO_ONLY_TOKENS:
         return True
-    return bool(re.fullmatch(r"[〃\"”“,、・!\?]+", comp))
+    return bool(re.fullmatch(r"[〃\"””“″′'’‘〝〞,、・!\?]+", comp))
 
 
 def _is_subtotal_leak_name(name: str) -> bool:
@@ -1424,7 +1427,7 @@ def build_core(
 
                 rep_inc_cap = int(sr.get("income_current_year") or 0)
                 rep_exp_cap = int(sr.get("total_expense") or 0)
-                prev_inc_by_form: Dict[int, Tuple[str, str, str, str, str, str]] = {}
+                prev_inc_by_form: Dict[Tuple[int, str], Tuple[str, str, str, str, str, str]] = {}
 
                 for form_no, raw_row, dtype_in, cat_in, raw_nm, base_nm, raw_addr, pref_in, occ_in, date_in, amt, raw_eid in income_candidates:
                     if _is_impossible_detail_amt(int(amt), rep_inc_cap):
@@ -1435,11 +1438,14 @@ def build_core(
                     eff_pref_in = pref_in
                     eff_raw_eid = raw_eid
                     eff_dtype_in = dtype_in
+                    inc_prev_key = (form_no, dtype_in if form_no == 7 else "")
                     if _is_subtotal_leak_name(eff_base_nm):
                         stats["impossible_detail_lines_skipped"] += 1
                         continue
                     if _is_ditto_token(eff_base_nm):
-                        prev_i = prev_inc_by_form.get(form_no)
+                        prev_i = prev_inc_by_form.get(inc_prev_key)
+                        if prev_i is None and form_no == 7 and (not dtype_in or dtype_in == "不明"):
+                            prev_i = prev_inc_by_form.get((form_no, ""))
                         if prev_i is not None:
                             eff_base_nm, eff_raw_addr, eff_pref_in, eff_raw_eid, eff_dtype_in, _ = prev_i
                         else:
@@ -1490,7 +1496,7 @@ def build_core(
                         )
                         if not had_valid:
                             stats["counterparty_entities_allocated"] += 1
-                        prev_inc_by_form[form_no] = (donor_name, eff_raw_addr, pref, donor_eid, dtype, occ_raw_clean)
+                        prev_inc_by_form[inc_prev_key] = (donor_name, eff_raw_addr, pref, donor_eid, dtype, occ_raw_clean)
 
                     tx_date = pfdb.normalize_and_validate_date(date_in)
                     off_addr = eff_raw_addr if (not is_other and dtype != "個人") else ""

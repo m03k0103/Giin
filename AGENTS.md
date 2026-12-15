@@ -19,7 +19,7 @@
 
 | 領域 | コード・入力正本 | 主な生成成果物 | 配信境界・制約 |
 |:---|:---|:---|:---|
-| **`[DP]` Data Platform** | `pipeline/`, `scraper.py`, `run_batch.py`, `scripts/`<br>正本: `data/private/phase1_r7_refresh/base.db`（`base_diet_members` / `base_diet_member_aliases` / `base_diet_meta` / 22様式 / `core_*` / `v_public_*`）＋ [`party_colors.json`](file:///d:/dev/Giin/pipeline/cleansing/dictionaries/party_colors.json) | `data/political_funds_public.db`（12テーブル）<br>[`data.js`](file:///d:/dev/Giin/data.js)・[`member_name_db.json`](file:///d:/dev/Giin/data/giin/member_name_db.json)<br>[`party_colors.js`](file:///d:/dev/Giin/party_colors.js)・[`seijishikin_summary.js`](file:///d:/dev/Giin/seijishikin_summary.js)・[`seijishikin_donors.js`](file:///d:/dev/Giin/seijishikin_donors.js) | `base.db`（`data/private/`）および `public.db`（`> 100 MB`）は Git 管理外（`seijishikin_reports/` も同様） |
+| **`[DP]` Data Platform** | `pipeline/`, `scraper.py`, `run_batch.py`, `scripts/`<br>正本: [`pipeline/paths.py`](file:///d:/dev/Giin/pipeline/paths.py)（`GIIN_PRIVATE_DATA_DIR` / `.local_paths.json` 経由、`D:\local_data\Giin\private\phase1_r7_refresh\base.db` 等・未設定時は `data/private/`）＋ [`party_colors.json`](file:///d:/dev/Giin/pipeline/cleansing/dictionaries/party_colors.json) | `data/political_funds_public.db`（12テーブル）<br>[`data.js`](file:///d:/dev/Giin/data.js)・[`member_name_db.json`](file:///d:/dev/Giin/data/giin/member_name_db.json)<br>[`party_colors.js`](file:///d:/dev/Giin/party_colors.js)・[`seijishikin_summary.js`](file:///d:/dev/Giin/seijishikin_summary.js)・[`seijishikin_donors.js`](file:///d:/dev/Giin/seijishikin_donors.js) | `base.db`（外部配置推奨）および `public.db`（`> 100 MB`）は Git 管理外（`seijishikin_reports/` も同様） |
 | **`[GI]` Giin UI** | `giin/`, `index.html`, `app.js`, `style.css`, `functions/`, `testing/giin/` | `dist/`（Cloudflare Pages `https://giin.sibw.dev/` 用 9 ファイル） | `file://` 直接閲覧と Cloudflare Pages 両立のため `data.js`（`window.DIET_DATA`・`data.json` 廃止）等すべて **単一ファイル `< 25 MiB`** を維持 |
 | **`[FM]` FundMesh** | `D:\dev\FundMesh`（別リポジトリ） | 空間タイル JSON＋Compact D1 | `GIIN_DIR/data/political_funds_public.db` **1 ファイルのみ**を片方向読取（`parties.color_hex` 内包・`party_colors.js` 参照禁止） |
 
@@ -74,7 +74,8 @@ AI による推測補完・暗黙フォールバックによるデータ汚染�
 | 国会議員 全件取得→`base.db` 格納＆出力 | `python scraper.py` | テスト時は `-t`（本番 `base.db` 非汚染・`data_full.js` 退避）、`-r` で復元 |
 | 国会議員 指定ID更新 / Wiki補完 | `python scraper.py -i 001,006` / `--wiki-enrich` | 欠損補完は `--wiki-enrich -i 056,226`、DB 格納のみは `--no-export` |
 | `base.db` → 公開成果物 個別出力 | `python -m pipeline.exporters --public-db ... --data-js data.js --member-name-db data/giin/member_name_db.json --party-colors-js party_colors.js --summary-js seijishikin_summary.js --donors-js seijishikin_donors.js` | 必要な出力フラグのみ指定可（[`pipeline/exporters.py`](file:///d:/dev/Giin/pipeline/exporters.py)） |
-| Stage 4 SSoT 一括再構築＆監査 | `python scripts/run_phase1_refresh.py --production --stage4-only` | `base.db` 内の `core_*` 再構築＋全成果物出力＋整合監査を実行 |
+| Stage 4 SSoT 一括再構築＆監査 | `python scripts/run_phase1_refresh.py --production --stage4-only` | Stage 0 整合ガード（[`pipeline/db_guard.py`](file:///d:/dev/Giin/pipeline/db_guard.py)）後に `core_*` 再構築＋全成果物出力＋整合監査を実行 |
+| 安全スナップショット取得 | `python scripts/backup_private_dbs.py` | WAL 非依存の `backup()` で検証済スナップショット作成（`--include-all` / `--upload-gdrive` 対応） |
 | Cloudflare Pages `dist/` 生成・検査 | `python scripts/build_pages_dist.py` | 全配信ファイルの `< 25 MiB` 上限を検証 |
 
 ---

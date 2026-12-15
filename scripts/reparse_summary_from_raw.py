@@ -34,8 +34,9 @@ from pipeline.forms import (
     parse_son2_summary_structured,
     reconcile_son13_with_summary2,
 )
+from pipeline.paths import get_default_base_db
 
-DEFAULT_BASE_DB = os.path.join(BASE_DIR, "data", "private", "phase1_r7_refresh", "base.db")
+DEFAULT_BASE_DB = str(get_default_base_db())
 
 INCOME_BD_COLS: Tuple[str, ...] = (
     "dues_amount",

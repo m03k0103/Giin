@@ -37,8 +37,10 @@ from pipeline.base_db import (
     verify_and_repair_diet_candidate_name,
 )
 
-DEFAULT_DB = REPO_ROOT / "data" / "private" / "phase1_r7_refresh" / "base.db"
-DEFAULT_OUT_DIR = REPO_ROOT / "data" / "private" / "phase1_r7_refresh" / "audit"
+from pipeline.paths import get_default_base_db, get_phase1_refresh_dir
+
+DEFAULT_DB = get_default_base_db()
+DEFAULT_OUT_DIR = get_phase1_refresh_dir() / "audit"
 
 
 def _norm_nfkc_nospace(val: Optional[str]) -> str:

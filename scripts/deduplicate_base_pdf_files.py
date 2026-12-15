@@ -24,7 +24,9 @@ if sys.platform == "win32":
             except Exception:
                 pass
 
-DEFAULT_BASE_DB = str(REPO_ROOT / "data" / "private" / "phase1_r7_refresh" / "base.db")
+from pipeline.paths import get_default_base_db  # noqa: E402
+
+DEFAULT_BASE_DB = str(get_default_base_db())
 
 
 def main() -> int:

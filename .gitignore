@@ -28,6 +28,7 @@ scratch/
 seijishikin_reports/
 Reports/
 data/private/
+.local_paths.json
 
 # Excel 一時ロックファイル
 ~$*.xlsx

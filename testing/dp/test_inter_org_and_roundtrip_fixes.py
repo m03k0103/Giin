@@ -25,9 +25,9 @@ from pipeline.core_etl import (
 from pipeline.core_schema import init_core_schema
 from pipeline.entity_id.registry import init_entity_schema, register_or_get_entity, resolve_unique_entity_id, sync_clusters_from_entities
 from pipeline.entity_resolution.review_workflow import REVIEW_CSV_COLUMNS, apply_approved_merges
-from pipeline.forms import _same_entity_hint, parse_form_detail_grid
+from pipeline.forms import _is_standalone_ditto, _same_entity_hint, parse_form_detail_grid
 from pipeline.org_matching import build_political_org_reconcile_key, normalize_political_org_ocr_name
-from scripts.repair_inter_org_and_roundtrip_l2 import export_roundtrip_audit_csv
+from scripts.repair_inter_org_and_roundtrip_l2 import _fix_phase_e_ditto_inherit, export_roundtrip_audit_csv
 
 
 class _StubAddrResolver:
@@ -333,6 +333,115 @@ class InterOrgAndRoundtripFixesTests(unittest.TestCase):
                 self.assertEqual(resolve_unique_entity_id(conn2, "U000000006066"), "U000000006066")
             finally:
                 conn2.close()
+
+    def test_ditto_token_and_standalone_quote_inheritance_all_entity_types(self) -> None:
+        # Tokens matching standalone ditto across quotes/punctuation/kanji
+        for tok in ('"', "”", "“", "″", "'", "''", "’", "‘", "〝", "〞", "〃", "!!", "!", "同上", "上同", ' " '):
+            self.assertTrue(_is_ditto_token(tok), f"Expected _is_ditto_token({tok!r}) True")
+            self.assertTrue(_is_standalone_ditto(tok), f"Expected _is_standalone_ditto({tok!r}) True")
+        # Real names containing quotes or short names must NOT match
+        for real_nm in ("株式会社アスカ", '有限会社"栄"', "A株式会社", "林", "123"):
+            self.assertFalse(_is_ditto_token(real_nm), f"False positive _is_ditto_token({real_nm!r})")
+            self.assertFalse(_is_standalone_ditto(real_nm), f"False positive _is_standalone_ditto({real_nm!r})")
+
+        # Parser: form_07 (individual/corp) and form_04 (no-date)
+        def _grid(rows):
+            return [[(c, 0.99) for c in r] for r in rows]
+
+        parsed_f07, _ = parse_form_detail_grid(
+            7,
+            _grid([
+                ["山田 太郎", "100,000", "R7/1/10", "東京都千代田区1-1", "会社員"],
+                ['"', "100,000", "R7/2/10", '"', "〃"],
+                ["株式会社テスト商事", "500,000", "R7/3/1", "大阪府大阪市1-2", ""],
+                ["", "50,000", "R7/3/2", "", ""],
+                ["”", "200,000", "R7/3/3", "’", ""],
+            ]),
+        )
+        names_07 = [r.get("payer_or_payee") for r in parsed_f07 if r.get("row_kind", "detail") == "detail"]
+        self.assertEqual(names_07, ["山田 太郎", "山田 太郎", "株式会社テスト商事", None, "株式会社テスト商事"])
+
+        parsed_f04, _ = parse_form_detail_grid(
+            4,
+            _grid([
+                ["自由民主党本部", "1,000,000", "銀行振込"],
+                ['"', "500,000", "銀行振込"],
+            ]),
+        )
+        names_04 = [r.get("payer_or_payee") for r in parsed_f04 if r.get("row_kind", "detail") == "detail"]
+        self.assertEqual(names_04, ["自由民主党本部", "自由民主党本部"])
+
+        # L2 Phase E repair: intervening blank row, form_04_loans, category boundary, orphan cleanup
+        conn = sqlite3.connect(":memory:")
+        conn.row_factory = sqlite3.Row
+        try:
+            init_base_db_schema(conn)
+            init_core_schema(conn)
+            conn.executemany(
+                "INSERT INTO entities(entity_id, entity_type, canonical_name, entity_key, prefecture, corporate_number, status, created_at, updated_at) VALUES (?, ?, ?, ?, '', '', 'active', 'now', 'now')",
+                [
+                    ("P_KIUCHI", "individual", "木内 一雅", "木内一雅"),
+                    ("D_CHIBA", "political_org", "自由民主党衆議院千葉県第三選挙区支部", "自由民主党衆議院千葉県第三選挙区支部"),
+                    ("C_CORP", "unidentified_corp", "テスト商事株式会社", "テスト商事株式会社"),
+                    ("D_QUOTE", "political_org", '"', '"'),
+                    ("P_QUOTE", "individual", '"', '"'),
+                ],
+            )
+            sync_clusters_from_entities(conn)
+            conn.execute(
+                "INSERT INTO base_reports(report_uid, fiscal_year, pref_code, jurisdiction_type, report_group_key, org_name_listed, filing_type, revision_no, is_active, created_at, updated_at) VALUES (1317, 'R7', '13', 'prefecture', 'g1', 'テスト会', 'regular', 0, 1, 'now', 'now')"
+            )
+            conn.execute(
+                "INSERT INTO pdf_files(file_id, report_uid, part_no, total_parts, file_path, file_hash, total_pages, registered_at) VALUES (1, 1317, 1, 1, 'a.pdf', 'h1', 1, 'now')"
+            )
+            conn.execute("INSERT INTO page_jobs(job_id, file_id, page_no, form_no, status, updated_at) VALUES (1, 1, 1, 7, 'done', 'now')")
+            # form_07: individual row, intervening blank-name row, standalone " row, then corp row (must not inherit individual into corp)
+            conn.executemany(
+                "INSERT INTO form_07_donations(id, report_uid, file_id, job_id, page_no, row_index, extracted_at, row_kind, donor_category, donor_name_raw, cleaned_name, name_entity_key, address_raw, cleaned_address, prefecture, entity_id, amount) VALUES (?, 1317, 1, 1, 5, ?, 'now', 'detail', ?, ?, ?, ?, ?, ?, ?, ?, 100000)",
+                [
+                    (1, 0, "1.個人", "木内 一雅", "木内 一雅", "木内一雅", "東京都", "東京都", "東京都", "P_KIUCHI"),
+                    (2, 1, "1.個人", None, None, None, None, None, None, None),
+                    (3, 2, "1.個人", '"', '"', '"', None, None, None, "P_QUOTE"),
+                    (4, 3, "2.法人その他の団体", '"', '"', '"', None, None, None, "D_QUOTE"),
+                ],
+            )
+            # form_15: org row, intervening None row, standalone " row
+            conn.executemany(
+                "INSERT INTO form_15_political_expenses(id, report_uid, file_id, job_id, page_no, row_index, extracted_at, row_kind, payee_name_raw, cleaned_name, name_entity_key, address_raw, cleaned_address, prefecture, entity_id, amount) VALUES (?, 1317, 1, 1, 3, ?, 'now', 'detail', ?, ?, ?, ?, ?, ?, ?, 30000)",
+                [
+                    (10, 0, "自由民主党衆議院千葉県第三選挙区支部", "自由民主党衆議院千葉県第三選挙区支部", "自由民主党衆議院千葉県第三選挙区支部", "千葉県", "千葉県", "千葉県", "D_CHIBA"),
+                    (11, 1, None, None, None, None, None, None, None),
+                    (12, 2, '"', '"', '"', None, None, None, "D_QUOTE"),
+                ],
+            )
+            # form_04_loans: corp lender + standalone "
+            conn.executemany(
+                "INSERT INTO form_04_loans(id, report_uid, file_id, job_id, page_no, row_index, extracted_at, row_kind, lender_name_raw, cleaned_name, name_entity_key, entity_id, amount) VALUES (?, 1317, 1, 1, 4, ?, 'now', 'detail', ?, ?, ?, ?, 500000)",
+                [
+                    (20, 0, "テスト商事株式会社", "テスト商事株式会社", "テスト商事株式会社", "C_CORP"),
+                    (21, 1, '"', '"', '"', None),
+                ],
+            )
+            conn.commit()
+
+            res = _fix_phase_e_ditto_inherit(conn, dry_run=False, commit_batch_size=50)
+            self.assertEqual(res["ditto_inherited"], 3)
+            self.assertEqual(res["ditto_remaining_no_prev"], 1)  # row 4 cross-category " stayed uninherited
+            # Both P_QUOTE and D_QUOTE (fake ditto-only entities) were unlinked/unreferenced -> pruned
+            self.assertEqual(res["orphan_ditto_entities_pruned"], 2)
+
+            r3 = conn.execute("SELECT donor_name_raw, cleaned_name, entity_id FROM form_07_donations WHERE id=3").fetchone()
+            self.assertEqual((r3["donor_name_raw"], r3["cleaned_name"], r3["entity_id"]), ("木内 一雅", "木内 一雅", "P_KIUCHI"))
+            r4 = conn.execute("SELECT donor_name_raw, entity_id FROM form_07_donations WHERE id=4").fetchone()
+            self.assertEqual((r4["donor_name_raw"], r4["entity_id"]), ('"', None))
+            r12 = conn.execute("SELECT payee_name_raw, entity_id FROM form_15_political_expenses WHERE id=12").fetchone()
+            self.assertEqual((r12["payee_name_raw"], r12["entity_id"]), ("自由民主党衆議院千葉県第三選挙区支部", "D_CHIBA"))
+            r21 = conn.execute("SELECT lender_name_raw, entity_id FROM form_04_loans WHERE id=21").fetchone()
+            self.assertEqual((r21["lender_name_raw"], r21["entity_id"]), ("テスト商事株式会社", "C_CORP"))
+            self.assertIsNone(conn.execute("SELECT 1 FROM entities WHERE entity_id='P_QUOTE'").fetchone())
+            self.assertIsNone(conn.execute("SELECT 1 FROM entities WHERE entity_id='D_QUOTE'").fetchone())
+        finally:
+            conn.close()
 
 
 if __name__ == "__main__":
