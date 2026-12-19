@@ -814,6 +814,35 @@ class TestCoreSsot(unittest.TestCase):
                 with self.assertRaisesRegex(AssertionError, "empty/invalid entity_id"):
                     audit_ssot_and_public_db(base_db, pub_db)
 
+    def test_ditto_token_and_attached_noise_stripping(self) -> None:
+        from pipeline.core_etl import _is_ditto_token, _strip_attached_ditto_noise
+
+        for tok in (
+            "同上",
+            "(同上)",
+            "（同上）",
+            "同上上",
+            "同上上同上向上",
+            "同上同",
+            "同上1",
+            "同上口",
+            "同上 口",
+            "同上江",
+            "上同 上同 上同 上同",
+            "同上 198 上同 10 同 19 同 10 同",
+        ):
+            self.assertTrue(_is_ditto_token(tok), f"Expected ditto token: {tok!r}")
+
+        self.assertFalse(_is_ditto_token("野上同"))
+        self.assertFalse(_is_ditto_token("自由民主党石川県支部連合会"))
+
+        self.assertEqual(_strip_attached_ditto_noise("株式会社早水組上同上同上同上同"), "株式会社早水組")
+        self.assertEqual(_strip_attached_ditto_noise("トヨタファイナンス株式会社上同上同上同上同"), "トヨタファイナンス株式会社")
+        self.assertEqual(_strip_attached_ditto_noise("西岡国昭建設株式会社上同上同上同西岡建設株式会社"), "西岡国昭建設株式会社")
+        self.assertEqual(_strip_attached_ditto_noise("自由民主党新潟県支部連合会上同"), "自由民主党新潟県支部連合会")
+        self.assertEqual(_strip_attached_ditto_noise("上同 }小野"), "小野")
+        self.assertEqual(_strip_attached_ditto_noise("野上同"), "野上同")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -736,14 +736,47 @@ _DIGIT_ASCII_GIBBERISH_RE = re.compile(r"^\d+\.\d+.*[A-Za-z]{4,}")
 _SHORT_LOWER_GIBBERISH_RE = re.compile(r"^(?:[a-z]{1,2}\s+){1,2}[a-z]{1,2}$")
 
 
+def _strip_attached_ditto_noise(name: str) -> str:
+    """Strip attached leading/trailing ditto artifacts while preserving short real names."""
+    s = unicodedata.normalize("NFKC", name or "").strip()
+    if not s:
+        return ""
+    # Strip leading ditto with closing delimiter before a real name (e.g. '上同 }小野' -> '小野')
+    s = re.sub(r"^(?:上同|同上)\s*[}\]」)）]\s*(?=\S)", "", s).strip()
+    # Strip repeated trailing ditto suffixes only when a real prefix (>= 2 chars) exists
+    m_rep = re.match(r"^(.{2,}?)(?:上同|同上){2,}.*$", s)
+    if m_rep:
+        cand = m_rep.group(1).strip()
+        if len(re.sub(r"[\s\u3000]+", "", cand)) >= 2:
+            s = cand
+    # Strip single trailing ditto suffix only when preceded by >= 3 chars (keeps '野上同')
+    m_one = re.match(r"^(.{3,}?)(?:上同|同上)$", s)
+    if m_one:
+        cand = m_one.group(1).strip()
+        if len(re.sub(r"[\s\u3000]+", "", cand)) >= 3 and not _is_ditto_token(cand):
+            s = cand
+    return s
+
+
+def _norm_ditto_addr_key(addr: str) -> str:
+    return re.sub(r"[\s\u3000\-－ー]+", "", unicodedata.normalize("NFKC", addr or ""))
+
+
 def _is_ditto_token(name: str) -> bool:
     comp = re.sub(r"[\s\u3000]+", "", unicodedata.normalize("NFKC", name or ""))
     if not comp:
         return False
     if comp in _DITTO_ONLY_TOKENS:
         return True
+    if comp in ("(同上)", "(上同)", "(同左)"):
+        return True
     if re.fullmatch(r"[〃\"””“″′'’‘〝〞,、・!\?\.]+", comp):
         return True
+    # OCR-garbled ditto-only strings containing 同上/上同/同左 (e.g. '同上上', '同上1', '同上 口', '同上 198 上同 10 同')
+    if "同上" in comp or "上同" in comp or "同左" in comp:
+        rem = re.sub(r"[同上左向通り同一口江〃\"””“″′'’‘〝〞()（）\[\]\d,、・!\?\.]+", "", comp)
+        if not rem:
+            return True
     # Mixed ditto + digits + short OCR latin junk (e.g. "(1911) 〃 it t 〃 〃 bt t 〃 〃 〃 19.00", "〃 11")
     if ("〃" in comp or '"' in comp or "”" in comp or "“" in comp) and not re.search(r"[\u4e00-\u9fff\u3040-\u30ff]{2}", comp):
         rem = re.sub(r"[〃\"””“″′'’‘〝〞,、・!\?\.\(\)\dA-Za-z]", "", comp)
@@ -1771,11 +1804,24 @@ def build_core(
                 rep_exp_cap = int(sr.get("total_expense") or 0)
                 prev_inc_by_form: Dict[Tuple[int, str], Tuple[str, str, str, str, str, str]] = {}
 
+                # Pre-index unique non-ditto (form_no, page_no, norm_addr) -> candidate info for row_index=0 ditto fallback
+                _inc_addr_buckets: Dict[Tuple[int, int, str], Dict[str, Tuple[str, str, str, str, str, str]]] = {}
+                for f_no_c, rr_c, dt_c, _, _, bn_c, ra_c, pf_c, oc_c, _, _, re_c in income_candidates:
+                    p_no_c = int(rr_c["page_no"]) if rr_c.get("page_no") is not None else -1
+                    ak_c = _norm_ditto_addr_key(ra_c)
+                    bn_clean = _strip_attached_ditto_noise(bn_c)
+                    if p_no_c >= 0 and len(ak_c) >= 5 and bn_clean and not _is_ditto_token(bn_clean) and not _is_subtotal_leak_name(bn_clean) and not _is_generic_unknown_name(bn_clean):
+                        b_map = _inc_addr_buckets.setdefault((f_no_c, p_no_c, ak_c), {})
+                        b_map.setdefault(bn_clean, (bn_clean, ra_c, pf_c, re_c, dt_c, oc_c))
+                inc_same_page_unique_addr: Dict[Tuple[int, int, str], Tuple[str, str, str, str, str, str]] = {
+                    k: next(iter(v.values())) for k, v in _inc_addr_buckets.items() if len(v) == 1
+                }
+
                 for form_no, raw_row, dtype_in, cat_in, raw_nm, base_nm, raw_addr, pref_in, occ_in, date_in, amt, raw_eid in income_candidates:
                     if _is_impossible_detail_amt(int(amt), rep_inc_cap):
                         stats["impossible_detail_lines_skipped"] += 1
                         continue
-                    eff_base_nm = base_nm
+                    eff_base_nm = _strip_attached_ditto_noise(base_nm)
                     eff_raw_addr = raw_addr
                     eff_pref_in = pref_in
                     eff_raw_eid = raw_eid
@@ -1788,6 +1834,11 @@ def build_core(
                         prev_i = prev_inc_by_form.get(inc_prev_key)
                         if prev_i is None and form_no == 7 and (not dtype_in or dtype_in == "不明"):
                             prev_i = prev_inc_by_form.get((form_no, ""))
+                        if prev_i is None:
+                            p_no_cur = int(raw_row["page_no"]) if raw_row.get("page_no") is not None else -1
+                            ak_cur = _norm_ditto_addr_key(raw_addr)
+                            if p_no_cur >= 0 and len(ak_cur) >= 5:
+                                prev_i = inc_same_page_unique_addr.get((form_no, p_no_cur, ak_cur))
                         if prev_i is not None:
                             eff_base_nm, eff_raw_addr, eff_pref_in, eff_raw_eid, eff_dtype_in, _ = prev_i
                         else:
@@ -1873,6 +1924,28 @@ def build_core(
                 agg_seq = 0
                 prev_exp_by_form: Dict[int, Tuple[str, str, str, str]] = {}
 
+                # Pre-index unique non-ditto (form_no, page_no, norm_addr) -> candidate info for expense row_index=0 ditto fallback
+                _exp_addr_buckets: Dict[Tuple[int, int, str], Dict[str, Tuple[str, str, str, str]]] = {}
+                for e_fno, e_rows, e_ncol, e_acol in (
+                    (14, f14_by_uid.get(uid, ()), "payee_name_raw", "address_raw"),
+                    (15, f15_by_uid.get(uid, ()), "payee_name_raw", "address_raw"),
+                    (16, f16_by_uid.get(uid, ()), "recipient_name_raw", "office_address_raw"),
+                ):
+                    for er in e_rows:
+                        if e_fno in (14, 15) and er.get("row_kind") == "other_aggregate":
+                            continue
+                        p_no_e = int(er["page_no"]) if er.get("page_no") is not None else -1
+                        ra_e = str(er.get("cleaned_address") or er.get(e_acol) or "").strip()
+                        ak_e = _norm_ditto_addr_key(ra_e)
+                        bn_e = _strip_attached_ditto_noise(str(er.get("cleaned_name") or er.get(e_ncol) or ""))
+                        if p_no_e >= 0 and len(ak_e) >= 5 and bn_e and not _is_ditto_token(bn_e) and not _is_subtotal_leak_name(bn_e) and not _is_generic_unknown_name(bn_e):
+                            re_e = _resolve_entity_id_cached(str(er.get("entity_id") or "").strip(), alias_cache) if er.get("entity_id") else ""
+                            b_map = _exp_addr_buckets.setdefault((e_fno, p_no_e, ak_e), {})
+                            b_map.setdefault(bn_e, (bn_e, ra_e, str(er.get("prefecture") or "").strip(), re_e))
+                exp_same_page_unique_addr: Dict[Tuple[int, int, str], Tuple[str, str, str, str]] = {
+                    k: next(iter(v.values())) for k, v in _exp_addr_buckets.items() if len(v) == 1
+                }
+
                 def _append_expense(
                     *,
                     line_uid: str,
@@ -1889,6 +1962,7 @@ def build_core(
                     amount: int,
                     is_other: bool,
                     raw_eid: str,
+                    page_no: int = -1,
                 ) -> None:
                     nonlocal grant_itemized_sum, grant_other_sum
                     if amount <= 0:
@@ -1898,7 +1972,7 @@ def build_core(
                         return
 
                     eff_other = is_other
-                    b_payee = base_payee
+                    b_payee = _strip_attached_ditto_noise(base_payee) if not eff_other else base_payee
                     eff_addr = raw_addr
                     eff_pref_in = pref_in
                     eff_raw_eid = raw_eid
@@ -1908,6 +1982,10 @@ def build_core(
                             return
                         if _is_ditto_token(b_payee):
                             prev_e = prev_exp_by_form.get(form_no)
+                            if prev_e is None and page_no >= 0:
+                                ak_cur = _norm_ditto_addr_key(raw_addr)
+                                if len(ak_cur) >= 5:
+                                    prev_e = exp_same_page_unique_addr.get((form_no, page_no, ak_cur))
                             if prev_e is not None:
                                 b_payee, eff_addr, eff_pref_in, eff_raw_eid = prev_e
                             else:
@@ -2031,6 +2109,7 @@ def build_core(
                         amount=int(r14["amount"]),
                         is_other=is_oth,
                         raw_eid=res_eid,
+                        page_no=int(r14["page_no"]) if r14.get("page_no") is not None else -1,
                     )
 
                 for r15 in f15_by_uid.get(uid, ()):
@@ -2054,6 +2133,7 @@ def build_core(
                         amount=int(r15["amount"]),
                         is_other=is_oth,
                         raw_eid=res_eid,
+                        page_no=int(r15["page_no"]) if r15.get("page_no") is not None else -1,
                     )
 
                 for r16 in f16_by_uid.get(uid, ()):
@@ -2074,6 +2154,7 @@ def build_core(
                         amount=int(r16["amount"]),
                         is_other=False,
                         raw_eid=res_eid,
+                        page_no=int(r16["page_no"]) if r16.get("page_no") is not None else -1,
                     )
 
                 summary_cat_targets: List[Tuple[str, str, Optional[int], bool]] = [
