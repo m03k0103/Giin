@@ -13,7 +13,7 @@ import sys
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 from . import keys
-from .core_schema import PUBLIC_DB_DDL, STD_7_ORG_CATEGORIES
+from .core_schema import PUBLIC_DB_INDEXES_DDL, PUBLIC_DB_TABLES_DDL, STD_7_ORG_CATEGORIES
 from .diet_members_db import build_member_name_db_dict_from_db, load_diet_members_from_db
 from .domain import (
     DEFAULT_BASE_DB_PATH,
@@ -62,7 +62,9 @@ def export_public_db(core_db_path: str, out_db_path: str) -> Dict[str, Any]:
     try:
         dst.execute("PRAGMA journal_mode = OFF;")
         dst.execute("PRAGMA synchronous = OFF;")
-        dst.executescript(PUBLIC_DB_DDL)
+        dst.execute("PRAGMA cache_size = -131072;")
+        dst.execute("PRAGMA temp_store = MEMORY;")
+        dst.executescript(PUBLIC_DB_TABLES_DDL)
 
         with dst:
             for view_name, table_name in _EXPORT_TABLE_MAP:
@@ -80,6 +82,8 @@ def export_public_db(core_db_path: str, out_db_path: str) -> Dict[str, Any]:
                     dst.executemany(insert_sql, batch)
                     total += len(batch)
                 counts[table_name] = total
+
+        dst.executescript(PUBLIC_DB_INDEXES_DDL)
     finally:
         dst.close()
         src.close()
@@ -434,11 +438,11 @@ def audit_ssot_and_public_db(
         # 6. Zero empty/invalid counterparty entity_id on non-aggregate lines in core & public
         for tbl, col in (("core_income_lines", "donor_entity_id"), ("core_expense_lines", "payee_entity_id")):
             bad = 0
-            for (eid,) in core.execute(f"SELECT {col} FROM {tbl} WHERE is_other_aggregate = 0").fetchall():
+            for (eid,) in core.execute(f"SELECT DISTINCT {col} FROM {tbl} WHERE is_other_aggregate = 0").fetchall():
                 if not eid or not is_valid_entity_id(str(eid)):
                     bad += 1
             if bad > 0:
-                raise AssertionError(f"[AUDIT-FAIL] {tbl}.{col} has {bad} empty/invalid entity_id rows (non-aggregate)")
+                raise AssertionError(f"[AUDIT-FAIL] {tbl}.{col} has {bad} empty/invalid entity_id value(s) (non-aggregate)")
 
         for tbl, col in (("income_lines", "donor_unique_entity_id"), ("expense_lines", "payee_unique_entity_id")):
             bad_pub = int(

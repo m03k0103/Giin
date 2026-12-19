@@ -12,7 +12,7 @@ scripts/run_phase1_refresh.py - Drop 65 Phase 1 コア先行2パス更新オー�
 """
 
 import argparse
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 import csv
 from datetime import datetime, timezone
 import json
@@ -603,6 +603,16 @@ def _append_discrepancy_history(
     return entry
 
 
+def should_run_repair_occupation(stage4_only: bool, repair_occupation: bool) -> bool:
+    """Run split-address occupation repair on full refresh by default, or on --stage4-only when explicitly requested."""
+    return (not bool(stage4_only)) or bool(repair_occupation)
+
+
+def should_run_aux_db_health_check(stage4_only: bool, full_health_check: bool) -> bool:
+    """Run quick_check on auxiliary DBs (batch.db / abr_geocode_cache.db) on full refresh or with --full-health-check."""
+    return (not bool(stage4_only)) or bool(full_health_check)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Drop 65 Phase 1 2-Pass Parallel Pipeline Refresh Orchestrator"
@@ -645,9 +655,20 @@ def main() -> None:
         action="store_true",
         help="Skip Stage 1-3 and re-run Stage 4 SSoT Core ETL + public DB / summary.js / donors.js / data.js exports + audit from existing base.db",
     )
+    parser.add_argument(
+        "--repair-occupation",
+        action="store_true",
+        help="Force repair_split_address_occupation() even when --stage4-only is specified",
+    )
+    parser.add_argument(
+        "--full-health-check",
+        action="store_true",
+        help="Run PRAGMA quick_check on batch.db and abr_geocode_cache.db even when --stage4-only is specified",
+    )
     args = parser.parse_args()
 
     t_start = time.perf_counter()
+    stage_timings: Dict[str, Any] = {}
     is_pilot = args.pilot is not None
     work_dir = (
         Path(args.out_dir).resolve()
@@ -681,6 +702,7 @@ def main() -> None:
     if cloud_warn:
         print(cloud_warn, flush=True)
 
+    t_s0 = time.perf_counter()
     if is_pilot:
         verify_sqlite_db_health(
             base_db,
@@ -700,13 +722,17 @@ def main() -> None:
             f"base_diet_members={health['table_counts'].get('base_diet_members', 0):,}",
             flush=True,
         )
-        if Path(batch_db).exists():
-            b_health = verify_sqlite_db_health(batch_db, run_quick_check=True)
-            print(f"[STAGE 0] batch.db OK: size={b_health['size_bytes']:,}B", flush=True)
-        abr_cache_path = get_default_abr_cache_db()
-        if abr_cache_path.exists():
-            a_health = verify_sqlite_db_health(abr_cache_path, run_quick_check=True)
-            print(f"[STAGE 0] abr_geocode_cache.db OK: size={a_health['size_bytes']:,}B", flush=True)
+        if should_run_aux_db_health_check(args.stage4_only, args.full_health_check):
+            if Path(batch_db).exists():
+                b_health = verify_sqlite_db_health(batch_db, run_quick_check=True)
+                print(f"[STAGE 0] batch.db OK: size={b_health['size_bytes']:,}B", flush=True)
+            abr_cache_path = get_default_abr_cache_db()
+            if abr_cache_path.exists():
+                a_health = verify_sqlite_db_health(abr_cache_path, run_quick_check=True)
+                print(f"[STAGE 0] abr_geocode_cache.db OK: size={a_health['size_bytes']:,}B", flush=True)
+        else:
+            print("[STAGE 0] batch.db / abr_geocode_cache.db quick_check skipped (--stage4-only default; pass --full-health-check to run)", flush=True)
+    stage_timings["stage0"] = round(time.perf_counter() - t_s0, 2)
 
     prod_pub = _GIIN_ROOT / "data" / "political_funds_public.db"
     backup_dir = get_private_data_dir() / "backup_pre_ssot"
@@ -839,20 +865,54 @@ def main() -> None:
     core_conn = sqlite3.connect(base_db, timeout=60.0)
     try:
         pre_entity_ids = {r[0] for r in core_conn.execute("SELECT entity_id FROM entities").fetchall()}
-        from pipeline.base_db import repair_split_address_occupation
+        t_rep = time.perf_counter()
+        if should_run_repair_occupation(args.stage4_only, args.repair_occupation):
+            from pipeline.base_db import repair_split_address_occupation
 
-        repair_occ_stats = repair_split_address_occupation(core_conn)
-        print(f"[STAGE 4] Split-address occupation repair: {repair_occ_stats}", flush=True)
+            repair_occ_stats = repair_split_address_occupation(core_conn)
+            print(f"[STAGE 4] Split-address occupation repair: {repair_occ_stats}", flush=True)
+        else:
+            print("[STAGE 4] Split-address occupation repair: skipped (--stage4-only default; pass --repair-occupation to run)", flush=True)
+        stage_timings["repair_occupation"] = round(time.perf_counter() - t_rep, 2)
+
+        t_core = time.perf_counter()
         etl_stats = build_core(core_conn, fiscal_years=("R7",))
+        stage_timings["build_core"] = round(time.perf_counter() - t_core, 2)
     finally:
         core_conn.close()
-    etl_stats["public_db"] = export_public_db(base_db, master_pub)
-    etl_stats["data_js"] = export_data_js(base_db, data_js_out)
-    etl_stats["member_name_db"] = export_member_name_db_json(base_db, member_db_out)
-    etl_stats["party_colors_js"] = export_party_colors_js(party_colors_js)
-    etl_stats["summary_js"] = export_summary_js(base_db, summary_js, fiscal_years=("R7",))
-    etl_stats["donors_js"] = export_donors_js(base_db, donors_js, fiscal_year="R7")
+
+    t_exp = time.perf_counter()
+    export_specs = {
+        "public_db": (export_public_db, (base_db, master_pub), {}),
+        "data_js": (export_data_js, (base_db, data_js_out), {}),
+        "member_name_db": (export_member_name_db_json, (base_db, member_db_out), {}),
+        "party_colors_js": (export_party_colors_js, (party_colors_js,), {}),
+        "summary_js": (export_summary_js, (base_db, summary_js), {"fiscal_years": ("R7",)}),
+        "donors_js": (export_donors_js, (base_db, donors_js), {"fiscal_year": "R7"}),
+    }
+
+    def _run_export(fn, fn_args, fn_kwargs):
+        t0_task = time.perf_counter()
+        res = fn(*fn_args, **fn_kwargs)
+        return res, round(time.perf_counter() - t0_task, 2)
+
+    export_task_timings: Dict[str, float] = {}
+    with ThreadPoolExecutor(max_workers=len(export_specs)) as executor:
+        fut_map = {
+            name: executor.submit(_run_export, fn, fn_args, fn_kwargs)
+            for name, (fn, fn_args, fn_kwargs) in export_specs.items()
+        }
+        for name, fut in fut_map.items():
+            res, task_sec = fut.result()
+            etl_stats[name] = res
+            export_task_timings[name] = task_sec
+    stage_timings["exports_wall"] = round(time.perf_counter() - t_exp, 2)
+    stage_timings["export_tasks"] = export_task_timings
+
+    t_aud = time.perf_counter()
     audit = audit_ssot_and_public_db(base_db, master_pub, pre_entity_ids=pre_entity_ids)
+    stage_timings["audit"] = round(time.perf_counter() - t_aud, 2)
+    print(f"[STAGE 4] timings_sec={json.dumps(stage_timings, ensure_ascii=False)}", flush=True)
 
     total_elapsed = time.perf_counter() - t_start
     total_pages_proc = int(p1_stats.get("processed_in_run", 0)) + int(p2_stats.get("processed_in_run", 0))
@@ -871,6 +931,7 @@ def main() -> None:
         "pass2_run_count": len(pass2_run_list),
         "pass2_batch_summary": p2_stats,
         "pass2_elapsed_sec": round(p2_elapsed, 2),
+        "stage_timings_sec": stage_timings,
         "master_etl_stats": etl_stats,
         "audit": audit,
         "total_elapsed_sec": round(total_elapsed, 2),
