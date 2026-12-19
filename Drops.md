@@ -24,6 +24,7 @@
 | **Track [Repo-Three-Way-Split]** | **`[DP]` / `[GI]` / `[FM]` 物理3リポジトリ分離 & 公開DB 配布基盤整備** | **物理 3 リポジトリ独立化と配布基盤整備**<br>- 将来の Phase 2（47都道府県全団体約5.2万件拡充）等に合わせた物理 3 リポジトリ（`PoliticalFundsData`［`[DP]`］／`Giin`［`[GI]`］／`FundMesh`［`[FM]`］）切り出しと `GIIN_DIR` / `DATA_REPO_DIR` 契約の本番適用<br>- 公開 DB 外部配布基盤（GitHub Releases / R2）は、単一ローカル PC 運用が前提の間は保留（CI 自動化または外部 DB 配布を行う際の前提タスク） | 1リポジトリ＝1責務の明確化、`Giin` 公開リポジトリの軽量化、将来の CI/外部配布対応 | **物理3分割待ち / 配布基盤は保留** |
 | **Track [DP-Source-URL-And-Correction-Sync]** | **`[DP]` 自治体公開 PDF リンク切れ検知・差し替え URL 再同期 & 訂正報告書差分再 OCR 基盤** | **公開後差し替えに伴うファイル名変更・404 化の自動定期検知と差分再取得・再 OCR 同期**<br>- 全国 47 都道府県＋総務省の定期一括リンク切れ検査<br>- 差し替え検知 PDF の自動再ダウンロード・ハッシュ比較・差分再 OCR・`base.db` 反映 | 一次出典 PDF リンク切れの迅速解消、訂正報告書・差し替え分のデータ鮮度維持と OCR 誤読の事後補完 | **構想（未着手）** |
 | **Track [DP-FM-Party-Consolidated-Finance]** | **`[DP]`/`[FM]` 政党本部・支部間 内部資金移動の相殺（連結収支化）& 政党全体収支可視化** | **本部↔支部・支部↔支部間の内部取引相殺と政党単位の純額収支可視化**<br>- 同一政党内の本部↔支部間・支部↔支部間の交付金・寄附（内部資金移動）を特定・相殺消去し、二重計上を排除した連結収支（グロス／内部相殺額／ネット純額）を算出<br>- 政党全体としての外部収入源・外部支出構成および内部フロー展開/相殺切替を可視化 | 政党内部の資金循環による二重計上を排除し、各政党の実際の資金調達規模・外部支出構造を客観的に把握可能にする | **構想（未着手）** |
+| **Track [DP-FM-MECE-Org-Category]** | **`[DP]`/`[FM]` 政治団体区分の MECE 4区分化 & 直交2属性フラグ管理** | **現行 `org_category`（7区分・非MECE）の再設計と表紙チェック抽出精度向上**<br>- MECE 4区分: `政党` ／ `政党の支部` ／ `政治資金団体` ／ `その他の政治団体`<br>- 直交属性（はい／いいえ）: `資金管理団体`・`国会議員関係政治団体`<br>- `その1` 表紙チェックボックス再判定・DB/公開スキーマ拡張・FundMesh/Giin フィルタ対応 | 重複・排他漏れのない統計集計、誤分類の解消、資金管理団体・国会議員関係政治団体の横断フィルタ分析の実現 | **構想（未着手）** |
 
 ---
 
@@ -109,10 +110,23 @@ Giin（国会議員 属性データ可視化ダッシュボード）は当面新
 | **CR-PC-02** | 政党全体収支可視化 UI | **政党連結収支ダッシュボード／内部フロー相殺切替 UI の実装**<br>政党ごとの「グロス vs 内部相殺 vs ネット連結収支」比較、外部収入内訳（政党交付金・個人・法人・その他）と外部支出内訳（経常経費・政治活動費）、および本部↔支部・支部↔支部フローの相殺表示／展開表示の切替機能を実装 | `FundMesh/scripts/export_from_giin.py`<br>`FundMesh/src/`<br>（必要に応じ `Giin` UI） | 未着手 |
 
 ---
-## 3. 実装済 Drop一覧（Drop 1 〜 Drop 94）
+
+### 【Track: DP-FM-MECE-Org-Category】`[DP]`/`[FM]` 政治団体区分の MECE 4区分化 & 直交2属性フラグ管理
+
+現行の `org_category` は「政治資金規正法第18条の2第1項の規定による政治団体」「資金管理団体」「国会議員関係政治団体」が「政党」「政党の支部」「政治資金団体」「その他の政治団体」と同一列に混在しており MECE ではない（また表紙 `その1` のチェックボックス誤読により、支部・後援会が `政党`・`政治資金団体` へ誤分類されている事例がある）。これを **MECE な 4 区分** と **独立した 2 属性フラグ** へ分離・再設計する。
+
+| CR ID | 分類 | 内容 | 対象ファイル | 状態 |
+|:---:|:---:|:---|:---|:---:|
+| **CR-OC-01** | スキーマ再設計 | **MECE 4区分＋直交2属性フラグの DB/公開スキーマ拡張**<br>- `org_category`（MECE 4区分）: `政党` ／ `政党の支部` ／ `政治資金団体` ／ `その他の政治団体`<br>- 属性フラグ（はい／いいえ＝`1`/`0`、未判定は `NULL`）: `is_fund_management_org`（資金管理団体）・`is_diet_member_related_org`（国会議員関係政治団体） | `pipeline/base_db.py`<br>`pipeline/core_schema.py`<br>`pipeline/core_etl.py`<br>`pipeline/exporters.py` | 未着手 |
+| **CR-OC-02** | 表紙再抽出・是正 | **`その1` 表紙チェックボックス再判定による誤分類一括是正**<br>全報告書（特に `政党` / `政治資金団体` / `第18条の2第1項` の誤分類候補）を対象に、表紙 `その1` から MECE 4 区分および 2 属性フラグを再抽出・検証し反映 | `pipeline/forms.py`<br>`scripts/`（新規再判定バッチ） | 未着手 |
+| **CR-OC-03** | UI・フィルタ連携 | **FundMesh / Giin 側での 4区分・2属性フィルタおよび表示対応**<br>区分バッジ・詳細ポップアップ・フィルタを MECE 4 区分＋`資金管理団体`／`国会議員関係政治団体` トグルへ対応 | `FundMesh/scripts/export_from_giin.py`<br>`FundMesh/src/` | 未着手 |
+
+---
+## 3. 実装済 Drop一覧（Drop 1 〜 Drop 95）
 
 | Drop ID | 完了日 | 施策名 |
 |:---:|:---:|:---|
+| **Drop 95** | 2026-12-19 | **`[DP]`/`[FM]` 3種別（`政党`・`政治資金団体`・`第18条の2第1項`）の「データ調整中」完全ゼロ化（汎用 L2 Pattern J/K 修復＋27件原本PDF目視確定・ローカル反映）** |
 | **Drop 94** | 2026-12-19 | **`[DP]`/`[FM]` 目視レビュー（83件）横断品質改善 Wave 1〜3 完了（和文空白除去・ノイズ遮断・政党リンク・議員統合・重度誤読8件統合・確定値反映・FundMesh ローカル再同期）** |
 | **Drop 93** | 2026-12-19 | **`[DP]` Stage 4 再構築高速化（副次インデックス後構築・正規化キャッシュ・6種並列エクスポート・`DISTINCT`監査）& `repair_split_address_occupation` `--stage4-only` 既定スキップ化 (`perf/stage4-rebuild-optimization`)** |
 | **Drop 92** | 2026-12-14 | **Priority 3A (Pattern I L2)＋Priority 1 (`支出 =100%` `その13` 1頁復旧)＋Priority 2 (`1,000万〜1億円未満` NPU再OCR・分母0退行防止)** |
@@ -210,6 +224,22 @@ Giin（国会議員 属性データ可視化ダッシュボード）は当面新
 
 ---
 ## 4. アーカイブ：実装済み一覧（詳細）
+
+### 【Drop 95】`[DP]`/`[FM]` 3種別（`政党`・`政治資金団体`・`第18条の2第1項`）の「データ調整中」完全ゼロ化（2026-12-19）
+- **主な変更対象**: [`pipeline/base_db.py`](file:///d:/dev/Giin/pipeline/base_db.py), [`seijishikin_overrides/R7_verified.json`](file:///d:/dev/Giin/seijishikin_overrides/R7_verified.json), [`testing/dp/test_summary_top10_fixes.py`](file:///d:/dev/Giin/testing/dp/test_summary_top10_fixes.py), `Drops.md`
+- **到達成果・定量数値**:
+  1. **汎用 L2 ルール横展開 (`pipeline/base_db.py`)**:
+     - **Pattern J**（`AUTO_REPAIRED_F13_EMPTY_BOX_NOISE`）: `form_02_summary.total_expense == form_13_expense_summary.political_expense_total` かつ `ordinary_expense_total` が空枠ノイズ値（`{1,10,11,100,111,196..202}`）で `form_14` 明細 0 件の行を `0` 化（全区分で **11 件**修復、対象 `1226`, `12032`）。
+     - **Pattern K**（`AUTO_REPAIRED_DONATION_IND_X1000_FROM_TOTAL`）: 単独 `donation_individual * 1000 == donation_total` が `income_current_year` と 1 円一致する桁脱落を復元（全区分で **3 件**修復、対象 `11845`）。
+     - `base.db` 全 `13,328` 件適用結果: 計 **108 アクション**（Pattern H `86+3` 件含む）。対象 29 件のうち `11845`・`12032` が即座に 1 円完全一致。
+  2. **原本 PDF 目視確定 (`R7_verified.json`)**:
+     - 残存 27 件すべての原本 PDF（`その2`・`その3〜7`・`その13`）を目視確認し、1 円完全一致の確定値を [`R7_verified.json`](file:///d:/dev/Giin/seijishikin_overrides/R7_verified.json)（計 `561` 件）へアトミック反映（原本自体の計算誤記は `0` 件）。`org_category` は今回変更せず、将来の **`Track [DP-FM-MECE-Org-Category]`** として起票。
+  3. **Stage 4 再構築 & 監査結果 (`political_funds_public.db`)**:
+     - `政党`: `4/17 (23.5%)` → **`0/17 (0.0%)`**（団体単位 `0/16`）
+     - `政治資金団体`: `10/29 (34.5%)` → **`0/29 (0.0%)`**（団体単位 `0/27`）
+     - `政治資金規正法第18条の2第1項の規定による政治団体`: `15/26 (57.7%)` → **`0/26 (0.0%)`**（団体単位 `0/26`）
+     - 全体合計: 報告書単位 `6,186 → 6,147 / 13,849 (44.4%, -39件)`、**`0円完全一致: 7,663 → 7,702件 (+39件)`**、`overrides_applied=722`。
+  4. **検証・反映範囲**: `test_summary_top10_fixes.py` + `test_core_ssot.py` **`31/31 OK`**。ユーザー指定に従い **ローカル反映までで停止**（Git Push・本番リモートデプロイ未実施）。
 
 ### 【Drop 94】`[DP]`/`[FM]` 目視レビュー（83件）横断品質改善 Wave 1〜3 完了（2026-12-19）
 - **主な変更対象**: [`pipeline/cleansing/name.py`](file:///d:/dev/Giin/pipeline/cleansing/name.py), [`pipeline/core_schema.py`](file:///d:/dev/Giin/pipeline/core_schema.py), [`pipeline/core_etl.py`](file:///d:/dev/Giin/pipeline/core_etl.py), [`scripts/clean_entities_wave1_l2.py`](file:///d:/dev/Giin/scripts/clean_entities_wave1_l2.py), [`pipeline/cleansing/dictionaries/donor_name_aliases.json`](file:///d:/dev/Giin/pipeline/cleansing/dictionaries/donor_name_aliases.json), [`seijishikin_overrides/R7_verified.json`](file:///d:/dev/Giin/seijishikin_overrides/R7_verified.json), [`testing/dp/test_wave1_name_cleanup.py`](file:///d:/dev/Giin/testing/dp/test_wave1_name_cleanup.py), [`testing/dp/test_wave2_party_and_politician_links.py`](file:///d:/dev/Giin/testing/dp/test_wave2_party_and_politician_links.py), [`D:\dev\FundMesh\scripts\export_from_giin.py`](file:///D:/dev/FundMesh/scripts/export_from_giin.py), `Drops.md`

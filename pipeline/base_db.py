@@ -3392,6 +3392,87 @@ def repair_form02_summary_identities(
                             "reason": repaired_reason_i,
                         })
 
+    # Pattern J (Drop 95): Empty-box noise in form_13 ordinary_expense_total when political_expense_total == total_expense
+    # and form_14 has zero positive detail rows.
+    te_j = _clean_val(f2.get("total_expense"))
+    if te_j is not None and int(te_j) > 0:
+        f13_j = t_conn.execute(
+            """
+            SELECT ordinary_expense_total, political_expense_total, expense_grand_total
+              FROM form_13_expense_summary
+             WHERE report_uid = ?
+            """,
+            (report_uid,),
+        ).fetchone()
+        if f13_j is not None:
+            ord_j = _clean_val(f13_j["ordinary_expense_total"])
+            pol_j = _clean_val(f13_j["political_expense_total"])
+            if (
+                pol_j is not None
+                and int(pol_j) == int(te_j)
+                and ord_j is not None
+                and int(ord_j) in (1, 10, 11, 100, 111, 196, 197, 198, 199, 200, 201, 202)
+            ):
+                cnt14_j = t_conn.execute(
+                    "SELECT COUNT(*) FROM form_14_ordinary_expenses WHERE report_uid = ? AND amount > 0",
+                    (report_uid,),
+                ).fetchone()[0]
+                if int(cnt14_j or 0) == 0:
+                    old_ord_j = int(ord_j)
+                    t_conn.execute(
+                        "UPDATE form_13_expense_summary SET ordinary_expense_total = 0 WHERE report_uid = ?",
+                        (report_uid,),
+                    )
+                    if _clean_val(f2.get("ordinary_expense_total")) == old_ord_j:
+                        f2["ordinary_expense_total"] = 0
+                    added_flags.append(f"AUTO_REPAIRED_F13_EMPTY_BOX_NOISE:ordinary:{old_ord_j}->0")
+                    actions.append({
+                        "report_uid": report_uid,
+                        "table_name": "form_13_expense_summary",
+                        "column_name": "ordinary_expense_total",
+                        "old_value": old_ord_j,
+                        "new_value": 0,
+                        "reason": "f13_empty_box_noise_zeroed_matching_total_expense",
+                    })
+
+    # Pattern K (Drop 95): Trailing-000 truncation on donation_individual when donation_total restores 1-yen exact identity.
+    inc_k = _clean_val(f2.get("income_current_year"))
+    di_k = _clean_val(f2.get("donation_individual"))
+    dt_k = _clean_val(f2.get("donation_total"))
+    dc_k = int(_clean_val(f2.get("donation_corp")) or 0)
+    dp_k = int(_clean_val(f2.get("donation_political_org")) or 0)
+    da_k = int(_clean_val(f2.get("donation_anonymous")) or 0)
+    if (
+        inc_k is not None
+        and dt_k is not None
+        and di_k is not None
+        and int(dt_k) > 0
+        and int(di_k) > 0
+        and dc_k == 0
+        and dp_k == 0
+        and da_k == 0
+        and int(di_k) * 1000 == int(dt_k)
+    ):
+        dues_k = int(_clean_val(f2.get("dues_amount")) or 0)
+        biz_k = int(_clean_val(f2.get("business_income_total")) or 0)
+        loan_k = int(_clean_val(f2.get("loan_income_total")) or 0)
+        grant_k = int(_clean_val(f2.get("grant_income_total")) or 0)
+        oth_k = int(_clean_val(f2.get("other_income_total")) or 0)
+        if dues_k + int(dt_k) + biz_k + loan_k + grant_k + oth_k == int(inc_k):
+            old_di_k = int(di_k)
+            new_di_k = int(dt_k)
+            f2["donation_individual"] = new_di_k
+            f2["donation_subtotal"] = new_di_k
+            added_flags.append(f"AUTO_REPAIRED_DONATION_IND_X1000_FROM_TOTAL:{old_di_k}->{new_di_k}")
+            actions.append({
+                "report_uid": report_uid,
+                "table_name": "form_02_summary",
+                "column_name": "donation_individual",
+                "old_value": old_di_k,
+                "new_value": new_di_k,
+                "reason": "donation_individual_x1000_matches_total_and_income",
+            })
+
     if actions:
         identity_prefixes = (
             "SUMMARY_INCOME_MISMATCH",

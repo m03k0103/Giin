@@ -1411,6 +1411,89 @@ class TestSummaryTop10Fixes(unittest.TestCase):
 
         conn.close()
 
+    def test_drop95_pattern_j_k_empty_box_and_donation_x1000(self) -> None:
+        """Drop 95: Pattern J (form_13 empty-box noise) and Pattern K (donation_individual x1000 truncation)."""
+        from pipeline.base_db import repair_form02_summary_identities
+
+        conn = sqlite3.connect(":memory:")
+        conn.row_factory = sqlite3.Row
+        init_base_db_schema(conn)
+        conn.execute("PRAGMA foreign_keys = OFF")
+
+        # Pattern J: ordinary_expense_total=111 empty-box noise with political==total_expense and 0 form_14 rows
+        conn.execute(
+            """
+            INSERT INTO form_02_summary(
+                report_uid, file_id, job_id, page_no, row_index, extracted_at,
+                total_income, carry_over_prev, income_current_year, total_expense, carry_over_next
+            ) VALUES (9501, 1, 1, 2, 0, '2026-01-01T00:00:00Z', 1500000, 500000, 1000000, 40000, 1460000)
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO form_13_expense_summary(
+                report_uid, file_id, job_id, page_no, row_index, extracted_at,
+                ordinary_expense_total, political_expense_total, expense_grand_total
+            ) VALUES (9501, 1, 1, 5, 0, '2026-01-01T00:00:00Z', 111, 40000, 40000)
+            """
+        )
+        acts_j = repair_form02_summary_identities(conn, 9501)
+        self.assertTrue(any(a["table_name"] == "form_13_expense_summary" and a["new_value"] == 0 for a in acts_j))
+        ord_9501 = conn.execute("SELECT ordinary_expense_total FROM form_13_expense_summary WHERE report_uid = 9501").fetchone()[0]
+        self.assertEqual(ord_9501, 0)
+
+        # Pattern J guard: keep ordinary_expense_total when form_14 has positive detail row
+        conn.execute(
+            """
+            INSERT INTO form_02_summary(
+                report_uid, file_id, job_id, page_no, row_index, extracted_at,
+                total_income, carry_over_prev, income_current_year, total_expense, carry_over_next
+            ) VALUES (9502, 2, 2, 2, 0, '2026-01-01T00:00:00Z', 1000000, 0, 1000000, 40000, 960000)
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO form_13_expense_summary(
+                report_uid, file_id, job_id, page_no, row_index, extracted_at,
+                ordinary_expense_total, political_expense_total, expense_grand_total
+            ) VALUES (9502, 2, 2, 5, 0, '2026-01-01T00:00:00Z', 111, 40000, 40000)
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO form_14_ordinary_expenses(
+                report_uid, file_id, job_id, page_no, row_index, extracted_at, amount
+            ) VALUES (9502, 2, 2, 6, 0, '2026-01-01T00:00:00Z', 111)
+            """
+        )
+        repair_form02_summary_identities(conn, 9502)
+        ord_9502 = conn.execute("SELECT ordinary_expense_total FROM form_13_expense_summary WHERE report_uid = 9502").fetchone()[0]
+        self.assertEqual(ord_9502, 111)
+
+        # Pattern K: donation_individual=1033 with donation_total=1033000 matching income_current_year
+        conn.execute(
+            """
+            INSERT INTO form_02_summary(
+                report_uid, file_id, job_id, page_no, row_index, extracted_at,
+                total_income, carry_over_prev, income_current_year, total_expense, carry_over_next,
+                dues_amount, donation_individual, donation_corp, donation_political_org,
+                donation_anonymous, donation_subtotal, donation_total, other_income_total
+            ) VALUES (
+                9503, 3, 3, 2, 0, '2026-01-01T00:00:00Z',
+                8312617, 7271862, 1040755, 1572493, 6740124,
+                0, 1033, 0, 0, 0, 1033, 1033000, 7755
+            )
+            """
+        )
+        acts_k = repair_form02_summary_identities(conn, 9503)
+        self.assertTrue(any(a["column_name"] == "donation_individual" and a["new_value"] == 1033000 for a in acts_k))
+        r9503 = conn.execute(
+            "SELECT donation_individual, donation_subtotal, donation_total FROM form_02_summary WHERE report_uid = 9503"
+        ).fetchone()
+        self.assertEqual((r9503["donation_individual"], r9503["donation_subtotal"], r9503["donation_total"]), (1033000, 1033000, 1033000))
+
+        conn.close()
+
 
 if __name__ == "__main__":
     unittest.main()
