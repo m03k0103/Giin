@@ -75,6 +75,8 @@ CREATE TABLE IF NOT EXISTS core_organizations (
     org_name TEXT NOT NULL,
     org_category TEXT NOT NULL DEFAULT '',
     law_clause TEXT NOT NULL DEFAULT '',
+    is_fund_management_org INTEGER NOT NULL DEFAULT 0,
+    is_diet_member_related_org INTEGER NOT NULL DEFAULT 0,
     representative_name TEXT DEFAULT '',
     treasurer_name TEXT DEFAULT '',
     pref_code TEXT NOT NULL DEFAULT '00',
@@ -368,6 +370,8 @@ WITH ranked AS (
         o.org_name,
         o.org_category,
         o.law_clause,
+        o.is_fund_management_org,
+        o.is_diet_member_related_org,
         o.representative_name,
         o.treasurer_name,
         o.pref_code,
@@ -385,6 +389,8 @@ SELECT
     org_name,
     org_category,
     law_clause,
+    is_fund_management_org,
+    is_diet_member_related_org,
     representative_name,
     treasurer_name,
     pref_code,
@@ -578,6 +584,8 @@ CREATE TABLE organizations (
     org_name TEXT NOT NULL,
     org_category TEXT NOT NULL DEFAULT '',
     law_clause TEXT NOT NULL DEFAULT '',
+    is_fund_management_org INTEGER NOT NULL DEFAULT 0,
+    is_diet_member_related_org INTEGER NOT NULL DEFAULT 0,
     representative_name TEXT DEFAULT '',
     treasurer_name TEXT DEFAULT '',
     pref_code TEXT NOT NULL DEFAULT '00',
@@ -699,6 +707,17 @@ CREATE INDEX idx_pub_expense_recorg ON expense_lines(recipient_org_unique_entity
 PUBLIC_DB_DDL = PUBLIC_DB_TABLES_DDL + PUBLIC_DB_INDEXES_DDL
 
 
+def ensure_core_organizations_columns(conn: sqlite3.Connection) -> int:
+    """Non-destructively add MECE attribute flag columns to an existing core_organizations table."""
+    existing = {str(r[1]) for r in conn.execute("PRAGMA table_info(core_organizations)").fetchall()}
+    added = 0
+    for col in ("is_fund_management_org", "is_diet_member_related_org"):
+        if col not in existing:
+            conn.execute(f"ALTER TABLE core_organizations ADD COLUMN {col} INTEGER NOT NULL DEFAULT 0")
+            added += 1
+    return added
+
+
 def ensure_core_reports_columns(conn: sqlite3.Connection) -> int:
     """Non-destructively add missing breakdown columns to an existing core_reports table."""
     existing = {str(r[1]) for r in conn.execute("PRAGMA table_info(core_reports)").fetchall()}
@@ -717,6 +736,7 @@ def init_core_schema(conn: sqlite3.Connection) -> Dict[str, int]:
     init_cluster_schema(conn)
     init_diet_members_schema(conn)
     conn.executescript(CORE_DDL)
+    ensure_core_organizations_columns(conn)
     ensure_core_reports_columns(conn)
     for vname in PUBLIC_VIEW_NAMES:
         conn.execute(f"DROP VIEW IF EXISTS {vname}")

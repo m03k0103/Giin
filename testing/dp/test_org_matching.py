@@ -19,26 +19,28 @@ from pipeline.org_matching import (  # noqa: E402
 
 class TestOrgMatching(unittest.TestCase):
     def test_category_precedence_and_branch_fallback(self) -> None:
-        # 政党の支部 & 資金管理団体 take precedence over 国会議員関係政治団体
+        from pipeline.org_matching import infer_org_classification
+
+        # MECE 4-category + orthogonal attributes (資金管理団体 / 国会議員関係政治団体)
         self.assertEqual(
             infer_org_category_and_clause({"is_cat_party_branch": 1, "is_diet_clause_1": 1}, "自由民主党岡山県支部", True),
             ("政党の支部", "1号"),
         )
         self.assertEqual(
-            infer_org_category_and_clause({"is_fund_mgmt_org": 1, "is_diet_clause_1": 1}, "駒込会", True),
-            ("資金管理団体", "1号"),
+            infer_org_classification({"is_fund_mgmt_org": 1, "is_diet_clause_1": 1}, "駒込会", True),
+            ("その他の政治団体", 1, 1, "1号"),
         )
         self.assertEqual(
             infer_org_category_and_clause({"is_diet_clause_1": 1}, "自由民主党岡山県衆議院比例区第一支部", True),
             ("政党の支部", "1号"),
         )
-        # Other flags
+        # Other flags map to MECE 4-way その他の政治団体 with orthogonal diet flag & clause
         self.assertEqual(
-            infer_org_category_and_clause({"is_diet_clause_2": 1}, "テスト後援会", True),
-            ("国会議員関係政治団体", "2号"),
+            infer_org_classification({"is_diet_clause_2": 1}, "テスト後援会", True),
+            ("その他の政治団体", 0, 1, "2号"),
         )
         self.assertEqual(
-            infer_org_category_and_clause({"is_cat_party": 1}, "自由民主党", False),
+            infer_org_category_and_clause({"is_cat_party": 1}, "自由民主党", False, is_party_hq=True),
             ("政党", None),
         )
         self.assertEqual(

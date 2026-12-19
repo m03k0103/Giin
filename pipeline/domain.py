@@ -166,6 +166,15 @@ PREFECTURES: List[Tuple[str, str, str]] = [
 
 PREF_NAME_TO_CODE: Dict[str, str] = {name: code for code, name, _ in PREFECTURES}
 
+MECE_4_ORG_CATEGORIES = frozenset(
+    {
+        "政党",
+        "政党の支部",
+        "政治資金団体",
+        "その他の政治団体",
+    }
+)
+
 STD_7_ORG_CATEGORIES = frozenset(
     {
         "政党",

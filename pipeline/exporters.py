@@ -20,6 +20,7 @@ from .domain import (
     DEFAULT_DATA_JS,
     DEFAULT_MEMBER_NAME_DB_JSON,
     DEFAULT_PARTY_COLORS_JSON,
+    MECE_4_ORG_CATEGORIES,
     load_party_colors,
 )
 from .entity_id.validator import is_valid_entity_id
@@ -403,22 +404,22 @@ def audit_ssot_and_public_db(
                 f"[AUDIT-FAIL] Non-empty office_address on individuals in public.db: inc={indiv_inc_addr}, exp={indiv_exp_addr}"
             )
 
-        # 3. Canonical 7 org_category check in core & public
-        ph_cat = ",".join("?" for _ in STD_7_ORG_CATEGORIES)
+        # 3. MECE 4 org_category check in core & public (Track [DP-FM-MECE-Org-Category])
+        ph_cat = ",".join("?" for _ in MECE_4_ORG_CATEGORIES)
         non_std_core = int(
             core.execute(
                 f"SELECT COUNT(*) FROM core_organizations WHERE org_category NOT IN ({ph_cat})",
-                tuple(STD_7_ORG_CATEGORIES),
+                tuple(MECE_4_ORG_CATEGORIES),
             ).fetchone()[0]
         )
         non_std_pub = int(
             pub.execute(
                 f"SELECT COUNT(*) FROM organizations WHERE org_category NOT IN ({ph_cat})",
-                tuple(STD_7_ORG_CATEGORIES),
+                tuple(MECE_4_ORG_CATEGORIES),
             ).fetchone()[0]
         )
         if non_std_core > 0 or non_std_pub > 0:
-            raise AssertionError(f"[AUDIT-FAIL] Non-standard org_category: core={non_std_core}, pub={non_std_pub}")
+            raise AssertionError(f"[AUDIT-FAIL] Non-MECE org_category: core={non_std_core}, pub={non_std_pub}")
 
         # 4. pdf_url integrity (never leak local paths)
         for label, c_chk, tbl in (("core", core, "core_reports"), ("public", pub, "reports")):

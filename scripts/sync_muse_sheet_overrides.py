@@ -502,6 +502,11 @@ def build_append_top_rows(
     base_conn: sqlite3.Connection,
     limit_n: int,
     sort_by: str = "diff",
+    fund_management_only: bool = False,
+    diet_related_only: bool = False,
+    min_diff: int = 0,
+    max_diff: Optional[int] = None,
+    note_prefix: str = "",
     sheet_name: str = DEFAULT_SHEET_NAME,
     repo_root: Path = _REPO_ROOT,
 ) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
@@ -516,7 +521,17 @@ def build_append_top_rows(
         if u_url:
             seen_urls.add(u_url)
 
-    sql = """
+    join_sql = ""
+    where_clauses: List[str] = []
+    if fund_management_only or diet_related_only:
+        join_sql = "JOIN organizations o ON o.unique_entity_id = r.org_unique_entity_id"
+        if fund_management_only:
+            where_clauses.append("COALESCE(o.is_fund_management_org, 0) = 1")
+        if diet_related_only:
+            where_clauses.append("COALESCE(o.is_diet_member_related_org, 0) = 1")
+    where_sql = f"WHERE {' AND '.join(where_clauses)}" if where_clauses else ""
+
+    sql = f"""
         SELECT r.report_uid, r.org_unique_entity_id, r.pdf_url,
                COALESCE(r.income_current_year, 0) AS inc_cy,
                (
@@ -530,7 +545,10 @@ def build_append_top_rows(
                    COALESCE(r.ordinary_expense_total,0)+COALESCE(r.political_expense_total,0)
                ) AS exp_bd
         FROM reports r
+        {join_sql}
+        {where_sql}
     """
+    note_prefix_clean = str(note_prefix or "").strip()
     candidates: List[Tuple[Tuple[Any, ...], int, str, str, int, str]] = []
     for uid, eid, pdf_url, ic, ib, te, eb in public_conn.execute(sql).fetchall():
         uid_i = int(uid)
@@ -541,6 +559,10 @@ def build_append_top_rows(
         inc_diff = abs(ic_i - ib_i)
         exp_diff = abs(te_i - eb_i)
         total_diff = inc_diff + exp_diff
+        if total_diff < int(min_diff):
+            continue
+        if max_diff is not None and total_diff > int(max_diff):
+            continue
         if sort_by == "rate":
             if total_diff == 0:
                 continue
@@ -559,6 +581,8 @@ def build_append_top_rows(
         else:
             sort_key = (-total_diff, uid_i)
             note = f"乖離額: {total_diff:,}円"
+        if note_prefix_clean:
+            note = f"{note_prefix_clean} {note}"
         candidates.append((sort_key, uid_i, str(eid or ""), url_s, total_diff, note))
 
     candidates.sort(key=lambda item: item[0])
@@ -613,6 +637,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--sync-overrides", action="store_true", help="Reflect completed sheet rows into R7_verified.json")
     parser.add_argument("--append-top", type=int, default=0, help="Append next top N highest-discrepancy reports to sheet")
     parser.add_argument("--sort-by", choices=["diff", "rate"], default="diff", help="Ranking metric for --append-top (default: diff)")
+    parser.add_argument("--fund-management-only", action="store_true", help="Filter to is_fund_management_org=1")
+    parser.add_argument("--diet-related-only", action="store_true", help="Filter to is_diet_member_related_org=1")
+    parser.add_argument("--min-diff", type=int, default=0, help="Minimum total discrepancy amount (yen)")
+    parser.add_argument("--max-diff", type=int, default=None, help="Maximum total discrepancy amount (yen)")
+    parser.add_argument("--note-prefix", default="", help="Optional prefix prepended to sync_note")
     parser.add_argument("--service-account-json", default=None, help="Path to Google Cloud service account JSON key")
     parser.add_argument("--execute", action="store_true", help="Persist writes to R7_verified.json and Google Sheet")
     args = parser.parse_args(argv)
@@ -656,6 +685,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 base_conn=bconn,
                 limit_n=int(args.append_top),
                 sort_by=args.sort_by,
+                fund_management_only=bool(args.fund_management_only),
+                diet_related_only=bool(args.diet_related_only),
+                min_diff=int(args.min_diff),
+                max_diff=args.max_diff,
+                note_prefix=str(args.note_prefix or ""),
                 sheet_name=args.sheet,
             )
             if args.execute and a_ops:

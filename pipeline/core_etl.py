@@ -55,6 +55,7 @@ from .org_matching import (
     _strip_benchmark_suffix_filename,
     build_political_org_reconcile_key,
     infer_org_category_and_clause,
+    infer_org_classification,
     normalize_compact_text,
     strip_japanese_ocr_spaces,
 )
@@ -213,7 +214,7 @@ def reconcile_political_org_clusters(
 
     # Normalize existing submitted org map tuples: eid -> (org_name, pref_code)
     canonical_orgs: Dict[str, Tuple[str, str]] = {
-        str(eid): (str(tup[1]), str(tup[6] if len(tup) > 6 else tup[2] or "00").zfill(2))
+        str(eid): (str(tup[1]), str(tup[8] if len(tup) > 8 else (tup[6] if len(tup) > 6 else tup[2]) or "00").zfill(2))
         for eid, tup in org_map.items()
     }
     absorbed_eids: Set[str] = set((pending_org_merges or {}).keys())
@@ -1281,7 +1282,9 @@ def build_core(
 
     try:
         from .base_db import lookup_download_list_url
+        from .mic_registry import load_mic_registry
 
+        mic_registry = load_mic_registry()
         seijishikin_overrides_map = _load_seijishikin_overrides_map(overrides_dir)
         donor_override_resolver = dnn.DonorDictionaryResolver(
             org_dict={},
@@ -1478,7 +1481,14 @@ def build_core(
                     norm_to_pid=norm_to_pid,
                     kanji_keys_norm=kanji_keys_norm,
                 )
-                org_cat, law_clause = infer_org_category_and_clause(cov, org_name=org_name, has_politician_link=bool(pol_matches))
+                hq_party = _HQ_ORG_TO_PARTY.get(org_name) if pref_code == "00" else None
+                org_cat, is_fm_org, is_diet_org, law_clause = infer_org_classification(
+                    cov,
+                    org_name=org_name,
+                    has_politician_link=bool(pol_matches),
+                    is_party_hq=bool(hq_party),
+                    mic_registry=mic_registry,
+                )
                 org_cat = str(org_cat or "その他の政治団体")
                 law_clause = str(law_clause or "")
                 rep_name = str(sr.get("representative_name_raw") or (cov.get("representative_name_raw") if cov else "") or "").strip()
@@ -1499,7 +1509,6 @@ def build_core(
                     )
 
                 # Unify national party headquarters directly into core_parties.entity_id
-                hq_party = _HQ_ORG_TO_PARTY.get(org_name) if pref_code == "00" else None
                 if hq_party and hq_party in party_eid_by_name:
                     party_eid = party_eid_by_name[hq_party]
                     if org_eid and org_eid != party_eid:
@@ -1523,6 +1532,8 @@ def build_core(
                             org_name,
                             org_cat,
                             law_clause,
+                            is_fm_org,
+                            is_diet_org,
                             rep_name,
                             trs_name,
                             pref_code,
@@ -1537,6 +1548,8 @@ def build_core(
                         org_name,
                         org_cat,
                         law_clause,
+                        is_fm_org,
+                        is_diet_org,
                         rep_name,
                         trs_name,
                         pref_code,
@@ -1617,9 +1630,10 @@ def build_core(
             conn.executemany(
                 """
                 INSERT INTO core_organizations(
-                    entity_id, org_name, org_category, law_clause, representative_name,
-                    treasurer_name, pref_code, source_pdf_name, org_source_pdf_name
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    entity_id, org_name, org_category, law_clause,
+                    is_fund_management_org, is_diet_member_related_org,
+                    representative_name, treasurer_name, pref_code, source_pdf_name, org_source_pdf_name
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 org_rows_list,
             )

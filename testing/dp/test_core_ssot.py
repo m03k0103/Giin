@@ -413,7 +413,7 @@ class TestCoreSsot(unittest.TestCase):
                     "SELECT org_name, org_category FROM core_organizations WHERE entity_id=?",
                     (party_eid,),
                 ).fetchone()
-                self.assertEqual(org_row, ("れいわ新選組", "政党"))
+                self.assertEqual(org_row, ("いのちの党", "政党"))
 
                 rep_uids = [
                     r[0]

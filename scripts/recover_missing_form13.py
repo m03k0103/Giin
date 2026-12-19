@@ -586,6 +586,7 @@ def recover_report_form13(
 def main() -> int:
     parser = argparse.ArgumentParser(description="Targeted recovery of missing form_13_expense_summary in base.db.")
     parser.add_argument("--db", default=DEFAULT_BASE_DB, help="Path to base.db")
+    parser.add_argument("--uids", default="", help="Optional comma-separated report_uid filter")
     parser.add_argument("--min-expense", type=int, default=0, help="Only target reports with total_expense > N")
     parser.add_argument("--limit", type=int, default=0, help="Limit target count (0 = all)")
     parser.add_argument("--device", default="auto", choices=["auto", "npu", "gpu", "cpu"], help="OCR device")
@@ -609,6 +610,9 @@ def main() -> int:
     conn.execute("PRAGMA busy_timeout=60000")
 
     targets = find_missing_form13_targets(conn, min_expense=args.min_expense, limit=args.limit)
+    if args.uids.strip():
+        allow_uids = {int(tok.strip()) for tok in args.uids.split(",") if tok.strip()}
+        targets = [t for t in targets if int(t["report_uid"]) in allow_uids]
     print(f"[F13_RECOVER] targets={len(targets)} min_expense={args.min_expense} device={args.device} dry_run={args.dry_run}", flush=True)
 
     ocr_engine: Optional[NdlOcrEngine] = None

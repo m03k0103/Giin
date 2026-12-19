@@ -281,56 +281,109 @@ def build_political_org_reconcile_key(text: Optional[str]) -> str:
     return s
 
 
+_BRANCH_SUFFIXES: Tuple[str, ...] = ("支部", "総支部", "支部連合会", "都道府県委員会", "地区委員会", "都委員会", "府委員会", "県委員会", "道委員会")
+
+
+def infer_org_classification(
+    cover_row: Optional[Dict[str, Any]],
+    org_name: str = "",
+    has_politician_link: bool = False,
+    is_party_hq: bool = False,
+    mic_registry: Optional[Dict[str, Any]] = None,
+) -> Tuple[str, int, int, str]:
+    """MECE 4区分 (`org_category`) と直交2属性 (`is_fund_management_org`, `is_diet_member_related_org`, `law_clause`) を判定する。
+
+    総務省公式政治団体名簿 (`mic_registry`) を最優先の正本とし、表紙チェック誤読による
+    「政党」「政治資金団体」への誤分類を防止する。
+    """
+    from .mic_registry import CLAUSE_ORDER, merge_clause_strings, normalize_registry_name
+
+    norm_name = normalize_registry_name(org_name)
+
+    # 1. Clause merge (MIC registry + cover row)
+    cover_clauses: List[str] = []
+    if cover_row:
+        if cover_row.get("is_diet_clause_1") == 1:
+            cover_clauses.append("1号")
+        if cover_row.get("is_diet_clause_2") == 1:
+            cover_clauses.append("2号")
+        if cover_row.get("is_diet_clause_3") == 1:
+            cover_clauses.append("3号")
+        if cover_row.get("is_diet_deemed") == 1:
+            cover_clauses.append("みなし1号")
+
+    reg_parties = mic_registry.get("parties", frozenset()) if mic_registry else frozenset()
+    reg_fund_orgs = mic_registry.get("political_fund_orgs", frozenset()) if mic_registry else frozenset()
+    reg_branches = mic_registry.get("party_branches", frozenset()) if mic_registry else frozenset()
+    reg_other_orgs = mic_registry.get("other_orgs", {}) if mic_registry else {}
+    reg_fm_orgs = mic_registry.get("fund_mgmt_orgs", frozenset()) if mic_registry else frozenset()
+    reg_diet_orgs = mic_registry.get("diet_related_orgs", {}) if mic_registry else {}
+
+    mic_clause = str(reg_diet_orgs.get(norm_name, "") or "") if norm_name in reg_diet_orgs else ""
+    law_clause = merge_clause_strings(mic_clause, "・".join(cover_clauses))
+
+    # 2. Orthogonal attribute: 資金管理団体 (0 or 1)
+    is_fm = 0
+    if norm_name and (
+        norm_name in reg_fm_orgs
+        or int((reg_other_orgs.get(norm_name) or {}).get("is_fund_mgmt", 0)) == 1
+    ):
+        is_fm = 1
+    elif cover_row and (
+        cover_row.get("is_fund_mgmt_org") == 1
+        or bool(str(cover_row.get("fund_mgmt_notifier_name") or "").strip())
+    ):
+        is_fm = 1
+
+    # 3. Orthogonal attribute: 国会議員関係政治団体 (0 or 1)
+    has_cover_diet = bool(
+        cover_row
+        and (
+            cover_clauses
+            or str(cover_row.get("diet_candidate_name") or "").strip()
+            or str(cover_row.get("diet_candidates_json") or "").strip()
+        )
+    )
+    is_diet = 1 if (law_clause or (norm_name in reg_diet_orgs) or has_cover_diet or has_politician_link) else 0
+
+    # 4. MECE 4-way org_category (政党 / 政党の支部 / 政治資金団体 / その他の政治団体)
+    # Match reg_parties without stripping parenthetical distinguishers (prevents e.g. 日本保守党(石濱 哲信) -> 政党)
+    exact_party_key = re.sub(r"[\s\u3000]+", "", unicodedata.normalize("NFKC", org_name or ""))
+    if is_party_hq or (exact_party_key and exact_party_key in reg_parties):
+        return "政党", is_fm, is_diet, law_clause
+    if norm_name and norm_name in reg_fund_orgs:
+        return "政治資金団体", is_fm, is_diet, law_clause
+
+    in_mic_other = bool(norm_name and norm_name in reg_other_orgs)
+    if norm_name and norm_name in reg_branches:
+        return "政党の支部", is_fm, is_diet, law_clause
+    if not in_mic_other:
+        comp = re.sub(r"\s+", "", unicodedata.normalize("NFKC", org_name or ""))
+        has_party_kw = any(kw in comp for _, kws in PARTY_MATCH_RULES for kw in kws)
+        if cover_row and cover_row.get("is_cat_party_branch") == 1:
+            return "政党の支部", is_fm, is_diet, law_clause
+        if has_party_kw and (comp.endswith(_BRANCH_SUFFIXES) or ("支部" in comp and not comp.endswith(("後援会", "の会")))):
+            return "政党の支部", is_fm, is_diet, law_clause
+
+    return "その他の政治団体", is_fm, is_diet, law_clause
+
+
 def infer_org_category_and_clause(
     cover_row: Optional[Dict[str, Any]],
     org_name: str = "",
     has_politician_link: bool = False,
+    is_party_hq: bool = False,
+    mic_registry: Optional[Dict[str, Any]] = None,
 ) -> Tuple[str, Optional[str]]:
-    """form_01_cover の 0/1 フラグ群から正規 7 区分と適用号数 (law_clause) を判定する。"""
-    clauses: List[str] = []
-    if cover_row:
-        if cover_row.get("is_diet_clause_1") == 1:
-            clauses.append("1号")
-        if cover_row.get("is_diet_clause_2") == 1:
-            clauses.append("2号")
-        if cover_row.get("is_diet_clause_3") == 1:
-            clauses.append("3号")
-        if cover_row.get("is_diet_deemed") == 1:
-            clauses.append("みなし1号")
-    law_clause = "・".join(clauses) if clauses else None
-
-    if cover_row:
-        if cover_row.get("is_cat_party") == 1:
-            return "政党", law_clause
-        if cover_row.get("is_cat_party_branch") == 1:
-            return "政党の支部", law_clause
-        if cover_row.get("is_cat_fund_org") == 1:
-            return "政治資金団体", law_clause
-        if cover_row.get("is_cat_law18_2") == 1:
-            return "政治資金規正法第18条の2第1項の規定による政治団体", law_clause
-        if cover_row.get("is_cat_other_branch") != 1 and cover_row.get("is_cat_other") != 1:
-            comp_cov = re.sub(r"\s+", "", unicodedata.normalize("NFKC", org_name or ""))
-            if comp_cov.endswith(("支部", "総支部")) and any(kw in comp_cov for _, kws in PARTY_MATCH_RULES for kw in kws):
-                return "政党の支部", law_clause
-        if cover_row.get("is_fund_mgmt_org") == 1:
-            return "資金管理団体", law_clause
-        if (
-            clauses
-            or (cover_row.get("diet_candidate_name") or "").strip()
-            or (cover_row.get("diet_candidates_json") or "").strip()
-        ):
-            return "国会議員関係政治団体", law_clause
-        if cover_row.get("is_cat_other") == 1 or cover_row.get("is_cat_other_branch") == 1:
-            return "その他の政治団体", law_clause
-
-    comp = re.sub(r"\s+", "", unicodedata.normalize("NFKC", org_name or ""))
-    if comp == "国民政治協会":
-        return "政治資金団体", law_clause
-    if "支部" in comp and any(kw in comp for _, kws in PARTY_MATCH_RULES for kw in kws):
-        return "政党の支部", law_clause
-    if has_politician_link:
-        return "国会議員関係政治団体", law_clause
-    return "その他の政治団体", law_clause
+    """Backward-compatible wrapper returning (MECE org_category, law_clause or None)."""
+    cat, _is_fm, _is_diet, law_clause = infer_org_classification(
+        cover_row,
+        org_name=org_name,
+        has_politician_link=has_politician_link,
+        is_party_hq=is_party_hq,
+        mic_registry=mic_registry,
+    )
+    return cat, (law_clause or None)
 
 
 def compute_report_verified_status(summary_row: Dict[str, Any]) -> str:
