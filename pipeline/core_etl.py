@@ -3,6 +3,7 @@
 
 from collections import defaultdict
 import csv
+from functools import lru_cache
 import json
 import os
 from pathlib import Path
@@ -26,7 +27,7 @@ from .cleansing.abr_geocoder import (
 )
 from .cleansing.address import clean_address
 from .cleansing.name import clean_name
-from .core_schema import init_core_schema
+from .core_schema import CORE_INDEX_NAMES, CORE_INDEX_STATEMENTS, init_core_schema
 from .diet_members_db import (
     build_member_name_db_dict_from_db,
     count_diet_members,
@@ -83,6 +84,16 @@ _ORG_RECONCILE_SUFFIXES: Tuple[str, ...] = (
 _PREF_NAME_TO_CODE: Dict[str, str] = {name: code for name, code in _DOMAIN_PREF_NAME_TO_CODE.items() if code != "00"}
 _DEFAULT_ABR_COMMON_SQLITE = str(Path(DEFAULT_ABR_CACHE_DB).parent / "abr_geocoder" / "database" / "common.sqlite")
 _KANJI_NUM_DIGITS: Dict[str, int] = {"〇": 0, "零": 0, "一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
+
+
+@lru_cache(maxsize=65536)
+def _clean_name_cached(raw: str):
+    return clean_name(raw)
+
+
+@lru_cache(maxsize=65536)
+def _reconcile_key_cached(raw: str) -> str:
+    return build_political_org_reconcile_key(raw)
 
 
 def _load_abr_municipality_sets(common_db_path: Optional[str] = None) -> Tuple[Set[str], Set[str]]:
@@ -208,16 +219,16 @@ def reconcile_political_org_clusters(
     absorbed_eids: Set[str] = set((pending_org_merges or {}).keys())
 
     # Build normalized indexes from canonical submitted orgs
-    by_norm: Dict[str, List[Tuple[str, str, str]]] = defaultdict(list)
-    by_party_prefix: Dict[str, List[Tuple[str, str, str, str, str, List[int], str]]] = defaultdict(list)
-    hq_alias_candidates: Dict[str, Tuple[str, str, str]] = {}
+    by_norm: Dict[str, List[Tuple[str, str, str, str]]] = defaultdict(list)
+    by_party_prefix: Dict[str, List[Tuple[str, str, str, str, str, List[int], str, Set[str]]]] = defaultdict(list)
+    hq_alias_candidates: Dict[str, Tuple[str, str, str, str]] = {}
     for ceid, (cname, cpcode) in canonical_orgs.items():
-        cnk = build_political_org_reconcile_key(cname)
+        cnk = _reconcile_key_cached(cname)
         if not cnk:
             continue
         c_pref_nm = _extract_pref47_name(cnk)
         eff_cpcode = _PREF_NAME_TO_CODE.get(c_pref_nm, cpcode) if (cpcode in ("00", "") and c_pref_nm) else cpcode
-        by_norm[cnk].append((ceid, cname, eff_cpcode))
+        by_norm[cnk].append((ceid, cname, eff_cpcode, c_pref_nm))
         if eff_cpcode == "00" and cname in _HQ_ORG_TO_PARTY:
             if cnk.endswith("本部"):
                 alt_nk = cnk[:-2]
@@ -226,10 +237,11 @@ def reconcile_political_org_clusters(
             else:
                 alt_nk = ""
             if alt_nk and alt_nk not in hq_alias_candidates:
-                hq_alias_candidates[alt_nk] = (ceid, cname, eff_cpcode)
+                hq_alias_candidates[alt_nk] = (ceid, cname, eff_cpcode, c_pref_nm)
         for pp in _PARTY_RECONCILE_PREFIXES:
             if cnk.startswith(pp):
-                by_party_prefix[pp].append((ceid, cname, eff_cpcode, cnk, c_pref_nm, _extract_ordinal_numbers(cnk), _strip_party_and_suffix(cnk, pp)))
+                c_stem = _strip_party_and_suffix(cnk, pp)
+                by_party_prefix[pp].append((ceid, cname, eff_cpcode, cnk, c_pref_nm, _extract_ordinal_numbers(cnk), c_stem, _extract_sub_places(c_stem, c_pref_nm)))
                 break
     for alt_nk, tup in hq_alias_candidates.items():
         if alt_nk not in by_norm:
@@ -279,7 +291,7 @@ def reconcile_political_org_clusters(
             continue
         raw_name = str(raw_nm_r or "")
         epcode = str(ep_r or "00").zfill(2)
-        nk = build_political_org_reconcile_key(raw_name)
+        nk = _reconcile_key_cached(raw_name)
         if not nk:
             continue
 
@@ -288,8 +300,7 @@ def reconcile_political_org_clusters(
         if cands:
             e_pref_nm = _extract_pref47_name(nk)
             if len(cands) == 1:
-                ceid, _cname, eff_cpcode = cands[0]
-                c_pref_nm = _extract_pref47_name(build_political_org_reconcile_key(_cname))
+                ceid, _cname, eff_cpcode, c_pref_nm = cands[0]
                 same_pref_nm = bool(e_pref_nm and e_pref_nm == c_pref_nm)
                 is_national_hq = bool(eff_cpcode == "00" and _cname in _HQ_ORG_TO_PARTY and not e_pref_nm)
                 if same_pref_nm or is_national_hq or epcode in ("00", "") or eff_cpcode in ("00", "") or epcode == eff_cpcode:
@@ -320,7 +331,7 @@ def reconcile_political_org_clusters(
                 max_d = 2 if (has_garbled_pref and len(nk) >= 12) else 1
 
                 f_cands: List[Tuple[int, str]] = []
-                for ceid, _cname, eff_cpcode, cnk, c_pref_nm, c_nums, c_stem in by_party_prefix.get(pp_hit, ()):
+                for ceid, _cname, eff_cpcode, cnk, c_pref_nm, c_nums, c_stem, c_places in by_party_prefix.get(pp_hit, ()):
                     if e_nums != c_nums or e_hs != ("衆" in cnk, "参" in cnk):
                         continue
                     d = _bounded_edit_distance(nk, cnk, max_dist=max_d)
@@ -339,7 +350,6 @@ def reconcile_political_org_clusters(
                         continue
                     if not e_pref_nm and not c_pref_nm and len(e_stem) <= 1:
                         continue
-                    c_places = _extract_sub_places(c_stem, c_pref_nm)
                     diff_places = e_places - c_places
                     real_conflict = False
                     for p in diff_places:
@@ -496,6 +506,7 @@ class _AbrCacheOnlyResolver:
         self._mem: Dict[str, ParsedAddressParts] = {}
         if cache_db_path and os.path.exists(cache_db_path):
             self._conn = sqlite3.connect(f"file:{cache_db_path}?mode=ro", uri=True, timeout=30.0)
+            self._conn.execute("PRAGMA cache_size = -65536")
 
     def resolve(self, compact_addr: str) -> ParsedAddressParts:
         s = (compact_addr or "").strip()
@@ -568,7 +579,7 @@ class _EntityIndex:
         if cand and is_valid_entity_id(cand) and cand in self.known_eids:
             return cand
 
-        cl = clean_name(name)
+        cl = _clean_name_cached(name)
         canon = (cl.cleaned_text or name or "").strip()
         ekey = (cl.entity_key or re.sub(r"[\s　]+", "", unicodedata.normalize("NFKC", canon))).strip()
         if not ekey:
@@ -576,7 +587,7 @@ class _EntityIndex:
 
         addr_key = ""
         if address and entity_type_hint == "individual":
-            cl_a = clean_name(address)
+            cl_a = _clean_name_cached(address)
             addr_key = cl_a.entity_key or re.sub(r"[\s　]+", "", unicodedata.normalize("NFKC", address))
 
         if entity_type_hint == "political_org":
@@ -663,7 +674,7 @@ def _infer_counterparty_entity_class(category_label: str, name: str) -> str:
         return "individual"
     if _CORP_NAME_HINT_RE.search(name):
         return "unidentified_corp"
-    cl = clean_name(name)
+    cl = _clean_name_cached(name)
     if cl.extra.get("entity_kind") in ("corporation", "political_org"):
         return "political_org" if cl.extra.get("entity_kind") == "political_org" else "unidentified_corp"
     return "individual"
@@ -753,7 +764,7 @@ def _sync_core_politicians(conn: sqlite3.Connection, data_js_path: Optional[str]
         pref_code = pfdb._resolve_pref_code(mem.get("birthplace"), default="00") or "00"
         eid = existing_by_dmid.get(member_id)
         if not eid:
-            cl = clean_name(name)
+            cl = _clean_name_cached(name)
             eid = register_or_get_entity(
                 conn,
                 entity_type="politician",
@@ -953,6 +964,8 @@ def build_core(
     active_addr_resolver = address_resolver if address_resolver is not None else cache_resolver
     old_row_factory = conn.row_factory
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA cache_size = -131072")
+    conn.execute("PRAGMA temp_store = MEMORY")
 
     stats: Dict[str, Any] = {
         "fiscal_years": list(norm_fys),
@@ -1002,6 +1015,9 @@ def build_core(
             sync_clusters_from_entities(conn)
 
             # Purge core_* rows for non-target fiscal years (drops R6 cleanly) & target years before rebuild
+            # Drop secondary indexes inside the transaction (using execute, never executescript) for bulk rebuild speed
+            for idx_name in CORE_INDEX_NAMES:
+                conn.execute(f"DROP INDEX IF EXISTS {idx_name}")
             ph_fy = ",".join("?" for _ in norm_fys)
             conn.execute("DELETE FROM core_inter_org_reconciliation")
             conn.execute("DELETE FROM core_income_lines")
@@ -2037,6 +2053,8 @@ def build_core(
                 conn,
                 fiscal_year=norm_fys[0] if len(norm_fys) == 1 else "R7",
             )
+            for idx_sql in CORE_INDEX_STATEMENTS:
+                conn.execute(idx_sql)
             post_entity_count = int(conn.execute("SELECT COUNT(*) FROM entities").fetchone()[0])
             stats["pre_entity_count"] = pre_entity_count
             stats["post_entity_count"] = post_entity_count
@@ -2063,6 +2081,8 @@ def build_inter_org_reconciliation(
     fy = str(fiscal_year or "R7").strip() or "R7"
     old_row_factory = conn.row_factory
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA cache_size = -131072")
+    conn.execute("PRAGMA temp_store = MEMORY")
     try:
         conn.execute("DELETE FROM core_inter_org_reconciliation WHERE fiscal_year = ?", (fy,))
 

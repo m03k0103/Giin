@@ -109,10 +109,11 @@ Giin（国会議員 属性データ可視化ダッシュボード）は当面新
 | **CR-PC-02** | 政党全体収支可視化 UI | **政党連結収支ダッシュボード／内部フロー相殺切替 UI の実装**<br>政党ごとの「グロス vs 内部相殺 vs ネット連結収支」比較、外部収入内訳（政党交付金・個人・法人・その他）と外部支出内訳（経常経費・政治活動費）、および本部↔支部・支部↔支部フローの相殺表示／展開表示の切替機能を実装 | `FundMesh/scripts/export_from_giin.py`<br>`FundMesh/src/`<br>（必要に応じ `Giin` UI） | 未着手 |
 
 ---
-## 3. 実装済 Drop一覧（Drop 1 〜 Drop 92）
+## 3. 実装済 Drop一覧（Drop 1 〜 Drop 93）
 
 | Drop ID | 完了日 | 施策名 |
 |:---:|:---:|:---|
+| **Drop 93** | 2026-12-19 | **`[DP]` Stage 4 再構築高速化（副次インデックス後構築・正規化キャッシュ・6種並列エクスポート・`DISTINCT`監査）& `repair_split_address_occupation` `--stage4-only` 既定スキップ化 (`perf/stage4-rebuild-optimization`)** |
 | **Drop 92** | 2026-12-14 | **Priority 3A (Pattern I L2)＋Priority 1 (`支出 =100%` `その13` 1頁復旧)＋Priority 2 (`1,000万〜1億円未満` NPU再OCR・分母0退行防止)** |
 | **Drop 91** | 2026-12-14 | **分母0（`∞`）全件 L2 恒等式救済＋`その2` 1頁限定NPU再OCR＋高額分母0（1,000万円以上 `37`件）原本PDF目視確定** |
 | **Drop 90** | 2026-12-14 | **1億〜10億円未満 136件の階層別L2是正＋対象限定NPU再OCR＋原本PDF目視確定** |
@@ -208,6 +209,20 @@ Giin（国会議員 属性データ可視化ダッシュボード）は当面新
 
 ---
 ## 4. アーカイブ：実装済み一覧（詳細）
+
+### 【Drop 93】`[DP]` Stage 4 再構築高速化 & `repair_split_address_occupation` 実行条件適正化（2026-12-19）
+- **主な変更対象**: [`pipeline/core_schema.py`](file:///d:/dev/Giin/pipeline/core_schema.py), [`pipeline/core_etl.py`](file:///d:/dev/Giin/pipeline/core_etl.py), [`pipeline/exporters.py`](file:///d:/dev/Giin/pipeline/exporters.py), [`scripts/run_phase1_refresh.py`](file:///d:/dev/Giin/scripts/run_phase1_refresh.py), [`testing/dp/test_core_ssot.py`](file:///d:/dev/Giin/testing/dp/test_core_ssot.py), `Drops.md`
+- **変更内容**:
+  1. **`repair_split_address_occupation()` 実行条件の適正化**: `--repair-occupation` オプションを追加し、フル更新（Stage 1〜3 経由）時は自動実行、`--stage4-only` 時は既定スキップ（明示指定時のみ実行）へ変更（実測で `--stage4-only` 時の `281,055` 行スキャン・更新 `0` 件を回避）。
+  2. **バルク投入時の副次インデックス後構築 & SQLite PRAGMA 最適化**: `pipeline/core_schema.py` に `CORE_INDEX_NAMES` / `CORE_INDEX_STATEMENTS`（10 本）および `PUBLIC_DB_TABLES_DDL` / `PUBLIC_DB_INDEXES_DDL` / `PUBLIC_INDEX_NAMES`（6 本）を分離定義。`build_core()` ではトランザクション内で `conn.execute()` により 10 本を `DROP INDEX IF EXISTS` → 全件投入後に一括再作成し（`executescript` 不使用）、`export_public_db()` では 12 テーブル全件投入後に 6 本を一括作成。あわせて `PRAGMA cache_size = -131072` / `PRAGMA temp_store = MEMORY` を適用。
+  3. **`build_core()` ホットパスのキャッシュ化・事前計算**: `clean_name` / `build_political_org_reconcile_key` に `lru_cache(maxsize=65536)` を適用。`reconcile_political_org_clusters()` で `c_pref_nm` / `c_places` を事前計算して候補ループ内の再計算を排除。`_AbrCacheOnlyResolver` に `PRAGMA cache_size = -65536` を設定。
+  4. **エクスポート 6 種の並列実行**: `build_core()` 完了後の `?mode=ro` 読取特性を活かし、`ThreadPoolExecutor(max_workers=6)` で `public_db` / `data_js` / `member_name_db` / `party_colors_js` / `summary_js` / `donors_js` を並列実行。各タスクおよびフェーズ別所要時間（`stage_timings_sec`）を `refresh_summary.json` へ記録。
+  5. **監査クエリの `SELECT DISTINCT` 化**: `audit_ssot_and_public_db()` の非集約 `entity_id` 検証を `SELECT DISTINCT` へ変更（空文字・NULL・不正 ID の検出条件は同一）。
+  6. **Stage 0 補助 DB チェック最適化**: `--stage4-only` 時は正本 `base.db` の `PRAGMA quick_check` を必須維持しつつ、`batch.db` / `abr_geocode_cache.db` の `quick_check` を既定スキップ（`--full-health-check` で強制実行可能）。
+- **検証結果**:
+  - `testing/dp/test_core_ssot.py` + `testing/dp/test_base_db.py`: **`32 tests OK`**（`skipped=1`: worktree に Git 管理外 CSV 不在のため）。
+  - `testing/run_test_suite.py --scope giin`: Gate 1〜4 全合格。
+  - 本番規模 `base.db`（`13,849` 報告書 / 約 `76.7` 万明細行）での `[CORE_ETL]` ループ単体実測: **`56.7s`**（既存 WIP 側の `wave1` 変更マージ後に同一条件での全体 Before/After 再計測を実施予定）。
 
 ### 【Drop 92】Priority 3A (Pattern I L2)＋Priority 1 (`支出 =100%` `その13` 1頁復旧)＋Priority 2 (`1,000万〜1億円未満` NPU再OCR・分母0退行防止)（2026-12-14）
 - **主な変更対象**: [`pipeline/base_db.py`](file:///d:/dev/Giin/pipeline/base_db.py), [`scripts/recover_missing_form13.py`](file:///d:/dev/Giin/scripts/recover_missing_form13.py), [`scripts/reocr_100m_targets.py`](file:///d:/dev/Giin/scripts/reocr_100m_targets.py), [`seijishikin_overrides/R7_verified.json`](file:///d:/dev/Giin/seijishikin_overrides/R7_verified.json), [`testing/dp/test_summary_top10_fixes.py`](file:///d:/dev/Giin/testing/dp/test_summary_top10_fixes.py), [`testing/dp/test_recover_missing_form13.py`](file:///d:/dev/Giin/testing/dp/test_recover_missing_form13.py), `Drops.md`

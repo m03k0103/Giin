@@ -15,7 +15,12 @@ if str(_REPO_ROOT) not in sys.path:
 from pipeline.base_db import init_base_db_schema
 from pipeline.cleansing.abr_geocoder import ParsedAddressParts
 from pipeline.core_etl import build_core
-from pipeline.core_schema import CORE_REPORTS_BREAKDOWN_COLS, init_core_schema
+from pipeline.core_schema import (
+    CORE_INDEX_NAMES,
+    CORE_REPORTS_BREAKDOWN_COLS,
+    PUBLIC_INDEX_NAMES,
+    init_core_schema,
+)
 from pipeline.entity_id.registry import (
     merge_entities_cluster,
     register_or_get_entity,
@@ -717,6 +722,97 @@ class TestCoreSsot(unittest.TestCase):
             self.assertEqual(len(lines), 2)
             parsed0 = json.loads(lines[0])
             self.assertEqual(parsed0["summary_discrepancy"]["total_reports"], 9)
+
+    def test_stage4_indexes_recreated_and_distinct_audit_and_flag_helpers(self) -> None:
+        from scripts.run_phase1_refresh import (
+            should_run_aux_db_health_check,
+            should_run_repair_occupation,
+        )
+
+        # Flag helper truth tables (stage4_only, explicit_flag)
+        self.assertTrue(should_run_repair_occupation(False, False))
+        self.assertTrue(should_run_repair_occupation(False, True))
+        self.assertFalse(should_run_repair_occupation(True, False))
+        self.assertTrue(should_run_repair_occupation(True, True))
+
+        self.assertTrue(should_run_aux_db_health_check(False, False))
+        self.assertTrue(should_run_aux_db_health_check(False, True))
+        self.assertFalse(should_run_aux_db_health_check(True, False))
+        self.assertTrue(should_run_aux_db_health_check(True, True))
+
+        with tempfile.TemporaryDirectory() as td:
+            tdir = Path(td)
+            base_db = str(tdir / "base.db")
+            pub_db = str(tdir / "public.db")
+            data_js = str(tdir / "data.js")
+            member_db = str(tdir / "member_name_db.json")
+            pages_csv = str(tdir / "pages.csv")
+
+            Path(data_js).write_text(
+                'window.DIET_DATA = {"members": [{"id": "001", "name": "テスト 太郎", "house": "衆議院", "party": "自民", "birthplace": "東京都"}]};\n',
+                encoding="utf-8",
+            )
+            Path(member_db).write_text(json.dumps({"members": []}, ensure_ascii=False), encoding="utf-8")
+            Path(pages_csv).write_text(
+                "pref_code,fiscal_year,category,status,target_url\n00,R7,政党,published,https://example.com/list\n",
+                encoding="utf-8",
+            )
+
+            conn = sqlite3.connect(base_db)
+            try:
+                init_base_db_schema(conn)
+                init_core_schema(conn)
+                build_core(
+                    conn,
+                    fiscal_years=("R7",),
+                    data_js_path=data_js,
+                    pages_csv_path=pages_csv,
+                    member_db_path=member_db,
+                    address_resolver=_StubAddrResolver(),
+                )
+                core_indexes = {
+                    str(r[0])
+                    for r in conn.execute("SELECT name FROM sqlite_master WHERE type='index'").fetchall()
+                }
+                for idx_name in CORE_INDEX_NAMES:
+                    self.assertIn(idx_name, core_indexes, f"Missing core index after build_core: {idx_name}")
+            finally:
+                conn.close()
+
+            export_public_db(base_db, pub_db)
+            pub_conn = sqlite3.connect(pub_db)
+            try:
+                pub_indexes = {
+                    str(r[0])
+                    for r in pub_conn.execute("SELECT name FROM sqlite_master WHERE type='index'").fetchall()
+                }
+                for idx_name in PUBLIC_INDEX_NAMES:
+                    self.assertIn(idx_name, pub_indexes, f"Missing public index after export_public_db: {idx_name}")
+            finally:
+                pub_conn.close()
+
+            # Valid baseline passes audit
+            audit_ssot_and_public_db(base_db, pub_db)
+
+            # Empty and invalid non-aggregate donor_entity_id must still fail SELECT DISTINCT audit
+            for bad_eid in ("", "INVALID"):
+                bconn = sqlite3.connect(base_db)
+                try:
+                    bconn.execute("DELETE FROM core_income_lines")
+                    bconn.execute(
+                        """
+                        INSERT INTO core_income_lines(
+                            line_uid, report_uid, form_no, donor_entity_id, donor_type, category,
+                            payer_name, amount, is_other_aggregate
+                        ) VALUES (?, 999, 7, ?, '個人', '寄附', 'テスト寄附者', 10000, 0)
+                        """,
+                        (f"L_{bad_eid or 'EMPTY'}", bad_eid),
+                    )
+                    bconn.commit()
+                finally:
+                    bconn.close()
+                with self.assertRaisesRegex(AssertionError, "empty/invalid entity_id"):
+                    audit_ssot_and_public_db(base_db, pub_db)
 
 
 if __name__ == "__main__":

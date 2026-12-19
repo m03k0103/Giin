@@ -228,6 +228,41 @@ CREATE INDEX IF NOT EXISTS idx_core_ior_match ON core_inter_org_reconciliation(f
 CREATE INDEX IF NOT EXISTS idx_core_ior_triage ON core_inter_org_reconciliation(fiscal_year, triage_category);
 """
 
+CORE_INDEX_NAMES: Tuple[str, ...] = (
+    "idx_core_reports_fy",
+    "idx_core_income_report",
+    "idx_core_income_donor",
+    "idx_core_expense_report",
+    "idx_core_expense_payee",
+    "idx_core_expense_recorg",
+    "idx_core_pol_links_pol",
+    "idx_core_party_links_party",
+    "idx_core_ior_match",
+    "idx_core_ior_triage",
+)
+
+CORE_INDEX_STATEMENTS: Tuple[str, ...] = (
+    "CREATE INDEX IF NOT EXISTS idx_core_reports_fy ON core_reports(fiscal_year, org_entity_id)",
+    "CREATE INDEX IF NOT EXISTS idx_core_income_report ON core_income_lines(report_uid)",
+    "CREATE INDEX IF NOT EXISTS idx_core_income_donor ON core_income_lines(donor_entity_id)",
+    "CREATE INDEX IF NOT EXISTS idx_core_expense_report ON core_expense_lines(report_uid)",
+    "CREATE INDEX IF NOT EXISTS idx_core_expense_payee ON core_expense_lines(payee_entity_id)",
+    "CREATE INDEX IF NOT EXISTS idx_core_expense_recorg ON core_expense_lines(recipient_org_entity_id)",
+    "CREATE INDEX IF NOT EXISTS idx_core_pol_links_pol ON core_org_politician_links(politician_entity_id)",
+    "CREATE INDEX IF NOT EXISTS idx_core_party_links_party ON core_org_party_links(party_entity_id)",
+    "CREATE INDEX IF NOT EXISTS idx_core_ior_match ON core_inter_org_reconciliation(fiscal_year, match_status)",
+    "CREATE INDEX IF NOT EXISTS idx_core_ior_triage ON core_inter_org_reconciliation(fiscal_year, triage_category)",
+)
+
+PUBLIC_INDEX_NAMES: Tuple[str, ...] = (
+    "idx_pub_reports_fy",
+    "idx_pub_income_report",
+    "idx_pub_income_donor",
+    "idx_pub_expense_report",
+    "idx_pub_expense_payee",
+    "idx_pub_expense_recorg",
+)
+
 PUBLIC_VIEW_NAMES = (
     "v_public_entities",
     "v_public_parties",
@@ -472,7 +507,7 @@ LEFT JOIN entity_clusters ec_rec ON ec_rec.entity_id = l.recipient_org_entity_id
 LEFT JOIN entity_clusters ec_pay ON ec_pay.entity_id = l.payee_entity_id;
 """
 
-PUBLIC_DB_DDL = """
+PUBLIC_DB_TABLES_DDL = """
 CREATE TABLE prefectures (
     pref_code TEXT PRIMARY KEY,
     pref_name TEXT NOT NULL,
@@ -649,7 +684,9 @@ CREATE TABLE expense_lines (
     source_pdf_name TEXT NOT NULL DEFAULT '',
     org_source_pdf_name TEXT NOT NULL DEFAULT ''
 );
+"""
 
+PUBLIC_DB_INDEXES_DDL = """
 CREATE INDEX idx_pub_reports_fy ON reports(fiscal_year, org_unique_entity_id);
 CREATE INDEX idx_pub_income_report ON income_lines(report_uid);
 CREATE INDEX idx_pub_income_donor ON income_lines(donor_unique_entity_id);
@@ -657,6 +694,8 @@ CREATE INDEX idx_pub_expense_report ON expense_lines(report_uid);
 CREATE INDEX idx_pub_expense_payee ON expense_lines(payee_unique_entity_id);
 CREATE INDEX idx_pub_expense_recorg ON expense_lines(recipient_org_unique_entity_id);
 """
+
+PUBLIC_DB_DDL = PUBLIC_DB_TABLES_DDL + PUBLIC_DB_INDEXES_DDL
 
 
 def ensure_core_reports_columns(conn: sqlite3.Connection) -> int:
