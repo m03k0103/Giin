@@ -109,10 +109,11 @@ Giin（国会議員 属性データ可視化ダッシュボード）は当面新
 | **CR-PC-02** | 政党全体収支可視化 UI | **政党連結収支ダッシュボード／内部フロー相殺切替 UI の実装**<br>政党ごとの「グロス vs 内部相殺 vs ネット連結収支」比較、外部収入内訳（政党交付金・個人・法人・その他）と外部支出内訳（経常経費・政治活動費）、および本部↔支部・支部↔支部フローの相殺表示／展開表示の切替機能を実装 | `FundMesh/scripts/export_from_giin.py`<br>`FundMesh/src/`<br>（必要に応じ `Giin` UI） | 未着手 |
 
 ---
-## 3. 実装済 Drop一覧（Drop 1 〜 Drop 93）
+## 3. 実装済 Drop一覧（Drop 1 〜 Drop 94）
 
 | Drop ID | 完了日 | 施策名 |
 |:---:|:---:|:---|
+| **Drop 94** | 2026-12-19 | **`[DP]`/`[FM]` 目視レビュー（83件）横断品質改善 Wave 1〜3 完了（和文空白除去・ノイズ遮断・政党リンク・議員統合・重度誤読8件統合・確定値反映・FundMesh ローカル再同期）** |
 | **Drop 93** | 2026-12-19 | **`[DP]` Stage 4 再構築高速化（副次インデックス後構築・正規化キャッシュ・6種並列エクスポート・`DISTINCT`監査）& `repair_split_address_occupation` `--stage4-only` 既定スキップ化 (`perf/stage4-rebuild-optimization`)** |
 | **Drop 92** | 2026-12-14 | **Priority 3A (Pattern I L2)＋Priority 1 (`支出 =100%` `その13` 1頁復旧)＋Priority 2 (`1,000万〜1億円未満` NPU再OCR・分母0退行防止)** |
 | **Drop 91** | 2026-12-14 | **分母0（`∞`）全件 L2 恒等式救済＋`その2` 1頁限定NPU再OCR＋高額分母0（1,000万円以上 `37`件）原本PDF目視確定** |
@@ -209,6 +210,18 @@ Giin（国会議員 属性データ可視化ダッシュボード）は当面新
 
 ---
 ## 4. アーカイブ：実装済み一覧（詳細）
+
+### 【Drop 94】`[DP]`/`[FM]` 目視レビュー（83件）横断品質改善 Wave 1〜3 完了（2026-12-19）
+- **主な変更対象**: [`pipeline/cleansing/name.py`](file:///d:/dev/Giin/pipeline/cleansing/name.py), [`pipeline/core_schema.py`](file:///d:/dev/Giin/pipeline/core_schema.py), [`pipeline/core_etl.py`](file:///d:/dev/Giin/pipeline/core_etl.py), [`scripts/clean_entities_wave1_l2.py`](file:///d:/dev/Giin/scripts/clean_entities_wave1_l2.py), [`pipeline/cleansing/dictionaries/donor_name_aliases.json`](file:///d:/dev/Giin/pipeline/cleansing/dictionaries/donor_name_aliases.json), [`seijishikin_overrides/R7_verified.json`](file:///d:/dev/Giin/seijishikin_overrides/R7_verified.json), [`testing/dp/test_wave1_name_cleanup.py`](file:///d:/dev/Giin/testing/dp/test_wave1_name_cleanup.py), [`testing/dp/test_wave2_party_and_politician_links.py`](file:///d:/dev/Giin/testing/dp/test_wave2_party_and_politician_links.py), [`D:\dev\FundMesh\scripts\export_from_giin.py`](file:///D:/dev/FundMesh/scripts/export_from_giin.py), `Drops.md`
+- **到達成果・定量数値**:
+  1. **Wave 1（`CR-VR-01`・名寄せ・ノイズ横展開）**: 和文間空白除去（個人姓・名間含む）・二重反復/吃音縮約・接頭/接尾ノイズ除去・拡張同上継承＆ゴミノード遮断・政党本部重複統合を実装・実行（`detail_names_normalized=207,716`, `entities_normalized=79,555`, `entities_merged=22,565`, `ditto_inherited=236`, `garbage_detail_nulled=5,807`, `garbage_entities_deactivated=3,927`）。`一般財団法人国民政治協会` 重複ルート 8 件も統合済み。
+  2. **Wave 2（`CR-VR-02`・政党色・議員紐付）**: `v_public_entities` へ `WHERE e.status = 'active'` を追加、政党名付き相手先団体への `org_party_links` 自動付与（`+4,448` 件・今回再構築 `+4,446` 件）、個人寄附者↔国会議員の安全条件付き統合（`421` 件：職業一致 `225`・都道府県一致 `196`）、および FundMesh `export_from_giin.py` 連携を実装。
+  3. **Wave 3（`CR-VR-03`・重度誤読・個別確定値・ローカル再同期）**:
+     - `donor_name_aliases.json` へ重度 OCR 誤読 8 件を追記し、`base.db` にて 8 エンティティ（`D000000010201`, `D000000010202`, `D000000028519`, `D000000014285`, `U000000006469`, `U000000006470`, `D000000014465`, `D000000014466`）を正準ルートへ統合、`D000000007373` を `広島県柔道整復師連盟` へリネーム。
+     - 明細 3 行（`#25` `form_05` `id=45012`: `2 → 200,000`, `#34` `form_05` `id=39423`: `590,000 → 1,025,000`, `#36` `form_15` `id=415673`: `NULL → 277,750`）を修正し、`R7_verified.json`（計 `534` 件）へ 1 円完全一致オーバーライド 3 件（`uid=6209`, `3200`, `8063`）を追加（`#28` `uid=12128` 及び `#64` `P000000118040` は解消済）。
+     - Stage 4 再構築完了（`151.03s`, `overrides_applied=695`, **`0円完全一致: 7,660 → 7,663件`**, `1億円以上: 0件`, `public.db entities=209,880`）。
+     - FundMesh ローカル再エクスポート（`orgs=12,276`, `nodes=204,515`, `edges=275,574`, 静的 JSON `184` ファイル / `131.61 MB`, SQL バッチ `567`）・ローカル D1 リシード（`27s`, `entity_search=184,504`, `node_bundles=34,205`, `ocr_feedback=0` アーカイブ済維持）・`dist/` 再ビルド＆再起動（Port `8012`・`meta.json` / `overview_R7.json` HTTP `200` 疎通確認済）。
+  4. **検証**: `test_wave1_name_cleanup.py` / `test_wave2_party_and_politician_links.py` `8/8 OK`、`public.db` 統合済み 8 ID 不在・確定値反映確認済み。
 
 ### 【Drop 93】`[DP]` Stage 4 再構築高速化 & `repair_split_address_occupation` 実行条件適正化（2026-12-19）
 - **主な変更対象**: [`pipeline/core_schema.py`](file:///d:/dev/Giin/pipeline/core_schema.py), [`pipeline/core_etl.py`](file:///d:/dev/Giin/pipeline/core_etl.py), [`pipeline/exporters.py`](file:///d:/dev/Giin/pipeline/exporters.py), [`scripts/run_phase1_refresh.py`](file:///d:/dev/Giin/scripts/run_phase1_refresh.py), [`testing/dp/test_core_ssot.py`](file:///d:/dev/Giin/testing/dp/test_core_ssot.py), `Drops.md`

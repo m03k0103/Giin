@@ -282,7 +282,7 @@ class PipelineIntegrationTest(unittest.TestCase):
                 rows = conn.execute("SELECT cleaned_payer_or_payee, cleaned_address, cleaned_occupation, entity_id FROM extracted_rows").fetchall()
                 assigned = [r for r in rows if r["entity_id"]]
                 self.assertEqual(len(assigned), 1)
-                self.assertEqual(assigned[0]["cleaned_payer_or_payee"], "山田 太郎")
+                self.assertEqual(assigned[0]["cleaned_payer_or_payee"], "山田太郎")
                 self.assertEqual(assigned[0]["cleaned_occupation"], "会社員")
                 self.assertEqual(classify_entity_id(assigned[0]["entity_id"]), "individual")
             finally:

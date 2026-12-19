@@ -317,6 +317,7 @@ WITH clustered AS (
             OVER (PARTITION BY ec.unique_entity_id) AS cluster_corp_num
     FROM entity_clusters ec
     JOIN entities e ON e.entity_id = ec.entity_id
+    WHERE e.status = 'active'
 )
 SELECT
     unique_entity_id,

@@ -203,13 +203,13 @@ class CleansingModuleTest(unittest.TestCase):
 
         r1 = clean_name("髙橋 山ロ 様")
         r2 = clean_name("高橋 山口 殿")
-        self.assertEqual(r1.cleaned_text, "髙橋 山口")
-        self.assertEqual(r2.cleaned_text, "高橋 山口")
+        self.assertEqual(r1.cleaned_text, "髙橋山口")
+        self.assertEqual(r2.cleaned_text, "高橋山口")
         self.assertEqual(r1.entity_key, "高橋山口")
         self.assertEqual(r2.entity_key, "高橋山口")
 
         self.assertEqual(clean_name("セン夕ー株式会社").cleaned_text, "センター株式会社")
-        self.assertEqual(clean_name("夕張 太郎").cleaned_text, "夕張 太郎")
+        self.assertEqual(clean_name("夕張 太郎").cleaned_text, "夕張太郎")
 
         org = clean_name("自由民主党新時代政策研究会(1)")
         self.assertTrue(org.extra["is_organization"])

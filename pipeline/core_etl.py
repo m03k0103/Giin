@@ -388,14 +388,56 @@ def reconcile_political_org_clusters(
             space_clean_updates,
         )
 
+    # Load existing redirects so _resolve_root always follows chains to the terminal 1-hop root
+    existing_redirs: Dict[str, str] = {
+        str(r[0]): str(r[1])
+        for r in conn.execute(
+            "SELECT old_unique_entity_id, new_unique_entity_id FROM unique_entity_redirects"
+        ).fetchall()
+        if r[0] and r[1] and str(r[0]) != str(r[1])
+    }
+
     # Resolve transitive merge chains so all clusters remain 1-hop
     def _resolve_root(eid: str) -> str:
         cur = eid
         seen: Set[str] = set()
-        while cur in merges and cur not in seen:
+        while cur not in seen:
             seen.add(cur)
-            cur = merges[cur][0]
+            if cur in merges:
+                nxt = merges[cur][0]
+            elif cur in existing_redirs:
+                nxt = existing_redirs[cur]
+            else:
+                break
+            if nxt == cur or nxt in seen:
+                break
+            cur = nxt
         return cur
+
+    # (e) Merge corporation-typed party HQ duplicates (e.g. 国民民主党 corp <-> 国民民主党本部 HQ)
+    hq_exact_norm: Dict[str, str] = {}
+    for ceid, (cname, cpcode) in canonical_orgs.items():
+        if cpcode == "00" and cname in _HQ_ORG_TO_PARTY:
+            cnk = build_political_org_reconcile_key(cname)
+            if cnk:
+                hq_exact_norm[cnk] = ceid
+                if cnk.endswith("本部"):
+                    hq_exact_norm.setdefault(cnk[:-2], ceid)
+                elif cnk != "日本共産党中央委員会":
+                    hq_exact_norm.setdefault(f"{cnk}本部", ceid)
+    if hq_exact_norm:
+        corp_hq_rows = conn.execute(
+            "SELECT entity_id, canonical_name FROM entities WHERE entity_type = 'corporation' AND status = 'active'"
+        ).fetchall()
+        for c_eid_r, c_nm_r in corp_hq_rows:
+            c_eid = str(c_eid_r)
+            if c_eid in merges or c_eid in absorbed_eids or c_eid in canonical_orgs:
+                continue
+            cnk = build_political_org_reconcile_key(str(c_nm_r or ""))
+            target_hq = hq_exact_norm.get(cnk)
+            if target_hq and target_hq != c_eid:
+                merges[c_eid] = (target_hq, "party_hq_corp_dedup")
+                exact_count += 1
 
     if merges:
         resolved_merges = {src: (_resolve_root(dst), rsn) for src, (dst, rsn) in merges.items() if src != _resolve_root(dst)}
@@ -421,6 +463,49 @@ def reconcile_political_org_clusters(
             redir_rows,
         )
 
+    # Enforce strict 1-hop invariants across both tables (remove self-loops and flatten residual chains)
+    for _ in range(4):
+        c_del = conn.execute(
+            "DELETE FROM unique_entity_redirects WHERE old_unique_entity_id = new_unique_entity_id"
+        ).rowcount
+        c_r = conn.execute(
+            """
+            UPDATE unique_entity_redirects
+               SET new_unique_entity_id = (
+                   SELECT r2.new_unique_entity_id
+                     FROM unique_entity_redirects r2
+                    WHERE r2.old_unique_entity_id = unique_entity_redirects.new_unique_entity_id
+               ),
+                   merged_at = ?
+             WHERE EXISTS (
+                   SELECT 1
+                     FROM unique_entity_redirects r2
+                    WHERE r2.old_unique_entity_id = unique_entity_redirects.new_unique_entity_id
+                      AND r2.new_unique_entity_id != unique_entity_redirects.old_unique_entity_id
+             )
+            """,
+            (now,),
+        ).rowcount
+        c_ec = conn.execute(
+            """
+            UPDATE entity_clusters
+               SET unique_entity_id = (
+                   SELECT r.new_unique_entity_id
+                     FROM unique_entity_redirects r
+                    WHERE r.old_unique_entity_id = entity_clusters.unique_entity_id
+               ),
+                   updated_at = ?
+             WHERE EXISTS (
+                   SELECT 1
+                     FROM unique_entity_redirects r
+                    WHERE r.old_unique_entity_id = entity_clusters.unique_entity_id
+             )
+            """,
+            (now,),
+        ).rowcount
+        if (c_del or 0) == 0 and (c_r or 0) == 0 and (c_ec or 0) == 0:
+            break
+
     return {
         "org_dedup_merged": dedup_count,
         "exact_merged": exact_count,
@@ -428,6 +513,177 @@ def reconcile_political_org_clusters(
         "total_merged": dedup_count + exact_count + fuzzy_count,
         "spaces_cleaned": len(space_clean_updates),
     }
+
+
+def _flatten_clusters_and_redirects(conn: sqlite3.Connection, now: str) -> None:
+    """Enforce strict 1-hop invariants across unique_entity_redirects and entity_clusters."""
+    for _ in range(4):
+        c_del = conn.execute(
+            "DELETE FROM unique_entity_redirects WHERE old_unique_entity_id = new_unique_entity_id"
+        ).rowcount
+        c_r = conn.execute(
+            """
+            UPDATE unique_entity_redirects
+               SET new_unique_entity_id = (
+                   SELECT r2.new_unique_entity_id
+                     FROM unique_entity_redirects r2
+                    WHERE r2.old_unique_entity_id = unique_entity_redirects.new_unique_entity_id
+               ),
+                   merged_at = ?
+             WHERE EXISTS (
+                   SELECT 1
+                     FROM unique_entity_redirects r2
+                    WHERE r2.old_unique_entity_id = unique_entity_redirects.new_unique_entity_id
+                      AND r2.new_unique_entity_id != unique_entity_redirects.old_unique_entity_id
+             )
+            """,
+            (now,),
+        ).rowcount
+        c_ec = conn.execute(
+            """
+            UPDATE entity_clusters
+               SET unique_entity_id = (
+                   SELECT r.new_unique_entity_id
+                     FROM unique_entity_redirects r
+                    WHERE r.old_unique_entity_id = entity_clusters.unique_entity_id
+               ),
+                   updated_at = ?
+             WHERE EXISTS (
+                   SELECT 1
+                     FROM unique_entity_redirects r
+                    WHERE r.old_unique_entity_id = entity_clusters.unique_entity_id
+             )
+            """,
+            (now,),
+        ).rowcount
+        if (c_del or 0) == 0 and (c_r or 0) == 0 and (c_ec or 0) == 0:
+            break
+
+
+_DIET_OCCUPATION_KEYWORDS: Tuple[str, ...] = (
+    "国会議員", "衆議院議員", "参議院議員", "衆議院", "参議院", "議員", "政治家", "大臣",
+)
+
+
+def reconcile_individual_politician_clusters(conn: sqlite3.Connection) -> Dict[str, int]:
+    """Safely merge individual entities into unique Diet-member M-entities when occupation or prefecture matches."""
+    init_cluster_schema(conn)
+    now = _utc_now()
+    pol_rows = conn.execute(
+        "SELECT entity_id, name, pref_code FROM core_politicians WHERE entity_id IS NOT NULL AND entity_id != ''"
+    ).fetchall()
+    name_counts: Dict[str, int] = defaultdict(int)
+    for _eid, pname, _pcode in pol_rows:
+        nk = re.sub(r"[\s\u3000]+", "", str(pname or ""))
+        if nk:
+            name_counts[nk] += 1
+
+    unique_pols: Dict[str, Tuple[str, str]] = {}
+    for eid, pname, pcode in pol_rows:
+        nk = re.sub(r"[\s\u3000]+", "", str(pname or ""))
+        if nk and name_counts[nk] == 1:
+            unique_pols[nk] = (str(eid), str(pcode or "00").zfill(2))
+
+    if not unique_pols:
+        return {"matched_by_occupation": 0, "matched_by_prefecture": 0, "total_merged": 0}
+
+    cluster_map = {
+        str(r[0]): str(r[1])
+        for r in conn.execute("SELECT entity_id, unique_entity_id FROM entity_clusters").fetchall()
+    }
+    indiv_rows = conn.execute(
+        "SELECT entity_id, canonical_name, pref_code, occupation FROM entities WHERE entity_type = 'individual' AND status = 'active'"
+    ).fetchall()
+
+    matched_occ = 0
+    matched_pref = 0
+    merge_rows: List[Tuple[str, str, str]] = []
+    for eid_r, cname_r, pc_r, occ_r in indiv_rows:
+        eid = str(eid_r)
+        if cluster_map.get(eid, eid) != eid:
+            continue
+        nk = re.sub(r"[\s\u3000]+", "", str(cname_r or ""))
+        pol_hit = unique_pols.get(nk)
+        if not pol_hit:
+            continue
+        pol_eid, pol_pc = pol_hit
+        pol_root = cluster_map.get(pol_eid, pol_eid)
+        if eid == pol_root:
+            continue
+        occ_s = str(occ_r or "")
+        ipc = str(pc_r or "00").zfill(2)
+        is_occ = any(kw in occ_s for kw in _DIET_OCCUPATION_KEYWORDS)
+        is_pref = (len(nk) >= 3 and ipc != "00" and pol_pc != "00" and ipc == pol_pc)
+        if is_occ:
+            merge_rows.append((pol_root, eid, "individual_politician_occ_reconcile"))
+            matched_occ += 1
+        elif is_pref:
+            merge_rows.append((pol_root, eid, "individual_politician_pref_reconcile"))
+            matched_pref += 1
+
+    if merge_rows:
+        conn.executemany(
+            "INSERT OR IGNORE INTO entity_clusters(entity_id, unique_entity_id, reason, updated_at) VALUES (?, ?, 'initial', ?)",
+            [(dst, dst, now) for dst, _, _ in merge_rows],
+        )
+        conn.executemany(
+            "UPDATE entity_clusters SET unique_entity_id = ?, reason = ?, updated_at = ? WHERE entity_id = ?",
+            [(dst, rsn, now, src) for dst, src, rsn in merge_rows],
+        )
+        conn.executemany(
+            "UPDATE entity_clusters SET unique_entity_id = ?, reason = ?, updated_at = ? WHERE unique_entity_id = ? AND entity_id != ?",
+            [(dst, rsn, now, src, dst) for dst, src, rsn in merge_rows],
+        )
+        conn.executemany(
+            "INSERT OR REPLACE INTO unique_entity_redirects(old_unique_entity_id, new_unique_entity_id, reason, merged_at) VALUES (?, ?, ?, ?)",
+            [(src, dst, rsn, now) for dst, src, rsn in merge_rows],
+        )
+        _flatten_clusters_and_redirects(conn, now)
+
+    return {
+        "matched_by_occupation": matched_occ,
+        "matched_by_prefecture": matched_pref,
+        "total_merged": len(merge_rows),
+    }
+
+
+def add_counterparty_party_links(
+    conn: sqlite3.Connection,
+    party_eid_by_name: Dict[str, str],
+) -> int:
+    """Populate core_org_party_links for active counterparty orgs matching PARTY_MATCH_RULES."""
+    existing_orgs = {
+        str(r[0]) for r in conn.execute("SELECT org_entity_id FROM core_org_party_links").fetchall()
+    }
+    rows = conn.execute(
+        """
+        SELECT e.entity_id, e.canonical_name
+          FROM entities e
+          JOIN entity_clusters ec ON ec.entity_id = e.entity_id
+         WHERE e.status = 'active'
+           AND ec.unique_entity_id = e.entity_id
+           AND e.entity_type IN ('political_org', 'unidentified_corp', 'corporation')
+        """
+    ).fetchall()
+    inserts: List[Tuple[str, str, int, str, float, str, int]] = []
+    for eid_r, cname_r in rows:
+        eid = str(eid_r)
+        if eid in existing_orgs:
+            continue
+        pname, kw = pfdb.infer_party_from_text(str(cname_r or ""))
+        if not pname or pname not in party_eid_by_name:
+            continue
+        inserts.append((eid, party_eid_by_name[pname], 0, "counterparty_name_rule", 0.90, kw, 0))
+    if inserts:
+        conn.executemany(
+            """
+            INSERT OR IGNORE INTO core_org_party_links(
+                org_entity_id, party_entity_id, is_headquarters, link_source, confidence, matched_rule, is_verified
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            inserts,
+        )
+    return len(inserts)
 
 
 # Official national headquarters org names (pref_code='00') per party short name
@@ -461,11 +717,22 @@ _CORP_NAME_HINT_RE = re.compile(
 _GENERIC_UNKNOWN_NAMES = frozenset({"", "-", "―", "ー", "不明", "なし", "無し", "未記載", "計", "計 の 計", "合計", "小計"})
 _DITTO_ONLY_TOKENS = frozenset({
     "〃", '"', "”", "“", "″", "′", "'", "''", "’", "‘", "〝", "〞",
-    "!!", "!", "同上", "上同", "同上通り", "同左",
+    "!!", "!", "同上", "上同", "同上通り", "同上上同一", "同左", "一一", "〃11",
 })
 _SUBTOTAL_OR_SHEET_NOISE_RE = re.compile(
-    r"^(?:小言十|合合計|計合計|このいな|この頁の.*|の頁の小.*|別紙明細書?|別紙.*|明細別紙|[\d\$\s\.,\-+*/=・]+|[A-Za-z0-9]{1,2})$"
+    r"^(?:小言十|合合計|計合計|このいな|この[頁項]の.*|の頁の小.*|別紙明細書?|別紙.*|明細別紙|"
+    r"\(?計\)?|\(?内訳\)?|政党交付金|政党支部交付金.*|"
+    r"そ(?:の)?他.*(?:寄|害)附.*|この\([A-Za-z0-9]+\)|"
+    r"1?[丁行]番[号方].*|\(\d+\)\(\d+\)|"
+    r"[\d,\.\-ー―\s/]+(?:円)?|"
+    r"(?:\d{1,2}\s+){3,}\d{1,2}.*|"
+    r"[\d\$\s\.,\-+*/=・]+|[A-Za-z0-9]{1,2}|[一二三四五六七八九十]{1}|一一+)$"
 )
+_PURE_NUM_DATE_YEN_RE = re.compile(r"^[\d,\.\-ー―\s/]+(?:円)?$")
+_SEQUENTIAL_ROW_NUMS_RE = re.compile(r"^(?:\d{1,2}\s+){3,}\d{1,2}")
+_ASCII_STUTTER_GIBBERISH_RE = re.compile(r"^[A-Z]{15,}$")
+_DIGIT_ASCII_GIBBERISH_RE = re.compile(r"^\d+\.\d+.*[A-Za-z]{4,}")
+_SHORT_LOWER_GIBBERISH_RE = re.compile(r"^(?:[a-z]{1,2}\s+){1,2}[a-z]{1,2}$")
 
 
 def _is_ditto_token(name: str) -> bool:
@@ -474,7 +741,14 @@ def _is_ditto_token(name: str) -> bool:
         return False
     if comp in _DITTO_ONLY_TOKENS:
         return True
-    return bool(re.fullmatch(r"[〃\"””“″′'’‘〝〞,、・!\?]+", comp))
+    if re.fullmatch(r"[〃\"””“″′'’‘〝〞,、・!\?\.]+", comp):
+        return True
+    # Mixed ditto + digits + short OCR latin junk (e.g. "(1911) 〃 it t 〃 〃 bt t 〃 〃 〃 19.00", "〃 11")
+    if ("〃" in comp or '"' in comp or "”" in comp or "“" in comp) and not re.search(r"[\u4e00-\u9fff\u3040-\u30ff]{2}", comp):
+        rem = re.sub(r"[〃\"””“″′'’‘〝〞,、・!\?\.\(\)\dA-Za-z]", "", comp)
+        if not rem:
+            return True
+    return False
 
 
 def _is_subtotal_leak_name(name: str) -> bool:
@@ -482,19 +756,35 @@ def _is_subtotal_leak_name(name: str) -> bool:
     if not comp:
         return False
     return bool(
-        comp in ("小言十", "合合計", "計合計", "このいな", "小計", "合計", "総計", "計", "この小計", "この頁の小計")
-        or comp.startswith(("この頁の", "この頁小", "の頁の小"))
+        comp in (
+            "小言十", "合合計", "計合計", "このいな", "小計", "合計", "総計", "計",
+            "(計)", "この小計", "この頁の小計", "内訳", "(内訳)", "政党交付金",
+        )
+        or comp.startswith(("この頁の", "この頁小", "の頁の小", "この項の小", "政党支部交付金"))
+        or re.fullmatch(r"そ(?:の)?他.*(?:寄|害)附.*", comp)
+        or re.fullmatch(r"この\([A-Za-z0-9]+\)", comp)
+        or re.fullmatch(r"1?[丁行]番[号方].*", comp)
+        or re.fullmatch(r"\(\d+\)\(\d+\)", comp)
     )
 
 
 def _is_non_entity_reference_name(name: str) -> bool:
-    comp = re.sub(r"[\s\u3000]+", "", unicodedata.normalize("NFKC", name or ""))
+    raw_norm = unicodedata.normalize("NFKC", name or "").strip()
+    comp = re.sub(r"[\s\u3000]+", "", raw_norm)
     if not comp:
         return True
     if comp in ("別紙明細書", "別紙明細", "別紙", "明細別紙") or comp.startswith("別紙"):
         return True
     if len(comp) <= 2 and not re.search(r"[\u4e00-\u9fff]{2}", comp):
         return True
+    if _PURE_NUM_DATE_YEN_RE.match(raw_norm) or _SEQUENTIAL_ROW_NUMS_RE.match(raw_norm):
+        return True
+    if _SHORT_LOWER_GIBBERISH_RE.match(raw_norm) or _DIGIT_ASCII_GIBBERISH_RE.match(comp):
+        return True
+    if _ASCII_STUTTER_GIBBERISH_RE.match(comp):
+        vowels = sum(1 for ch in comp if ch in "AEIOU")
+        if vowels / len(comp) < 0.25:
+            return True
     return bool(_SUBTOTAL_OR_SHEET_NOISE_RE.match(comp))
 
 
@@ -2049,6 +2339,8 @@ def build_core(
                 org_map=org_map,
                 pending_org_merges=pending_org_merges,
             )
+            stats["individual_politician_reconcile"] = reconcile_individual_politician_clusters(conn)
+            stats["counterparty_party_links_added"] = add_counterparty_party_links(conn, party_eid_by_name)
             stats["inter_org_reconciliation"] = build_inter_org_reconciliation(
                 conn,
                 fiscal_year=norm_fys[0] if len(norm_fys) == 1 else "R7",

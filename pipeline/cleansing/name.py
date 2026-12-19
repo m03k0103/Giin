@@ -29,6 +29,16 @@ _ORG_TRAIL_LINE_NOISE_RE = re.compile(
     r"公明党|参政党|自民党|自由民主党|立憲民主党|国民民主党|社会民主党|日本維新の会|日本保守党|れいわ新選組|チームみらい|日本共産党)"
     r"[\s\u3000]*[ノ一]+$"
 )
+_JP_CHAR_CLASS = r"\u3040-\u309f\u30a0-\u30ff\u4e00-\u9fff\u3005\u3006\u3007\u30fc\uff10-\uff19\uff21-\uff3a\uff41-\uff5a"
+_JP_INTERNAL_SPACE_RE = re.compile(rf"([{_JP_CHAR_CLASS}])[\s\u3000]+([{_JP_CHAR_CLASS}])")
+_LEADING_DITTO_PREFIX_RE = re.compile(r"^(?:[〃\"”“″′]|同上|上同)[\s\u3000]+(?=[\u4e00-\u9fff\u3040-\u30ffA-Za-z（(])")
+_TRAIL_STANDALONE_ICHI_RE = re.compile(r"[\s\u3000]+一$")
+_LEAD_PARTY_INDEX_RE = re.compile(
+    r"^\d{1,3}[\s\u3000]*(?=(?:自由民主党|立憲民主党|公明党|日本共産党|国民民主党|日本維新の会|参政党|れいわ新選組|社会民主党|日本保守党|チームみらい))"
+)
+_TRAIL_KOFUKIN_RE = re.compile(r"(本部|総支部連合会|支部連合会|総支部|支部)交付金$")
+_TRAIL_SHIBUCHO_RE = re.compile(r"(支部)支部長[\u4e00-\u9fff\u3040-\u30ff]{2,8}$")
+_TRAIL_FILE_SUFFIX_RE = re.compile(r"(?:_(?:\d*teiki\d*(?:_\d+)?|unnamed)|\([0-9]{5,}\))$", re.IGNORECASE)
 _BALANCED_BRACKET_PAIRS: Tuple[Tuple[str, str], ...] = (
     ("(", ")"),
     ("（", "）"),
@@ -128,6 +138,87 @@ def _fix_kanji_adjacent_kana(text: str, kana_map: Dict[str, str]) -> str:
     return "".join(out)
 
 
+def collapse_japanese_internal_spaces(text: Optional[str]) -> str:
+    """Collapse whitespace between Japanese characters (including personal surname/given name) while preserving ASCII word spaces."""
+    s = "" if text is None else str(text)
+    if not s:
+        return ""
+    s = re.sub(r"[\s\u3000]+", " ", s).strip()
+    for _ in range(8):
+        nxt = _JP_INTERNAL_SPACE_RE.sub(r"\1\2", s)
+        if nxt == s:
+            break
+        s = nxt
+    return s.strip()
+
+
+def strip_wave1_name_noise(text: Optional[str]) -> str:
+    """Remove deterministic prefix/suffix OCR noise before space collapse and stutter deduplication."""
+    s = "" if text is None else str(text).strip()
+    if not s:
+        return ""
+    for _ in range(4):
+        prev = s
+        s = _LEADING_DITTO_PREFIX_RE.sub("", s).strip()
+        s = _TRAIL_STANDALONE_ICHI_RE.sub("", s).strip()
+        s = _LEAD_PARTY_INDEX_RE.sub("", s).strip()
+        s = _TRAIL_FILE_SUFFIX_RE.sub("", s).strip()
+        s = _TRAIL_KOFUKIN_RE.sub(r"\1", s).strip()
+        s = _TRAIL_SHIBUCHO_RE.sub(r"\1", s).strip()
+        if s == prev:
+            break
+    return s
+
+
+def collapse_stuttered_name(text: Optional[str]) -> str:
+    """Collapse exact doubled names (X X / XX) and 3+ repeated OCR stutter prefixes containing JP text."""
+    s = "" if text is None else str(text).strip()
+    if not s:
+        return ""
+    # Exact spaced repeat: e.g. "株式会社ジートラスト 株式会社ジートラスト"
+    parts = s.split(" ")
+    if len(parts) >= 2 and len(parts) % 2 == 0:
+        half = len(parts) // 2
+        if parts[:half] == parts[half:] and len("".join(parts[:half])) >= 3:
+            s = " ".join(parts[:half]).strip()
+
+    # Exact concatenated repeat: e.g. "小西さくら小西さくら" (ignore single-char filler like "ああああ...")
+    compact = re.sub(r"[\s\u3000]+", "", s)
+    if (
+        len(compact) >= 6
+        and len(compact) % 2 == 0
+        and len(set(compact)) >= 2
+        and re.search(r"[\u3040-\u30ff\u4e00-\u9fff]", compact)
+    ):
+        mid = len(compact) // 2
+        if compact[:mid] == compact[mid:]:
+            s = compact[:mid]
+            compact = s
+
+    # 3+ repeated OCR stutter prefix (e.g. "国民民主党本部国民民主党本部 198国民民主党本部 198...")
+    if len(compact) >= 12 and re.search(r"[\u3040-\u30ff\u4e00-\u9fff]{2}", compact):
+        for k in range(min(24, len(compact) // 3), 3, -1):
+            pref = compact[:k]
+            if not re.search(r"[\u3040-\u30ff\u4e00-\u9fff]{2}", pref):
+                continue
+            # Ensure prefix is not itself trivially repetitive (e.g. "AAAA")
+            if len(set(pref)) <= 1:
+                continue
+            if compact.count(pref) >= 3:
+                return pref
+    return s
+
+
+def normalize_wave1_display_name(raw_text: Optional[str]) -> str:
+    """Apply full Wave 1 deterministic normalization safely to an existing display/canonical name."""
+    s = strip_ocr_edge_symbols(raw_text)
+    s = strip_wave1_name_noise(s)
+    s = collapse_japanese_internal_spaces(s)
+    s = collapse_stuttered_name(s)
+    s = strip_ocr_edge_symbols(s)
+    return s
+
+
 def clean_name(raw_text: Optional[str]) -> CleansedField:
     """Cleanse person or organization name, normalize corp forms, compute entity_key, and flag anomalies."""
     raw = "" if raw_text is None else str(raw_text)
@@ -157,10 +248,13 @@ def clean_name(raw_text: Optional[str]) -> CleansedField:
     if kana_map:
         s = _fix_kanji_adjacent_kana(s, kana_map)
 
-    # 3. Strip honorifics, OCR edge symbols, and clean display spacing
+    # 3. Strip honorifics, OCR edge symbols, Wave 1 noise, JP internal spaces, and stutters
     s = _HONORIFIC_TAIL_RE.sub("", s).strip()
     s = strip_ocr_edge_symbols(s)
-    s = re.sub(r"\s+", " ", s).strip()
+    s = strip_wave1_name_noise(s)
+    s = collapse_japanese_internal_spaces(s)
+    s = collapse_stuttered_name(s)
+    s = strip_ocr_edge_symbols(s)
     cleaned_text = s
 
     # 4. Detect corporate/organization entity
