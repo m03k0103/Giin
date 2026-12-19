@@ -14,6 +14,7 @@ import unicodedata
 from . import keys
 from .cleansing.address import clean_address
 from .cleansing.name import clean_name
+from .cleansing.occupation import clean_occupation, is_address_like_occupation
 from .diet_members_db import init_diet_members_schema
 from .domain import PREF_NAME_TO_CODE, strip_pdf_noise
 from .entity_id.registry import init_entity_schema, register_or_get_entity
@@ -6449,4 +6450,244 @@ def deduplicate_pdf_files(
     )
     conn.commit()
     stats["index_created"] = 1
+    return stats
+
+
+_REMARKS_NON_OCCUPATION_RE = re.compile(
+    r"(?:無償提供|無償貸与|寄附|滞在費|調査研究広報|領収書|按分|振込|現金|小切手|備考|注\d|[※＊])"
+)
+
+
+def _merge_split_address(base_addr: Optional[str], suffix_addr: Optional[str]) -> Optional[str]:
+    """Concatenate a municipality prefix and leaked street suffix without duplicating overlapping text."""
+    base = str(base_addr or "").strip()
+    sfx = str(suffix_addr or "").strip()
+    if not sfx:
+        return base or None
+    if not base:
+        return sfx
+    base_comp = re.sub(r"[\s　]+", "", base)
+    sfx_comp = re.sub(r"[\s　]+", "", sfx)
+    if sfx_comp in base_comp:
+        return base
+    return f"{base}{sfx}"
+
+
+def _is_valid_recovered_occupation(
+    raw_cand: str,
+    *,
+    is_individual: bool,
+) -> Tuple[bool, Optional[str]]:
+    """Validate whether a candidate string moved from remarks/raw_text is a genuine occupation."""
+    s = unicodedata.normalize("NFKC", str(raw_cand or "")).strip()
+    if not s or len(s) > 40:
+        return False, None
+    if _REMARKS_NON_OCCUPATION_RE.search(s):
+        return False, None
+    if _DATE_CELL_RE.search(s) or re.fullmatch(r"[\d,.\-/\s¥￥円]+", s):
+        return False, None
+    if is_address_like_occupation(s):
+        return False, None
+    if is_individual:
+        cf = clean_occupation(s)
+        if not cf.cleaned_text:
+            return False, None
+        return True, cf.cleaned_text
+    return True, None
+
+
+def repair_split_address_occupation(
+    conn: sqlite3.Connection,
+    *,
+    commit_batch_size: int = 500,
+) -> Dict[str, int]:
+    """Repair split-address column shifts in occupation columns across form_07/08/11/12 and sync entities.occupation."""
+    conn.row_factory = sqlite3.Row
+    stats: Dict[str, int] = {
+        "rows_scanned": 0,
+        "repaired_from_remarks": 0,
+        "repaired_from_raw_text": 0,
+        "cleared_address_leaks": 0,
+        "entities_updated": 0,
+        "entities_cleared": 0,
+    }
+    existing_tables = {
+        str(r[0])
+        for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+    }
+    target_tables: Tuple[Tuple[str, str], ...] = (
+        ("form_07_donations", "donor_category"),
+        ("form_08_donation_mediation", "mediator_category"),
+        ("form_11_party_payments", "payer_category"),
+        ("form_12_party_mediation", "mediator_category"),
+    )
+    batch_size = max(1, int(commit_batch_size))
+    affected_entity_ids: Set[str] = set()
+
+    for tbl, cat_col in target_tables:
+        if tbl not in existing_tables:
+            continue
+        rows = conn.execute(
+            f"""
+            SELECT id, {cat_col} AS cat_val, address_raw, cleaned_address,
+                   occupation_raw, cleaned_occupation, remarks, raw_text, entity_id
+            FROM {tbl}
+            WHERE COALESCE(occupation_raw, '') <> ''
+               OR COALESCE(cleaned_occupation, '') <> ''
+            """
+        ).fetchall()
+
+        pending_updates: List[Tuple[Any, ...]] = []
+        for r in rows:
+            stats["rows_scanned"] += 1
+            addr_raw = str(r["address_raw"] or "").strip()
+            cleaned_addr = str(r["cleaned_address"] or "").strip()
+            occ_raw = str(r["occupation_raw"] or "").strip()
+            cleaned_occ = str(r["cleaned_occupation"] or "").strip()
+            probe_occ = occ_raw or cleaned_occ
+            if not is_address_like_occupation(probe_occ, address_raw=addr_raw):
+                continue
+
+            eid = str(r["entity_id"] or "").strip()
+            if eid:
+                affected_entity_ids.add(eid)
+
+            cat_val = str(r["cat_val"] or "").strip()
+            is_indiv = cat_val == "個人"
+            rem = str(r["remarks"] or "").strip()
+            raw_txt = str(r["raw_text"] or "").strip()
+
+            new_addr_raw: Optional[str] = r["address_raw"]
+            new_cleaned_addr: Optional[str] = r["cleaned_address"]
+            new_occ_raw: Optional[str] = None
+            new_cleaned_occ: Optional[str] = None
+            new_remarks: Optional[str] = r["remarks"]
+
+            # Case 1: True occupation shifted into remarks
+            ok_rem, norm_rem = _is_valid_recovered_occupation(rem, is_individual=is_indiv)
+            if ok_rem:
+                new_addr_raw = _merge_split_address(addr_raw, occ_raw or cleaned_occ)
+                if cleaned_addr:
+                    new_cleaned_addr = _merge_split_address(cleaned_addr, occ_raw or cleaned_occ)
+                new_occ_raw = unicodedata.normalize("NFKC", rem).strip()
+                new_cleaned_occ = norm_rem if is_indiv else None
+                new_remarks = None
+                stats["repaired_from_remarks"] += 1
+            else:
+                # Case 2: True occupation present in trailing pipe cell of raw_text
+                recovered_tail = False
+                if raw_txt:
+                    parts = [p.strip() for p in raw_txt.split("|") if p.strip()]
+                    if len(parts) >= 6:
+                        tail = parts[-1]
+                        if tail != occ_raw and tail != cleaned_occ:
+                            ok_tail, norm_tail = _is_valid_recovered_occupation(tail, is_individual=is_indiv)
+                            if ok_tail:
+                                new_addr_raw = _merge_split_address(addr_raw, occ_raw or cleaned_occ)
+                                if cleaned_addr:
+                                    new_cleaned_addr = _merge_split_address(cleaned_addr, occ_raw or cleaned_occ)
+                                new_occ_raw = unicodedata.normalize("NFKC", tail).strip()
+                                new_cleaned_occ = norm_tail if is_indiv else None
+                                recovered_tail = True
+                                stats["repaired_from_raw_text"] += 1
+                # Case 3: Unrecoverable address leak -> merge into address if helpful and clear occupation
+                if not recovered_tail:
+                    if addr_raw and not re.search(r"[0-9０-９]", addr_raw):
+                        new_addr_raw = _merge_split_address(addr_raw, occ_raw or cleaned_occ)
+                        if cleaned_addr:
+                            new_cleaned_addr = _merge_split_address(cleaned_addr, occ_raw or cleaned_occ)
+                    new_occ_raw = None
+                    new_cleaned_occ = None
+                    stats["cleared_address_leaks"] += 1
+
+            pending_updates.append(
+                (new_addr_raw, new_cleaned_addr, new_occ_raw, new_cleaned_occ, new_remarks, int(r["id"]))
+            )
+            if len(pending_updates) >= batch_size:
+                conn.executemany(
+                    f"""
+                    UPDATE {tbl}
+                    SET address_raw = ?,
+                        cleaned_address = ?,
+                        occupation_raw = ?,
+                        cleaned_occupation = ?,
+                        remarks = ?
+                    WHERE id = ?
+                    """,
+                    pending_updates,
+                )
+                conn.commit()
+                pending_updates.clear()
+
+        if pending_updates:
+            conn.executemany(
+                f"""
+                UPDATE {tbl}
+                SET address_raw = ?,
+                    cleaned_address = ?,
+                    occupation_raw = ?,
+                    cleaned_occupation = ?,
+                    remarks = ?
+                WHERE id = ?
+                """,
+                pending_updates,
+            )
+            conn.commit()
+
+    # Sync entities.occupation for affected entities and any entity still holding an address-like occupation
+    if "entities" in existing_tables:
+        ent_rows = conn.execute(
+            "SELECT entity_id, occupation FROM entities WHERE COALESCE(occupation, '') <> ''"
+        ).fetchall()
+        cur_ent_occ: Dict[str, str] = {}
+        sync_ids: Set[str] = set(affected_entity_ids)
+        for er in ent_rows:
+            eid = str(er["entity_id"] or "").strip()
+            eocc = str(er["occupation"] or "").strip()
+            cur_ent_occ[eid] = eocc
+            if is_address_like_occupation(eocc):
+                sync_ids.add(eid)
+
+        if sync_ids:
+            occ_counts: Dict[str, Dict[str, int]] = {}
+            for tbl, _cat_col in target_tables:
+                if tbl not in existing_tables:
+                    continue
+                for qr in conn.execute(
+                    f"""
+                    SELECT entity_id, cleaned_occupation, COUNT(*) AS cnt
+                    FROM {tbl}
+                    WHERE COALESCE(entity_id, '') <> ''
+                      AND COALESCE(cleaned_occupation, '') <> ''
+                    GROUP BY entity_id, cleaned_occupation
+                    """
+                ).fetchall():
+                    qeid = str(qr["entity_id"] or "").strip()
+                    if qeid not in sync_ids:
+                        continue
+                    qocc = str(qr["cleaned_occupation"] or "").strip()
+                    if not qocc or is_address_like_occupation(qocc):
+                        continue
+                    bucket = occ_counts.setdefault(qeid, {})
+                    bucket[qocc] = bucket.get(qocc, 0) + int(qr["cnt"] or 0)
+
+            ent_updates: List[Tuple[str, str]] = []
+            for eid in sorted(sync_ids):
+                bucket = occ_counts.get(eid)
+                if bucket:
+                    best_occ = max(bucket.items(), key=lambda kv: (kv[1], len(kv[0]), kv[0]))[0]
+                    if cur_ent_occ.get(eid, "") != best_occ:
+                        ent_updates.append((best_occ, eid))
+                        stats["entities_updated"] += 1
+                elif eid in cur_ent_occ and is_address_like_occupation(cur_ent_occ[eid]):
+                    ent_updates.append(("", eid))
+                    stats["entities_cleared"] += 1
+
+            for idx in range(0, len(ent_updates), batch_size):
+                conn.executemany(
+                    "UPDATE entities SET occupation = ? WHERE entity_id = ?",
+                    ent_updates[idx : idx + batch_size],
+                )
+                conn.commit()
+
     return stats

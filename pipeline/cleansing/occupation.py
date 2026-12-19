@@ -34,6 +34,41 @@ def levenshtein_distance(a: str, b: str) -> int:
 
 _PAREN_NOISE_RE = re.compile(r"^[\(（]\d{1,4}[\)）]$")
 _ASCII_WORDS_RE = re.compile(r"\b[A-Za-z]{2,}\b")
+_OCC_VALID_KEYWORD_RE = re.compile(
+    r"(?:議員|職員|公務員|会社|役員|自営|医師|歯科|弁護士|税理士|教授|教員|農業|酪農|林業|漁業|商業|"
+    r"無職|主婦|主夫|学生|団体|代表|社長|会長|副社長|専務|常務|理事|部長|課長|顧問|相談役|"
+    r"僧侶|神職|牧師|薬剤師|建築士|司法書士|行政書士|公認会計士|社会保険労務士|経営者|事業主|"
+    r"パート|アルバイト|年金|コンサルタント|フリーランス|記者|作家|デザイナー|エンジニア|自由業)"
+)
+_OCC_STRICT_STREET_RE = re.compile(
+    r"(?:[0-9０-９一二三四五六七八九十]+丁目|[0-9０-９]+番地?|[0-9０-９]+[-‐ー－−][0-9０-９]+|"
+    r"〒\d{3}|番[0-9０-９]+号|[0-9０-９]+号室?|[0-9０-９]+階|[0-9０-９]+F\b)"
+)
+_OCC_MUNI_TAIL_RE = re.compile(r"(?:市|区|町|村|郡)$")
+
+
+def is_address_like_occupation(
+    text: Optional[str],
+    address_raw: Optional[str] = None,
+) -> bool:
+    """Return True when an occupation string appears to be a street address or address continuation."""
+    preprocessed = preprocess_common("" if text is None else str(text))
+    compact = re.sub(r"[\s　]+", "", preprocessed)
+    if not compact:
+        return False
+    if _OCC_VALID_KEYWORD_RE.search(compact):
+        return False
+    master_list: Tuple[str, ...] = tuple(load_dictionary("occupations.json").get("occupations", ()))
+    if compact in master_list:
+        return False
+    if _OCC_STRICT_STREET_RE.search(compact):
+        return True
+    if address_raw is not None:
+        addr_comp = re.sub(r"[\s　]+", "", preprocess_common(str(address_raw)))
+        if addr_comp and _OCC_MUNI_TAIL_RE.search(addr_comp) and not re.search(r"[0-9０-９]", addr_comp):
+            if re.search(r"[0-9０-９]", compact):
+                return True
+    return False
 
 
 def clean_occupation(
@@ -93,6 +128,19 @@ def clean_occupation(
             entity_key="",
             confidence_flags=["OCC_NUMERIC_OR_NOISE"],
             extra={"match_type": "noise"},
+        )
+
+    # 2b. Reject street addresses / address continuations leaked into occupation column
+    if is_address_like_occupation(compact):
+        addr_flags = ["OCC_ADDRESS_REJECTED"]
+        if len(compact) >= 15:
+            addr_flags.append("OCC_UNMATCHED_TOO_LONG")
+        return CleansedField(
+            raw_text=raw,
+            cleaned_text="",
+            entity_key="",
+            confidence_flags=addr_flags,
+            extra={"match_type": "address_rejected"},
         )
 
     master_list: Tuple[str, ...] = tuple(load_dictionary("occupations.json").get("occupations", ()))

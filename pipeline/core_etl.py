@@ -1192,6 +1192,15 @@ def build_core(
                         pref_code=pref_code,
                     )
 
+                # Unify national party headquarters directly into core_parties.entity_id
+                hq_party = _HQ_ORG_TO_PARTY.get(org_name) if pref_code == "00" else None
+                if hq_party and hq_party in party_eid_by_name:
+                    party_eid = party_eid_by_name[hq_party]
+                    if org_eid and org_eid != party_eid:
+                        pending_org_merges[org_eid] = (party_eid, "party_headquarters_merge")
+                        alias_cache[org_eid] = party_eid
+                    org_eid = party_eid
+
                 org_key_pair = (org_name, pref_code)
                 if org_key_pair in org_eid_by_name_pref:
                     orig_eid = org_eid
@@ -1201,6 +1210,19 @@ def build_core(
                         alias_cache[orig_eid] = org_eid
                 elif org_eid in org_map:
                     # Same entity_id already registered under another surface spelling; reuse canonical org row
+                    # If multiple HQ orgs share a party_eid (e.g. れいわ新選組 + いのちの党), prefer the '政党' row
+                    if hq_party and org_cat == "政党" and org_map[org_eid][2] != "政党":
+                        org_map[org_eid] = (
+                            org_eid,
+                            org_name,
+                            org_cat,
+                            law_clause,
+                            rep_name,
+                            trs_name,
+                            pref_code,
+                            src_pdf,
+                            org_src_pdf,
+                        )
                     org_eid_by_name_pref[org_key_pair] = org_eid
                 else:
                     org_eid_by_name_pref[org_key_pair] = org_eid
@@ -1243,10 +1265,10 @@ def build_core(
                         )
 
                 # Party link + HQ flag
-                hq_party = _HQ_ORG_TO_PARTY.get(org_name) if pref_code == "00" else None
                 if hq_party and hq_party in party_eid_by_name:
                     party_eid = party_eid_by_name[hq_party]
-                    party_link_rows[(org_eid, party_eid)] = (org_eid, party_eid, 1, "headquarters_exact", 1.0, f"hq:{org_name}", 1)
+                    if (org_eid, party_eid) not in party_link_rows or org_cat == "政党":
+                        party_link_rows[(org_eid, party_eid)] = (org_eid, party_eid, 1, "headquarters_exact", 1.0, f"hq:{org_name}", 1)
                     stats["hq_links"] += 1
                 else:
                     p_cat, kw_cat = pfdb._infer_party_from_text(org_cat)
@@ -1997,7 +2019,7 @@ def build_core(
             org_name_updates = [
                 (tup[1], normalize_compact_text(tup[1]), now_ent_ts, eid)
                 for eid, tup in org_map.items()
-                if ent_canon_now.get(eid) != tup[1]
+                if eid in ent_canon_now and ent_canon_now.get(eid) != tup[1]
             ]
             if org_name_updates:
                 conn.executemany(

@@ -307,20 +307,132 @@ class TestCoreSsot(unittest.TestCase):
             self.assertEqual(audit["public_reports"], 2)
             self.assertEqual(audit["hq_links_count"], 1)
 
-            # Party entity_id is distinct from HQ org entity_id
+            # Party entity_id is unified with HQ org entity_id, and old HQ ID redirects 1-hop to party entity_id
             chk = sqlite3.connect(pub_db)
             hq_row = chk.execute(
                 "SELECT p.unique_entity_id, o.unique_entity_id, l.is_headquarters FROM org_party_links l JOIN parties p ON p.unique_entity_id=l.party_unique_entity_id JOIN organizations o ON o.unique_entity_id=l.org_unique_entity_id WHERE o.org_name='自由民主党本部'"
             ).fetchone()
             self.assertIsNotNone(hq_row)
-            self.assertNotEqual(hq_row[0], hq_row[1])
+            self.assertEqual(hq_row[0], hq_row[1])
             self.assertEqual(hq_row[2], 1)
+            hq_redir = chk.execute(
+                "SELECT new_unique_entity_id, reason FROM unique_entity_redirects WHERE old_unique_entity_id=?",
+                (org_hq_eid,),
+            ).fetchone()
+            self.assertIsNotNone(hq_redir)
+            self.assertEqual(hq_redir[0], hq_row[0])
+            self.assertEqual(hq_redir[1], "party_headquarters_merge")
 
             rep2 = chk.execute(
                 "SELECT dues_amount, donation_individual, donation_corp, donation_political_org, donation_anonymous, business_income_total, loan_income_total, grant_income_total, other_income_total, ordinary_expense_total, political_expense_total FROM reports WHERE report_uid=2"
             ).fetchone()
             self.assertEqual(rep2, (10000, 100000, 80000, 0, 0, 5000, None, 5000, 0, 0, 120000))
             chk.close()
+
+    def test_build_core_merges_multiple_hq_orgs_into_single_party_entity(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tdir = Path(td)
+            base_db = str(tdir / "base.db")
+            data_js = str(tdir / "data.js")
+            member_db_js = str(tdir / "member_name_db.json")
+            pages_csv = str(tdir / "pages.csv")
+            Path(data_js).write_text("window.DIET_DATA = {\"members\": []};\n", encoding="utf-8")
+            Path(member_db_js).write_text(json.dumps({"lookup_index": {}, "meta": {}}), encoding="utf-8")
+            Path(pages_csv).write_text("都道府県,年度,区分,URL,遷移ルール,備考\n", encoding="utf-8-sig")
+
+            conn = sqlite3.connect(base_db)
+            try:
+                init_base_db_schema(conn)
+                eid_inochi = register_or_get_entity(
+                    conn, entity_type="political_org", canonical_name="いのちの党", entity_key="いのちの党", pref_code="00"
+                )
+                eid_reiwa = register_or_get_entity(
+                    conn, entity_type="political_org", canonical_name="れいわ新選組", entity_key="れいわ新選組", pref_code="00"
+                )
+                # Insert 'いのちの党' (その他の政治団体) BEFORE 'れいわ新選組' (政党) to ensure '政党' row wins
+                conn.execute(
+                    """
+                    INSERT INTO base_reports(report_uid, fiscal_year, pref_code, jurisdiction_type, report_group_key, org_name_listed, org_entity_id, filing_type, revision_no, is_active, created_at, updated_at)
+                    VALUES (10, 'R7', '00', 'national', 'R7|00|いのちの党|regular|0', 'いのちの党', ?, 'regular', 0, 1, 'now', 'now')
+                    """,
+                    (eid_inochi,),
+                )
+                conn.execute(
+                    """
+                    INSERT INTO base_reports(report_uid, fiscal_year, pref_code, jurisdiction_type, report_group_key, org_name_listed, org_entity_id, filing_type, revision_no, is_active, created_at, updated_at)
+                    VALUES (11, 'R7', '00', 'national', 'R7|00|れいわ新選組|regular|0', 'れいわ新選組', ?, 'regular', 0, 1, 'now', 'now')
+                    """,
+                    (eid_reiwa,),
+                )
+                for fid, uid, path in ((10, 10, "inochi.pdf"), (11, 11, "reiwa.pdf")):
+                    conn.execute(
+                        "INSERT INTO pdf_files(file_id, report_uid, part_no, total_parts, file_path, file_hash, total_pages, source_pdf_url, registered_at) VALUES (?, ?, 1, 1, ?, 'h', 1, 'https://example.com/' || ?, 'now')",
+                        (fid, uid, path, path),
+                    )
+                    conn.execute(
+                        "INSERT INTO page_jobs(job_id, file_id, page_no, form_no, status, updated_at) VALUES (?, ?, 1, 1, 'done', 'now')",
+                        (fid, fid),
+                    )
+                conn.execute(
+                    "INSERT INTO form_01_cover(report_uid, file_id, job_id, page_no, row_index, extracted_at, org_name_raw, is_cat_other) VALUES (10, 10, 10, 1, 0, 'now', 'いのちの党', 1)"
+                )
+                conn.execute(
+                    "INSERT INTO form_01_cover(report_uid, file_id, job_id, page_no, row_index, extracted_at, org_name_raw, is_cat_party) VALUES (11, 11, 11, 1, 0, 'now', 'れいわ新選組', 1)"
+                )
+                conn.execute(
+                    "INSERT INTO form_02_summary(report_uid, file_id, job_id, page_no, row_index, extracted_at, total_income, income_current_year, total_expense, carry_over_prev, carry_over_next) VALUES (10, 10, 10, 1, 0, 'now', 0, 0, 360000, 360000, 0)"
+                )
+                conn.execute(
+                    "INSERT INTO form_02_summary(report_uid, file_id, job_id, page_no, row_index, extracted_at, total_income, income_current_year, total_expense, carry_over_prev, carry_over_next) VALUES (11, 11, 11, 1, 0, 'now', 1000000, 1000000, 800000, 0, 200000)"
+                )
+                conn.commit()
+
+                build_core(
+                    conn,
+                    fiscal_years=("R7",),
+                    data_js_path=data_js,
+                    pages_csv_path=pages_csv,
+                    member_db_path=member_db_js,
+                    overrides_dir=str(tdir / "empty_overrides"),
+                    address_resolver=_StubAddrResolver(),
+                    progress_every=0,
+                )
+
+                party_row = conn.execute(
+                    "SELECT entity_id, party_name FROM core_parties WHERE party_name='いのち'"
+                ).fetchone()
+                self.assertIsNotNone(party_row)
+                party_eid = party_row[0]
+
+                org_row = conn.execute(
+                    "SELECT org_name, org_category FROM core_organizations WHERE entity_id=?",
+                    (party_eid,),
+                ).fetchone()
+                self.assertEqual(org_row, ("れいわ新選組", "政党"))
+
+                rep_uids = [
+                    r[0]
+                    for r in conn.execute(
+                        "SELECT report_uid FROM core_reports WHERE org_entity_id=? ORDER BY report_uid",
+                        (party_eid,),
+                    ).fetchall()
+                ]
+                self.assertEqual(rep_uids, [10, 11])
+
+                for old_eid in (eid_inochi, eid_reiwa):
+                    redir = conn.execute(
+                        "SELECT new_unique_entity_id, reason FROM unique_entity_redirects WHERE old_unique_entity_id=?",
+                        (old_eid,),
+                    ).fetchone()
+                    self.assertEqual(redir, (party_eid, "party_headquarters_merge"))
+                # Party entity canonical_name must not be overwritten by HQ org_name
+                p_ent_name = conn.execute(
+                    "SELECT canonical_name FROM entities WHERE entity_id=?",
+                    (party_eid,),
+                ).fetchone()[0]
+                self.assertEqual(p_ent_name, "いのちの党（旧・れいわ新選組）")
+            finally:
+                conn.close()
 
     def test_export_summary_js_excludes_party_hq_and_includes_prefecture(self) -> None:
         with tempfile.TemporaryDirectory() as td:

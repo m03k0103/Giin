@@ -839,6 +839,10 @@ def main() -> None:
     core_conn = sqlite3.connect(base_db, timeout=60.0)
     try:
         pre_entity_ids = {r[0] for r in core_conn.execute("SELECT entity_id FROM entities").fetchall()}
+        from pipeline.base_db import repair_split_address_occupation
+
+        repair_occ_stats = repair_split_address_occupation(core_conn)
+        print(f"[STAGE 4] Split-address occupation repair: {repair_occ_stats}", flush=True)
         etl_stats = build_core(core_conn, fiscal_years=("R7",))
     finally:
         core_conn.close()

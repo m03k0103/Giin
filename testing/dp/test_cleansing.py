@@ -475,3 +475,14 @@ class CleansingModuleTest(unittest.TestCase):
                         down_resolver.resolve("東京都新宿区西新宿2-8-1")
             finally:
                 down_resolver.close()
+
+    def test_clean_occupation_rejects_street_addresses_and_preserves_valid_titles(self):
+        for bad in ("緑町4丁目11-4", "久が原6-14-8", "音標40番地1", "フェリス蘇我604号"):
+            cf = clean_occupation(bad)
+            self.assertEqual(cf.cleaned_text, "", msg=f"Expected empty cleaned_text for {bad!r}")
+            self.assertIn("OCC_ADDRESS_REJECTED", cf.confidence_flags)
+
+        for good in ("会社役員", "千葉県議会議員", "自営業", "大学教授", "1級建築士"):
+            cf = clean_occupation(good)
+            self.assertEqual(cf.cleaned_text, good)
+            self.assertNotIn("OCC_ADDRESS_REJECTED", cf.confidence_flags)

@@ -19,6 +19,7 @@ from pipeline.base_db import (
     connect_base_db,
     export_base_db_to_csv,
     init_base_db_schema,
+    repair_split_address_occupation,
     resolve_report_page_forms,
     sync_batch_db_to_base_db,
     validate_form02_consistency,
@@ -1086,6 +1087,102 @@ class TestSourcePdfUrlLookup(unittest.TestCase):
             meta.get("source_url"),
             "https://www.senkyo.metro.tokyo.lg.jp/documents/d/senkyo/07teiki-shikin-ke_01",
         )
+
+    def test_split_address_occupation_parser_and_base_db_repair(self) -> None:
+        # 1. Parser-level prevention on split-address table row (e.g., 林 孝浩)
+        grid = [
+            [
+                ("4", 0.99),
+                ("林 孝浩", 0.99),
+                ("60,000", 0.99),
+                ("R7/11/27", 0.99),
+                ("北海道紋別市", 0.99),
+                ("緑町4丁目11-4", 0.99),
+                ("会社役員", 0.99),
+            ]
+        ]
+        rows, _total = parse_form_detail_grid(7, grid)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["address"], "北海道紋別市緑町4丁目11-4")
+        self.assertEqual(rows[0]["occupation"], "会社役員")
+        self.assertIsNone(rows[0]["remarks"])
+
+        # 2. DB-level horizontal repair (Case 1 remarks, Case 2 raw_text tail, Case 3 privacy clear + entity sync)
+        conn = sqlite3.connect(":memory:")
+        try:
+            init_base_db_schema(conn)
+            conn.execute(
+                "INSERT INTO base_reports(report_uid, fiscal_year, pref_code, jurisdiction_type, report_group_key, org_name_listed, created_at, updated_at) VALUES (929, 'R7', '01', 'prefecture', 'grp-929', 'テスト支部', '2026-12-14T00:00:00Z', '2026-12-14T00:00:00Z')"
+            )
+            conn.execute(
+                "INSERT INTO pdf_files(file_id, report_uid, file_path, file_hash, total_pages, registered_at) VALUES (1, 929, 'test.pdf', 'hash929', 10, '2026-12-14T00:00:00Z')"
+            )
+            conn.execute(
+                "INSERT INTO page_jobs(job_id, file_id, page_no, form_no, status, updated_at) VALUES (1, 1, 6, 7, 'done', '2026-12-14T00:00:00Z')"
+            )
+            conn.executemany(
+                """INSERT INTO entities(entity_id, entity_type, canonical_name, entity_key, prefecture, pref_code, occupation, created_at, updated_at)
+                   VALUES (?, 'individual', ?, ?, '北海道', '01', ?, '2026-12-14T00:00:00Z', '2026-12-14T00:00:00Z')""",
+                [
+                    ("P000000011658", "林 孝浩", "林孝浩", "緑町4丁目11-4"),
+                    ("P000000011659", "土谷 孝道", "土谷孝道", "長洲1-25-1-401"),
+                    ("P000000011660", "匿名 太郎", "匿名太郎", "秘密1-2-3"),
+                ],
+            )
+            conn.executemany(
+                """INSERT INTO form_07_donations(
+                       id, report_uid, file_id, job_id, page_no, row_index, raw_text, extracted_at, row_kind,
+                       donor_category, donor_name_raw, amount, date_str, address_raw,
+                       cleaned_address, occupation_raw, cleaned_occupation, remarks, entity_id
+                   ) VALUES (?, 929, 1, 1, 6, ?, ?, '2026-12-14T00:00:00Z', 'detail', '個人', ?, 60000, 'R7/11/27', ?, ?, ?, ?, ?, ?)""",
+                [
+                    (
+                        1, 0,
+                        "4 | 林 孝浩 | 60,000 | R7/11/27 | 北海道紋別市 | 緑町4丁目11-4 | 会社役員",
+                        "林 孝浩", "北海道紋別市", "北海道紋別市", "緑町4丁目11-4", "緑町4丁目11-4", "会社役員", "P000000011658",
+                    ),
+                    (
+                        2, 1,
+                        "84 | 土谷 孝道 | 5,000 | R7/1/20 | 千葉市中央区 | 長洲1-25-1-401 | 税理士",
+                        "土谷 孝道", "千葉市中央区", "千葉市中央区", "長洲1-25-1-401", "長洲1-25-1-401", None, "P000000011659",
+                    ),
+                    (
+                        3, 2,
+                        "99 | 匿名 太郎 | 10,000 | R7/2/1 | 千葉県野田市 | 秘密1-2-3",
+                        "匿名 太郎", "千葉県野田市", "千葉県野田市", "秘密1-2-3", "秘密1-2-3", None, "P000000011660",
+                    ),
+                ],
+            )
+            conn.commit()
+
+            stats = repair_split_address_occupation(conn)
+            self.assertEqual(stats["repaired_from_remarks"], 1)
+            self.assertEqual(stats["repaired_from_raw_text"], 1)
+            self.assertEqual(stats["cleared_address_leaks"], 1)
+            self.assertEqual(stats["entities_updated"], 2)
+            self.assertEqual(stats["entities_cleared"], 1)
+
+            r1 = conn.execute(
+                "SELECT address_raw, occupation_raw, cleaned_occupation, remarks FROM form_07_donations WHERE id = 1"
+            ).fetchone()
+            self.assertEqual(tuple(r1), ("北海道紋別市緑町4丁目11-4", "会社役員", "会社役員", None))
+
+            r2 = conn.execute(
+                "SELECT address_raw, occupation_raw, cleaned_occupation FROM form_07_donations WHERE id = 2"
+            ).fetchone()
+            self.assertEqual(tuple(r2), ("千葉市中央区長洲1-25-1-401", "税理士", "税理士"))
+
+            r3 = conn.execute(
+                "SELECT address_raw, occupation_raw, cleaned_occupation FROM form_07_donations WHERE id = 3"
+            ).fetchone()
+            self.assertEqual(tuple(r3), ("千葉県野田市秘密1-2-3", None, None))
+
+            ents = dict(conn.execute("SELECT entity_id, occupation FROM entities").fetchall())
+            self.assertEqual(ents["P000000011658"], "会社役員")
+            self.assertEqual(ents["P000000011659"], "税理士")
+            self.assertEqual(ents["P000000011660"], "")
+        finally:
+            conn.close()
 
 
 if __name__ == "__main__":
